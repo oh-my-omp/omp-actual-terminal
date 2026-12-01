@@ -19,7 +19,9 @@ const baseFields = {
 	timeout: Type.Optional(Type.Number({
 		description: "Seconds. Without `pty: true`: the command deadline, default 300; 0 disables it; nonzero values are clamped to 1-3600. With `pty: true`: omitted or 0, the terminal has no deadline; a positive value ends the terminal at that time and reports it as an abnormal return.",
 	})),
-	cwd: Type.Optional(Type.String({ description: "Working directory: a host path, relative to the session cwd, or a URL directory such as `local://`. Defaults to the session cwd." })),
+	cwd: Type.Optional(Type.String({
+		description: `${PTY_ONLY}: the terminal's working directory: a host path, relative to the session cwd, or a URL directory such as \`local://\`. Defaults to the session cwd. Without \`pty: true\`, start the command with \`cd <path> && …\` instead.`,
+	})),
 	pty: Type.Optional(Type.Boolean({ description: "`true`: run `command` in a terminal of its own that outlives this call (`help://bash/terminal`). Omitted or `false`: a finite command." })),
 	async: Type.Optional(Type.Boolean({
 		description: "Without `pty: true`: run as a background job whose result arrives as a follow-up (needs `async.enabled`). With `pty: true`: return the terminal's `job_id` at once, without waiting for output.",
@@ -70,7 +72,7 @@ export function bashParameters(services: boolean): BashSchema {
 }
 
 /** Fields that only shape a terminal; a call that does not open one must not carry them. */
-const TERMINAL_FIELDS = ["title", "shell", "cols", "rows", "yield_time_ms", "on_exit"] as const satisfies readonly (keyof BashParams)[];
+const TERMINAL_FIELDS = ["cwd", "title", "shell", "cols", "rows", "yield_time_ms", "on_exit"] as const satisfies readonly (keyof BashParams)[];
 
 export type Deadline = { readonly kind: "none" } | { readonly kind: "after"; readonly seconds: number };
 
@@ -105,9 +107,10 @@ export function parseBashCall(input: unknown): BashCall {
 		if (stray.length > 0) {
 			const fields = stray.map((field) => `\`${field}\``).join(", ");
 			const [applies, them] = stray.length === 1 ? ["applies", "it"] : ["apply", "them"];
+			const cdHint = stray.includes("cwd") ? " To run in another directory, start the command with `cd <path> && …`." : "";
 			throw new Error(service === undefined
-				? `bash: ${fields} only ${applies} with \`pty: true\`; drop ${them}, or set \`pty: true\` to open a terminal.`
-				: `bash: ${fields} only ${applies} to a terminal (\`pty: true\` without \`name\`); a named service takes none of these fields.`);
+				? `bash: ${fields} only ${applies} with \`pty: true\`; drop ${them}, or set \`pty: true\` to open a terminal.${cdHint}`
+				: `bash: ${fields} only ${applies} to a terminal (\`pty: true\` without \`name\`); a named service takes none of these fields.${cdHint}`);
 		}
 		return { kind: "native", params };
 	}

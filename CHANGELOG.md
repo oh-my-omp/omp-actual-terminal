@@ -6,6 +6,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Fixed
 
+- Non-PTY bash calls now refuse when carrying `cwd` and suggest `cd <path> && …`
 - Fixed typecheck failure for omp 19.4.0 (#65)
 
 ## [0.19.2] - 2026-12-01
