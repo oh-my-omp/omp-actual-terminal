@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-01
+
 ### Changed
 
 - Kept the newest terminal output and End and Leave visible, folding earlier lines under a count even when a finished terminal was taller than the Console
