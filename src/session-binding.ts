@@ -1,19 +1,18 @@
 import type { ExtensionContext, Settings } from "@oh-my-pi/pi-coding-agent";
 import type { AgentRef, AgentRegistryApi } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 
 /** Settings scope of a bound session; the host's own class, so `Setting.get(scope)` accepts it by identity. */
 export type HostSettings = Settings;
 
-/** The session manager as the plugin uses it: the handle every host session declares. */
-export type SessionManager = AgentSessionHandle["sessionManager"];
+export type SessionManager = ExtensionContext["sessionManager"];
 
 /**
  * What the plugin binds to. Registry entries can be replaced by same-id helper sessions, so the
  * plugin reads these once and from then on only rechecks the session manager by identity.
  */
-export type BoundSession = Pick<AgentSession, "settings" | "skills" | "getImageAttachments" | "asyncJobManager"> & Pick<AgentSessionHandle, "sessionManager">;
+export type BoundSession = Pick<AgentSession, "settings" | "skills" | "getImageAttachments" | "asyncJobManager" | "sessionManager">;
 
 /** Registry lookup the plugin needs: the ref of the agent's current generation. */
 export type SessionRegistry = Pick<AgentRegistryApi, "get">;
@@ -40,8 +39,8 @@ export type BindingContext = {
  * needs are not on it: narrow once here. `settings` is the host's nominal `Settings`, so a
  * structural check can only prove its presence.
  */
-function isBoundSession(session: AgentRef["session"]): session is AgentSessionHandle & BoundSession {
-	return typeof session === "object" && session !== null && "settings" in session && "sessionManager" in session
+function isBoundSession(session: AgentRef["session"] | null): session is AgentSession {
+	return typeof session === "object" && session !== null && isLocalAgentSession(session) && "settings" in session && "sessionManager" in session
 		&& "skills" in session && "getImageAttachments" in session && "asyncJobManager" in session;
 }
 
@@ -55,7 +54,7 @@ function rootAgentOf(host: SessionRegistry, agentId: string): string {
 	return id;
 }
 
-export function bindingContext(ctx: Pick<ExtensionContext, "agent"> & Pick<AgentSessionHandle, "sessionManager">): BindingContext {
+export function bindingContext(ctx: Pick<ExtensionContext, "agent" | "sessionManager">): BindingContext {
 	// A partial host context may carry no agent; the binding then stays unbound until one does.
 	const agent: Partial<ExtensionContext["agent"]> | undefined = ctx.agent;
 	const id = agent?.id;
