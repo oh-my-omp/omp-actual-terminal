@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed typecheck failure for omp 19.4.0 (#65)
+
 ## [0.19.2] - 2026-12-01
 
 ### Changed
