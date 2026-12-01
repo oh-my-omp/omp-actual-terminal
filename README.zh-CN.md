@@ -70,7 +70,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 插件用自己的 `bash` 取代 omp 的 `bash`。不带 `pty: true` 的调用，或用 `name` 指定服务的调用，原样交给 omp 自己的 `bash`：字段、审批、执行、结果和渲染都不变。带 `pty: true` 的调用在一个持久的 PTY 会话里运行命令。用于长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon；短的一次性命令不带 `pty`。退出的进程不会被重启。用 `monitor` 和 `read term://…` 观察会话，用 `write_stdin` 发送输入；输出是渲染后的终端屏幕（见[终端输出](#terminal-output)）。
 
-schema 是 omp 自己的 `bash` schema 加上下表的终端字段，在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是 omp 自己的 `bash` 说明，后接终端的说明。
+schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`async`、`notify`，开启服务时还有 `name` / `ready`），加上下表中只用于终端的字段，`cwd` 也在其中。它在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是 omp 自己的 `bash` 说明，后接终端的说明。
 
 六个工具都是 omp 的顶层工具（`loadMode: "essential"`），不挂成工具命令。
 每个工具的说明末尾都列出了各自的 topic 指针，`read help://<tool>` 可以列出该工具的全部 topic 地址。
@@ -93,7 +93,7 @@ Markdown 文件随包放在 `src/topics/`；读取 topic 不依赖外部配置�
 | `command` | string | — | Shell 命令，按终端所用 shell 的语法书写。必填。 |
 | `pty` | boolean | 不传 | `true` 打开终端。不传或 `false`：omp 自己的 `bash`。 |
 | `title` | string | — | 带 `pty: true` 时必填：在 `list_sessions`、omp 的 jobs 页面、Console 和每条有关通知里指明这个终端。折成一行，最多保留 80 个字符。缺失或全空白时调用在启动任何进程之前失败。 |
-| `cwd` | string | 会话 cwd | 工作目录：宿主路径（相对路径按会话 cwd 解析），或 `local://…` 这类 URL 目录，后者只有本会话的 shell 能进入。默认值在每次调用时读取；会话里的 `cd` 不会改变它。路径不存在或不是目录时，以 `Working directory does not exist: <路径>` / `Working directory is not a directory: <路径>`（与 omp bash 相同的文案）失败，不启动任何进程。 |
+| `cwd` | string | 会话 cwd | 仅带 `pty: true` 时有效：终端的工作目录：宿主路径（相对路径按会话 cwd 解析），或 `local://…` 这类 URL 目录，后者只有本会话的 shell 能进入。默认值在每次调用时读取；会话里的 `cd` 不会改变它。路径不存在或不是目录时，以 `Working directory does not exist: <路径>` / `Working directory is not a directory: <路径>`（与 omp bash 相同的文案）失败，不启动任何进程。 |
 | `shell` | string | 本会话的 shell | 代替本会话 shell 的 shell 可执行文件，见 [Shell 选择](#shell-selection)。`cmd` 会被拒绝；`powershell` / `pwsh` 带 `-Command`；其他 shell 一律使用 `-c`。 |
 | `timeout` | number | 无 | 秒。不传或 `0`：终端没有截止时间。正值让终端在到时结束（SIGTERM，2 秒后 SIGKILL），并算作异常返回（`timeout=Ns`）。omp 的 300 秒默认值只适用于不带 `pty` 的调用。 |
 | `async` | boolean | `false` | `true`：立即返回终端的 `job_id`，不等待输出。 |
@@ -103,7 +103,7 @@ Markdown 文件随包放在 `src/topics/`；读取 topic 不依赖外部配置�
 | `yield_time_ms` | number | `10_000` | 本次调用保持连接、等待输出的时长（不是命令的生命期），限制在 [250, 30_000]。 |
 | `on_exit` | `"none"` \| `"wake"` | `"none"` | 无人观察时进程退出的处理策略。`"wake"`：发一条后续提示唤醒 agent——仅在人明确希望自动恢复时使用。之后可用 `set_on_exit` 修改。 |
 
-`title`、`shell`、`cols`、`rows`、`yield_time_ms` 和 `on_exit` 只适用于终端：不带 `pty: true`、或同时带 `name` 的调用带了其中任何一个，都在运行任何内容之前失败。`ready` 只适用于命名服务，终端调用带了它同样失败。`async`、`notify` 和 `timeout` 在不带 `pty: true` 的调用和命名服务里保持 omp 的含义。
+`cwd`、`title`、`shell`、`cols`、`rows`、`yield_time_ms` 和 `on_exit` 只适用于终端：不带 `pty: true`、或同时带 `name` 的调用带了其中任何一个，都在运行任何内容之前失败。omp 自己的 `bash` 没有 `cwd`，有限命令或服务要在别的目录运行时以 `cd <路径> && …` 开头，拒绝信息里会指出这一点。`ready` 只适用于命名服务，终端调用带了它同样失败。`async`、`notify` 和 `timeout` 在不带 `pty: true` 的调用和命名服务里保持 omp 的含义。
 
 本插件注册的每个工具里，空值与不传该字段相同：`""` 或全空白字符串、`[]`、`{}` 和 `null` 都算没传，所以不带 `pty: true` 的调用里写空白 `title` 或 `shell` 时照常执行，不再失败。一个例外：`write_stdin` 的 `chars` 逐字写入，空白原样到达终端，只有 `""` 算没传。
 

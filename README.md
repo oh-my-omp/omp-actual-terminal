@@ -219,9 +219,12 @@ Nothing restarts a process that exits. Observe a session with `monitor` and
 `read term://…`, and send input with `write_stdin`; its output is the rendered
 terminal screen (see [Terminal output](#terminal-output)).
 
-The schema is omp's own `bash` schema plus the terminal fields below, in every
-session: main agents, subagents and `omp -p`, with or without a UI. Its
-description is omp's own `bash` description followed by the terminal's.
+The plugin declares its own schema: the fields omp's own `bash` takes
+(`command`, `pty`, `timeout`, `async`, `notify`, and `name` / `ready` while
+services are enabled) plus the terminal-only fields below, `cwd` among them. It
+is the same in every session: main agents, subagents and `omp -p`, with or
+without a UI. Its description is omp's own `bash` description followed by the
+terminal's.
 
 All six are top-level omp tools (`loadMode: "essential"`), not tool commands.
 Each tool lists its topic pointers at the end of its description, and `read help://<tool>` lists a tool's topic URLs.
@@ -244,7 +247,7 @@ configuration extension. An unknown topic returns a missing-topic error.
 | `command` | string | — | Shell command, in the syntax of the terminal's shell. Required. |
 | `pty` | boolean | omitted | `true` opens a terminal. Omitted or `false`: omp's own `bash`. |
 | `title` | string | — | Required with `pty: true`: names the terminal in `list_sessions`, omp's jobs page, the Console and every notice about it. Folded to one line; at most 80 characters are kept. A missing or blank title fails the call before anything starts. |
-| `cwd` | string | session cwd | Working directory: a host path, relative paths resolving against the session cwd, or a URL directory such as `local://…`, which only the session's shell can enter. The default is read for each call; a `cd` inside a session never changes it. A missing path or a non-directory fails with `Working directory does not exist: <path>` / `Working directory is not a directory: <path>` (omp's bash wording) and starts nothing. |
+| `cwd` | string | session cwd | Only with `pty: true`: the terminal's working directory: a host path, relative paths resolving against the session cwd, or a URL directory such as `local://…`, which only the session's shell can enter. The default is read for each call; a `cd` inside a session never changes it. A missing path or a non-directory fails with `Working directory does not exist: <path>` / `Working directory is not a directory: <path>` (omp's bash wording) and starts nothing. |
 | `shell` | string | the session's shell | Shell executable instead of the session's shell; see [Shell selection](#shell-selection). `cmd` is refused; `powershell` / `pwsh` get `-Command`; every other shell gets `-c`. |
 | `timeout` | number | none | Seconds. Omitted or `0`: the terminal has no deadline. A positive value ends the terminal at that time (SIGTERM, SIGKILL after 2 s) and its return is abnormal (`timeout=Ns`). omp's 300-second default applies only to calls without `pty`. |
 | `async` | boolean | `false` | `true`: return the terminal's `job_id` at once, without waiting for output. |
@@ -254,9 +257,11 @@ configuration extension. An unknown topic returns a missing-topic error.
 | `yield_time_ms` | number | `10_000` | How long this call stays attached waiting for output (not the command's lifetime), clamped to [250, 30_000]. |
 | `on_exit` | `"none"` \| `"wake"` | `"none"` | Policy for exits nobody is observing. `"wake"`: one follow-up prompt resumes the agent — only when the human explicitly wants auto-resume. Change later with `set_on_exit`. |
 
-`title`, `shell`, `cols`, `rows`, `yield_time_ms` and `on_exit` apply only to a
-terminal: a call carrying any of them without `pty: true`, or together with
-`name`, fails before anything runs. `ready` applies only to a named service, so a
+`cwd`, `title`, `shell`, `cols`, `rows`, `yield_time_ms` and `on_exit` apply only
+to a terminal: a call carrying any of them without `pty: true`, or together with
+`name`, fails before anything runs. omp's own `bash` has no `cwd`, so a finite
+command or a service that must run elsewhere starts with `cd <path> && …`, which
+the refusal names. `ready` applies only to a named service, so a
 terminal call carrying it fails the same way. `async`, `notify` and `timeout` keep
 omp's meaning on calls without `pty: true` and on named services.
 
