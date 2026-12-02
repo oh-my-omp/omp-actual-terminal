@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-02
+
 ### Fixed
 
 - Non-PTY bash calls now refuse when carrying `cwd` and suggest `cd <path> && …`
