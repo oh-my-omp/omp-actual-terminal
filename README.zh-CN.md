@@ -427,6 +427,8 @@ Handle it with tools where it bears on your work, then continue the current task
 
 `details.notices` 逐条列出 `job_id`、`title`、`kind`、`reason`、`terminal_url`、`log_path` 和带类型的 `body`。种类：`exit_wake`、`abnormal_return`、`monitor_match`、`monitor_judge_match`、`monitor_judge_failed`、`monitor_end`、`monitor_silent`、`input_wait`、`unread`、`reclaim_due`、`reclaimed`。不再描述其终端的通知（唤醒已被观察或取消、monitor 已取消、屏幕已展示过、一次读取已重启 TTL）不发送直接丢弃。发送失败时在下一次工具结束、运行结束或每分钟检查时重试。在运行最后一个步骤边界之后才到达的 aside 由 omp 保留，agent 空闲后再送达。
 
+transcript（终端与 Tern）不显示这段文字：这条消息画成一个分节，每条通知一行，列出终端标题、它的 `job_id` 与原因，文字随界面语言。
+
 <a id="finished-work"></a>
 
 ### 完成的工作

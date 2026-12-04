@@ -814,6 +814,10 @@ failed send is retried at the next tool end, settled run or minute check.
 omp holds an aside that reaches a run after its final step boundary and
 delivers it once the agent is idle.
 
+The transcript (terminal and Tern) does not show this text: the message draws
+as a section with one row per notice, holding the terminal title, its `job_id`
+and the reason in the UI language.
+
 ### Finished work
 
 omp reports a main agent's final stop through `session_stop`, with its last
