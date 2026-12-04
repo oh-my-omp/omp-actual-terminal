@@ -12,7 +12,7 @@ import {
 } from "@oh-my-pi/pi-tui";
 
 import { element } from "./nodes.ts";
-import { oneLine } from "./output-safety.ts";
+import { outputLine } from "./output-safety.ts";
 import { tr } from "./omomp-shared/i18n.ts";
 import type { ExecSession } from "./session.ts";
 import type { SessionStore } from "./session-store.ts";
@@ -46,7 +46,7 @@ function terminalSummary(session: ExecSession): TerminalSummary {
 	const state: TerminalState = session.hasExited
 		? { kind: "exited", exitCode: session.exitCode, signal: session.signal, failure: session.failureMessage }
 		: { kind: "running" };
-	return { id: session.id, title: oneLine(session.title, TITLE_MAX), state };
+	return { id: session.id, title: outputLine(session.title, TITLE_MAX), state };
 }
 
 function exitSucceeded(state: Extract<TerminalState, { kind: "exited" }>): boolean {
@@ -55,7 +55,7 @@ function exitSucceeded(state: Extract<TerminalState, { kind: "exited" }>): boole
 
 function stateText(state: TerminalState): string {
 	if (state.kind === "running") return tr("running", "运行中");
-	if (state.failure !== null) return tr(`failed: ${oneLine(state.failure, TITLE_MAX)}`, `失败：${oneLine(state.failure, TITLE_MAX)}`);
+	if (state.failure !== null) return tr(`failed: ${outputLine(state.failure, TITLE_MAX)}`, `失败：${outputLine(state.failure, TITLE_MAX)}`);
 	if (state.signal !== null) return state.signal;
 	return state.exitCode === null ? tr("exited", "已退出") : tr(`exit ${state.exitCode}`, `退出 ${state.exitCode}`);
 }

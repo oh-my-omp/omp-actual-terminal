@@ -3,7 +3,7 @@ import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { formatElapsed, formatElapsedUi } from "./format-time.ts";
 import { element, nodeText } from "./nodes.ts";
 import { tr } from "./omomp-shared/i18n.ts";
-import { oneLine } from "./output-safety.ts";
+import { outputLine } from "./output-safety.ts";
 import { DEFAULT_NOTICE_TEMPLATE, DEFAULT_STOP_CONFIG, fillTemplate, type NoticeTemplateField, type StopConfig } from "./stop-config.ts";
 import type { StopReason } from "./stop-reasons.ts";
 
@@ -219,7 +219,7 @@ const MONITOR_NOISY_MATCHES = 20;
 
 export function parseTerminalTitle(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
-	const title = oneLine(raw, MAX_TITLE_CHARS);
+	const title = outputLine(raw, MAX_TITLE_CHARS);
 	return title === "" ? undefined : title;
 }
 
@@ -234,7 +234,7 @@ export function outcomeText(outcome: TerminalOutcome, localized = false): string
 
 function exitStatus(exitCode: number | null, signal: string | null, localized = false): string {
 	if (exitCode !== null) return localized ? tr(`exit_code=${exitCode}`, `退出码=${exitCode}`) : `exit_code=${exitCode}`;
-	if (signal) return localized ? tr(`signal=${oneLine(signal, 32)}`, `信号=${oneLine(signal, 32)}`) : `signal=${oneLine(signal, 32)}`;
+	if (signal) return localized ? tr(`signal=${outputLine(signal, 32)}`, `信号=${outputLine(signal, 32)}`) : `signal=${outputLine(signal, 32)}`;
 	return localized ? tr("exit status unknown", "退出状态未知") : "exit status unknown";
 }
 
@@ -260,8 +260,8 @@ function watchText(watch: MonitorWatch, localized: boolean): string {
 		case "end": return t("completion", "完成");
 		case "regex": return t(`condition ${JSON.stringify(watch.condition)}`, `条件 ${JSON.stringify(watch.condition)}`);
 		case "judge": return t(
-			`intent ${JSON.stringify(oneLine(watch.intent, MAX_FAILURE_CHARS))} (judged every ${elapsed(watch.intervalMs)})`,
-			`意图 ${JSON.stringify(oneLine(watch.intent, MAX_FAILURE_CHARS))}（每 ${elapsed(watch.intervalMs)} 判定一次）`,
+			`intent ${JSON.stringify(outputLine(watch.intent, MAX_FAILURE_CHARS))} (judged every ${elapsed(watch.intervalMs)})`,
+			`意图 ${JSON.stringify(outputLine(watch.intent, MAX_FAILURE_CHARS))}（每 ${elapsed(watch.intervalMs)} 判定一次）`,
 		);
 	}
 }
@@ -286,7 +286,7 @@ function omittedLines(omitted: number): string[] {
 }
 
 function commandLine(command: string): string {
-	return `command: ${oneLine(command, MAX_META_CHARS)}`;
+	return `command: ${outputLine(command, MAX_META_CHARS)}`;
 }
 
 function noticeReason(body: NoticeBody, localized = false): string {
@@ -298,8 +298,8 @@ function noticeReason(body: NoticeBody, localized = false): string {
 			`已退出（${exitStatus(body.exitCode, body.signal, true)}），耗时 ${elapsed(body.elapsedMs)}；on_exit 唤醒`,
 		);
 		case "abnormal_return": return t(
-			`returned abnormally: ${oneLine(body.reason, MAX_FAILURE_CHARS)}`,
-			`异常返回：${oneLine(body.reason, MAX_FAILURE_CHARS)}`,
+			`returned abnormally: ${outputLine(body.reason, MAX_FAILURE_CHARS)}`,
+			`异常返回：${outputLine(body.reason, MAX_FAILURE_CHARS)}`,
 		);
 		case "monitor_match": {
 			const matched = body.lines.length + body.omitted;
@@ -321,8 +321,8 @@ function noticeReason(body: NoticeBody, localized = false): string {
 			`monitor 判定：屏幕满足 ${watchText(body.monitor.watch, localized)}`,
 		);
 		case "monitor_judge_failed": return t(
-			`monitor judge failed, monitor ended: ${oneLine(body.detail, MAX_FAILURE_CHARS)}`,
-			`monitor 判定失败，monitor 已结束：${oneLine(body.detail, MAX_FAILURE_CHARS)}`,
+			`monitor judge failed, monitor ended: ${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
+			`monitor 判定失败，monitor 已结束：${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
 		);
 		case "input_wait": return t(
 			`appears to be waiting for input: ${promptLabel(body.prompt, false)}, screen unchanged for ${Math.round(body.quietMs / 1000)}s`,
@@ -358,8 +358,8 @@ function noticeLines(body: NoticeBody): readonly string[] {
 	switch (body.kind) {
 		case "exit_wake": return [
 			commandLine(body.command),
-			`cwd: ${oneLine(body.cwd, 120)}`,
-			...(body.failure ? [`failure: ${oneLine(body.failure, MAX_FAILURE_CHARS)}`] : []),
+			`cwd: ${outputLine(body.cwd, 120)}`,
+			...(body.failure ? [`failure: ${outputLine(body.failure, MAX_FAILURE_CHARS)}`] : []),
 		];
 		case "abnormal_return": return [commandLine(body.command)];
 		case "monitor_match": return [
@@ -433,7 +433,7 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 			group.identity = identity;
 			group.described.push(described);
 		} else groups.set(identity.jobId, { identity, described: [described] });
-		const title = oneLine(identity.title, MAX_TITLE_CHARS);
+		const title = outputLine(identity.title, MAX_TITLE_CHARS);
 		details.push({
 			job_id: identity.jobId,
 			title,
@@ -450,14 +450,14 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	const items: string[] = [];
 	let actionable = false;
 	for (const { identity, described } of groups.values()) {
-		items.push(`- job_id=${identity.jobId} title=${JSON.stringify(oneLine(identity.title, MAX_TITLE_CHARS))}`);
+		items.push(`- job_id=${identity.jobId} title=${JSON.stringify(outputLine(identity.title, MAX_TITLE_CHARS))}`);
 		for (const notice of described) {
 			actionable ||= notice.actionable;
 			items.push(`  • ${notice.reason}`);
 			for (const line of notice.lines) items.push(`    ${line}`);
 		}
 		if (identity.terminalUrl) items.push(`  read ${identity.terminalUrl}`);
-		if (identity.logPath) items.push(`  log_path: ${oneLine(identity.logPath, 200)}`);
+		if (identity.logPath) items.push(`  log_path: ${outputLine(identity.logPath, 200)}`);
 	}
 	const instruction = actionable
 		? "Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user."

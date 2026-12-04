@@ -364,6 +364,16 @@ describe("omp-actual-terminal e2e", () => {
 		await h.emit("session_shutdown");
 	});
 
+	it("list_sessions strips only control bytes from a command, keeping an escape sequence's printable rest", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		const r1 = await h.call("bash", { pty: true, title: "Escaped", command: "sleep 10 # \u001b[31mred", yield_time_ms: 200 });
+		const listed = await h.call("list_sessions", {});
+		const text: string = listed.content[0].text;
+		assert.ok(text.split("\n").some((line) => line.endsWith("  sleep 10 # [31mred")), text);
+		await h.call("kill_session", { job_id: r1.details.job_id });
+		await h.emit("session_shutdown");
+	});
 
 	it("long-running command yields a session and monitor awaits completion", async () => {
 		const h = makeHarness();

@@ -127,6 +127,14 @@ function approxTokenCount(byteLength: number): number {
 	return Math.ceil(byteLength / 4);
 }
 
+export function safeMeta(value: string, max = 4096): string {
+	let end = Math.min(value.length, max * 8);
+	if (end < value.length && end > 0 && /[\ud800-\udbff]/.test(value[end - 1]!)) end--;
+	const clean = sanitizeOutputText(value.slice(0, end));
+	if (end === value.length) return oneLine(clean, max);
+	return `${oneLine(clean, Number.POSITIVE_INFINITY).slice(0, Math.max(0, max - 1))}…`;
+}
+
 type OutputEnvelope = Pick<
 	OutputResultDetails,
 	| "chunk_id"
@@ -290,7 +298,7 @@ export function deliveredReturn(result: unknown): boolean {
 
 export function truncationMarker(t: TruncationResult | undefined, logPath: string | undefined): string | null {
 	if (!t?.truncated) return null;
-	const full = logPath ? `. Full output: ${oneLine(logPath)}` : "";
+	const full = logPath ? `. Full output: ${safeMeta(logPath)}` : "";
 	if (t.lastLinePartial) {
 		return `[Showing last ${formatBytes(t.outputBytes ?? Buffer.byteLength(t.content, "utf-8"))} of final line (line ${t.totalLines} is larger than the ${formatBytes(DEFAULT_MAX_BYTES)} limit)${full}]`;
 	}
@@ -314,19 +322,19 @@ export function renderProcessResultText(shape: ProcessResultDetails): string {
 	const lines: string[] = [shape.running ? "[still running]" : "[exited]"];
 	if (shape.job_id !== undefined) lines.push(`job_id: ${shape.job_id}`);
 	if (shape.exit_code !== undefined) lines.push(`exit_code: ${shape.exit_code}`);
-	if (shape.signal) lines.push(`signal: ${oneLine(shape.signal)}`);
-	if (shape.failure_message) lines.push(`failure: ${oneLine(shape.failure_message)}`);
-	if (shape.note) lines.push(`note: ${oneLine(shape.note)}`);
-	if (shape.on_exit) lines.push(`on_exit: ${oneLine(shape.on_exit)}`);
-	if (shape.completion_notification) lines.push(`completion_notification: ${oneLine(shape.completion_notification)}`);
-	if (shape.completion_delivery) lines.push(`completion_delivery: ${oneLine(shape.completion_delivery)}`);
-	if (shape.on_exit_wake) lines.push(`on_exit_wake: ${oneLine(shape.on_exit_wake)}`);
-	if (shape.monitor) lines.push(`monitor: ${oneLine(shape.monitor)}`);
-	if (shape.tool_time_utc) lines.push(`tool_time_utc: ${oneLine(shape.tool_time_utc)}`);
-	if (shape.log_path) lines.push(`log_path: ${oneLine(shape.log_path)}`);
-	if (shape.terminal_url) lines.push(`terminal_url: ${oneLine(shape.terminal_url)}`);
-	if (shape.cwd) lines.push(`cwd: ${oneLine(shape.cwd)}`);
-	if (shape.shell) lines.push(`shell: ${oneLine(shape.shell)}`);
+	if (shape.signal) lines.push(`signal: ${safeMeta(shape.signal)}`);
+	if (shape.failure_message) lines.push(`failure: ${safeMeta(shape.failure_message)}`);
+	if (shape.note) lines.push(`note: ${safeMeta(shape.note)}`);
+	if (shape.on_exit) lines.push(`on_exit: ${safeMeta(shape.on_exit)}`);
+	if (shape.completion_notification) lines.push(`completion_notification: ${safeMeta(shape.completion_notification)}`);
+	if (shape.completion_delivery) lines.push(`completion_delivery: ${safeMeta(shape.completion_delivery)}`);
+	if (shape.on_exit_wake) lines.push(`on_exit_wake: ${safeMeta(shape.on_exit_wake)}`);
+	if (shape.monitor) lines.push(`monitor: ${safeMeta(shape.monitor)}`);
+	if (shape.tool_time_utc) lines.push(`tool_time_utc: ${safeMeta(shape.tool_time_utc)}`);
+	if (shape.log_path) lines.push(`log_path: ${safeMeta(shape.log_path)}`);
+	if (shape.terminal_url) lines.push(`terminal_url: ${safeMeta(shape.terminal_url)}`);
+	if (shape.cwd) lines.push(`cwd: ${safeMeta(shape.cwd)}`);
+	if (shape.shell) lines.push(`shell: ${safeMeta(shape.shell)}`);
 	lines.push(`wall_time_seconds: ${shape.wall_time_seconds.toFixed(3)}`);
 	lines.push(`chunk_id: ${shape.chunk_id}`);
 	if (shape.original_token_count !== undefined) lines.push(`original_token_count: ${shape.original_token_count}`);
@@ -339,17 +347,17 @@ export function renderKillResultText(shape: KillResultDetails): string {
 	const lines: string[] = [shape.killed ? "[killed]" : "[kill failed]"];
 	lines.push(`job_id: ${shape.job_id}`);
 	if (shape.pid !== undefined) lines.push(`pid: ${shape.pid}`);
-	lines.push(`requested_signal: ${oneLine(shape.requested_signal)}`);
+	lines.push(`requested_signal: ${safeMeta(shape.requested_signal)}`);
 	lines.push(`killed: ${shape.killed}`);
 	lines.push(`running: ${shape.running}`);
 	lines.push(`escalated: ${shape.escalated}`);
 	if (shape.exit_code !== undefined) lines.push(`exit_code: ${shape.exit_code}`);
-	if (shape.signal) lines.push(`signal: ${oneLine(shape.signal)}`);
-	if (shape.failure_message) lines.push(`failure: ${oneLine(shape.failure_message)}`);
-	if (shape.log_path) lines.push(`log_path: ${oneLine(shape.log_path)}`);
-	if (shape.terminal_url) lines.push(`terminal_url: ${oneLine(shape.terminal_url)}`);
-	if (shape.cwd) lines.push(`cwd: ${oneLine(shape.cwd)}`);
-	if (shape.shell) lines.push(`shell: ${oneLine(shape.shell)}`);
+	if (shape.signal) lines.push(`signal: ${safeMeta(shape.signal)}`);
+	if (shape.failure_message) lines.push(`failure: ${safeMeta(shape.failure_message)}`);
+	if (shape.log_path) lines.push(`log_path: ${safeMeta(shape.log_path)}`);
+	if (shape.terminal_url) lines.push(`terminal_url: ${safeMeta(shape.terminal_url)}`);
+	if (shape.cwd) lines.push(`cwd: ${safeMeta(shape.cwd)}`);
+	if (shape.shell) lines.push(`shell: ${safeMeta(shape.shell)}`);
 	lines.push(`wall_time_seconds: ${shape.wall_time_seconds.toFixed(3)}`);
 	lines.push(`chunk_id: ${shape.chunk_id}`);
 	if (shape.original_token_count !== undefined) lines.push(`original_token_count: ${shape.original_token_count}`);
