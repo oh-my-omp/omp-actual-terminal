@@ -33,7 +33,7 @@ import { detectStop, type StopHost } from "./stop-gate.ts";
 import { screenJudge, type ScreenJudge } from "./screen-judge.ts";
 import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
 import { type LifecycleClock, type ReclaimResult, type ShellExit, TerminalLifecycle } from "./terminal-lifecycle.ts";
-import { buildNoticeDisplayMessage, NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText } from "./terminal-notice.ts";
+import { NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText, renderNoticeMessage } from "./terminal-notice.ts";
 import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
 import { type CollectResult, NO_OUTPUT } from "./collect.ts";
 import { CompletionCoordinator, type OnExitPolicy, sanitizeMeta } from "./completion.ts";
@@ -1364,7 +1364,7 @@ export function activate(
 	registerActualTerminalCompactHandoff(pi, () => ctx.store);
 	const urlRuntime = createTerminalUrlRuntime(currentRuntime);
 	setTerminalUrlRuntime(urlRuntime);
-	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => buildNoticeDisplayMessage(message.details));
+	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => renderNoticeMessage(message.details));
 
 	pi.on("tool_execution_end", async (event) => {
 		ctx.lifecycle.commitToolReads(event.toolCallId, event.isError === true);
