@@ -37,7 +37,7 @@ import { buildNoticeDisplayMessage, NoticeDispatcher, type NoticeGate, type Noti
 import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
 import { type CollectResult, NO_OUTPUT } from "./collect.ts";
 import { CompletionCoordinator, type OnExitPolicy, sanitizeMeta } from "./completion.ts";
-import { formatElapsed, formatElapsedUi, nowUtcIso } from "./format-time.ts";
+import { formatElapsed, nowUtcIso } from "./format-time.ts";
 import { language, tr } from "./omomp-shared/i18n.ts";
 import { readTodos } from "./omomp-shared/todo-read.ts";
 import { omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
@@ -127,7 +127,6 @@ interface ExtensionCtx extends ParkedRuntime {
 	notices: NoticeDispatcher;
 	lifecycle: TerminalLifecycle;
 	ui: ExtensionContext["ui"] | undefined;
-	widgetVisible: boolean;
 	exitUnsubscribers: Map<string, () => void>;
 	/** The jobs of terminals that have not returned yet, by job id. */
 	jobs: Map<string, TerminalJob>;
@@ -813,38 +812,7 @@ function oneLineCommand(command: string, max = 120): string {
 	return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
 }
 
-function formatRunningSessionsWidget(ctx: ExtensionCtx, sessions: ExecSession[]): string[] {
-	const now = Date.now();
-	const shown = sessions.slice(0, 5);
-	const lines = [
-		tr(
-			`⚠ omp-actual-terminal: ${sessions.length} ${sessionWord(sessions.length)} still running`,
-			`⚠ omp-actual-terminal：${sessions.length} 个会话仍在运行`,
-		),
-		...shown.map((s) => {
-			const wake = ctx.coordinator.isArmed(s.id) ? tr(" [wake]", " [已唤醒]") : "";
-			const held = s.shellExited ? tr(" (shell exited, terminal held)", "（shell 已退出，终端仍被占用）") : "";
-			const elapsed = formatElapsedUi(now - s.startedAt);
-			return tr(
-				`  ${s.id} ${elapsed}${wake}${held} ${oneLineCommand(s.title, 40)} — ${oneLineCommand(s.displayCommand, 60)} (${s.cwd})`,
-				`  ${s.id} ${elapsed}${wake}${held} ${oneLineCommand(s.title, 40)} — ${oneLineCommand(s.displayCommand, 60)}（${s.cwd}）`,
-			);
-		}),
-	];
-	if (sessions.length > shown.length) {
-		lines.push(tr(
-			`  … ${sessions.length - shown.length} more; use list_sessions`,
-			`  … 还有 ${sessions.length - shown.length} 个；使用 list_sessions`,
-		));
-	}
-	lines.push(tr(
-		"  Use list_sessions, write_stdin, set_on_exit (disarm wake), or kill_session.",
-		"  使用 list_sessions、write_stdin、set_on_exit（取消唤醒）或 kill_session。",
-	));
-	return lines;
-}
-
-function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { showWidget?: boolean; notifyTree?: boolean } = {}): void {
+function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { notifyTree?: boolean } = {}): void {
 	const ui = ctx.ui;
 	if (!ui) return;
 	const sessions = runningSessions(ctx);
@@ -864,19 +832,6 @@ function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { showWidget?: boolean
 			),
 			"warning",
 		);
-	}
-
-	if (sessions.length === 0) {
-		if (ctx.widgetVisible) {
-			ui.setWidget(SESSION_UI_KEY, undefined);
-			ctx.widgetVisible = false;
-		}
-		return;
-	}
-
-	if (opts.showWidget || ctx.widgetVisible) {
-		ui.setWidget(SESSION_UI_KEY, formatRunningSessionsWidget(ctx, sessions), { placement: "aboveEditor" });
-		ctx.widgetVisible = true;
 	}
 }
 
@@ -1035,7 +990,6 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 			},
 		}),
 		ui: undefined,
-		widgetVisible: false,
 		exitUnsubscribers: new Map(),
 		jobs: new Map(),
 		pendingSessions: new Set(),
@@ -1437,7 +1391,7 @@ export function activate(
 	pi.on("session_tree", async (_event, eventCtx) => {
 		activeSessionManager = eventCtx.sessionManager;
 		ctx.ui = eventCtx.ui;
-		updateRunningSessionsUi(ctx, { showWidget: true, notifyTree: runningSessions(ctx).length > 0 });
+		updateRunningSessionsUi(ctx, { notifyTree: true });
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -1445,7 +1399,6 @@ export function activate(
 		if (agentHost && agent && agentHost.isParking(agent)) {
 			ctx.host = { kind: "parked" };
 			ctx.ui = undefined;
-			ctx.widgetVisible = false;
 			parked.hold(agentHost, agent.generation, ctx);
 			return;
 		}

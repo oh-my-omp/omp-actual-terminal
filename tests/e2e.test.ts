@@ -35,7 +35,7 @@ function makeHarness(host: TerminalHost = stubTerminalHost()) {
 	const uiEvents = {
 		notifications: [] as Array<{ message: string; type?: string }>,
 		statuses: new Map<string, string | undefined>(),
-		widgets: new Map<string, { content: string[] | undefined; options?: unknown }>(),
+		widgetKeys: [] as string[],
 	};
 
 	const stubCtx = {
@@ -43,8 +43,7 @@ function makeHarness(host: TerminalHost = stubTerminalHost()) {
 		ui: {
 			notify: (message: string, type?: string) => uiEvents.notifications.push({ message, type }),
 			setStatus: (key: string, value: string | undefined) => uiEvents.statuses.set(key, value),
-			setWidget: (key: string, content: string[] | undefined, options?: unknown) =>
-				uiEvents.widgets.set(key, { content, options }),
+			setWidget: (key: string) => uiEvents.widgetKeys.push(key),
 		},
 		hasUI: false,
 		...STUB_SESSION,
@@ -558,7 +557,7 @@ describe("omp-actual-terminal e2e", () => {
 		await h.emit("session_shutdown");
 	});
 
-	it("session_tree surfaces running sessions in the TUI", async () => {
+	it("session_tree reports running sessions through the status line and a notice, never a widget", async () => {
 		const h = makeHarness();
 		await h.emit("session_start");
 		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 10", yield_time_ms: 300 });
@@ -567,12 +566,7 @@ describe("omp-actual-terminal e2e", () => {
 
 		await h.emit("session_tree", { oldLeafId: "old", newLeafId: "new" });
 		assert.equal(h.uiEvents.statuses.get("omp-actual-terminal.sessions"), "omp-actual-terminal: 1 session running");
-		const widget = h.uiEvents.widgets.get("omp-actual-terminal.sessions");
-		const widgetContent = widget?.content;
-		if (!widgetContent) assert.fail(`widget=${JSON.stringify(widget)}`);
-		assert.ok(widgetContent[0].includes("1 session still running"), `widget=${JSON.stringify(widget)}`);
-		assert.ok(widgetContent.some((line) => line.includes(`${sid} `)), `widget=${JSON.stringify(widget)}`);
-		assert.ok(widgetContent.some((line) => line.includes("set_on_exit") || line.includes("write_stdin")), `widget=${JSON.stringify(widget)}`);
+		assert.deepEqual(h.uiEvents.widgetKeys, []);
 		assert.ok(
 			h.uiEvents.notifications.some((n) => n.type === "warning" && n.message.includes("still running after /tree")),
 			`notifications=${JSON.stringify(h.uiEvents.notifications)}`,
@@ -580,7 +574,7 @@ describe("omp-actual-terminal e2e", () => {
 
 		await h.call("kill_session", { job_id: sid });
 		assert.equal(h.uiEvents.statuses.get("omp-actual-terminal.sessions"), undefined);
-		assert.equal(h.uiEvents.widgets.get("omp-actual-terminal.sessions")?.content, undefined);
+		assert.deepEqual(h.uiEvents.widgetKeys, []);
 		await h.emit("session_shutdown");
 	});
 
@@ -597,27 +591,6 @@ describe("omp-actual-terminal e2e", () => {
 		assert.ok(
 			await waitFor(() => h.uiEvents.statuses.get("omp-actual-terminal.sessions") === undefined),
 			`status did not clear: ${h.uiEvents.statuses.get("omp-actual-terminal.sessions")}`,
-		);
-
-		const r2 = await h.call("list_sessions", {});
-		assert.equal(r2.details.sessions.find((s: { job_id: string }) => s.job_id === sid)?.exit_code, 0);
-		await h.emit("session_shutdown");
-	});
-
-	it("post-tree running-session widget clears automatically when the process exits", async () => {
-		const h = makeHarness();
-		await h.emit("session_start");
-		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.4", yield_time_ms: 250 });
-		const sid = r1.details.job_id;
-		assert.ok(typeof sid === "string", `details=${JSON.stringify(r1.details)}`);
-
-		await h.emit("session_tree", { oldLeafId: "old", newLeafId: "new" });
-		assert.ok(h.uiEvents.widgets.get("omp-actual-terminal.sessions")?.content?.[0].includes("1 session still running"));
-
-		// Poll, don't fixed-sleep (slow CI runners).
-		assert.ok(
-			await waitFor(() => h.uiEvents.widgets.get("omp-actual-terminal.sessions")?.content === undefined),
-			`widget did not clear: ${JSON.stringify(h.uiEvents.widgets.get("omp-actual-terminal.sessions"))}`,
 		);
 
 		const r2 = await h.call("list_sessions", {});
@@ -642,9 +615,7 @@ describe("omp-actual-terminal e2e", () => {
 			await waitFor(() => h.uiEvents.statuses.get("omp-actual-terminal.sessions") === "omp-actual-terminal: 1 session running"),
 			`status did not decrement: ${h.uiEvents.statuses.get("omp-actual-terminal.sessions")}`,
 		);
-		const widget = h.uiEvents.widgets.get("omp-actual-terminal.sessions")?.content?.join("\n") ?? "";
-		assert.ok(widget.includes(`${longSid} `), `widget=${widget}`);
-		assert.ok(!widget.includes(`${shortSid} `), `widget=${widget}`);
+		assert.deepEqual(h.uiEvents.widgetKeys, []);
 
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s: { job_id: string }) => s.job_id === shortSid)?.exit_code, 0);
