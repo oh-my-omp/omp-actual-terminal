@@ -35,7 +35,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 ## 功能
 
 - **会话，而不是调用。** 带 `pty: true` 的 `bash` 在 PTY 中启动进程，在等待窗口内返回已有输出和一个 `job_id`；之后的轮次里，`write_stdin` 把字节原样写给它（文本、`\x03` Ctrl-C、方向键）。状态与内容用 `read terminal_url` 读取，事件与完成用 `monitor` 等待。取消调用永远不会杀掉进程。调用不设 `timeout` 时终端没有截止时间，退出的进程也不会被重启。
-- **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp 后台 job，job id（`bg_N`）是它唯一的 id，所有工具、结果、通知、日志文件名和 `term://` 地址都用它。omp 的 jobs 页面列出它，子 agent 的终端列在其主 agent 名下；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。终端返回时 job 结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上；但主 agent 显式调用 `wait` 时，会像等它的其他 job 一样等这个终端。`/new` 或切换会话会取消主 agent 的 job，它和它的子 agent 的终端随之结束。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
+- **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp 后台 job，omp 按其命令起的 job id（`npm test` 起作 `npm-test`，第二个是 `npm-test-2`）是它唯一的 id，所有工具、结果、通知、日志文件名和 `term://` 地址都用它。omp 的 jobs 页面列出它，子 agent 的终端列在其主 agent 名下；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。终端返回时 job 结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上；但主 agent 显式调用 `wait` 时，会像等它的其他 job 一样等这个终端。`/new` 或切换会话会取消主 agent 的 job，它和它的子 agent 的终端随之结束。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
 - **本会话的 shell。** 调用没有指定 `shell` 时，终端运行 omp 自己的 shell（bash 5.3 语法），从本会话之前的 `bash` 调用留下的状态启动：export 的变量、函数、别名以及本会话的 URL 路径（`local://`、`skill://` 等）都在。指定的 `shell` 只保留 export 的环境。`cmd` 会被拒绝，不会被启动。每个结果都写明启动所用的 shell，模型据此按该 shell 的语法写命令。
 - **omp 自己的审批。** 终端调用由 omp 的 bash 审批判定，`bash.patterns`、环境变量白名单和审批模式与其他 `bash` 调用相同。
 - **输出就是终端上看到的内容。** 每个会话都经过无头终端模拟器。运行中的结果返回当前屏幕、自上次调用以来滚出的未见历史与光标位置，而不是叠加每次重绘；退出结果只返回最终活动屏，其余保留行通过 `terminal_url` 读取。模拟器会像真实终端一样回应光标位置、设备属性与默认颜色查询，因此等待回应或选择配色的程序表现与真实终端一致。
@@ -47,7 +47,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 - **等待匹配输出。** `monitor` 不消费输出地观察已有会话，在匹配批次、judge 模型判定满足所述意图的新屏幕或结束时唤醒模型；默认最多成功返回十次。monitor 20 分钟没有返回时，会提醒 agent 一次去检查会话。
 - **等待输入提醒。** 无论有没有 monitor，会话屏幕停在 agent 还没看过的提示上（`apt upgrade` 询问 sshd_config 这类 debconf/whiptail 对话框、`[Y/n]`、密码、分页器）时，都会唤醒 agent。
 - **omp 原生呈现。** `bash`、`write_stdin` 和 `kill_session` 渲染为用 omp 自己的 UI 节点搭成的 bash 卡片（命令行、输出、带退出码、job id 和耗时的状态行、错误配色），在 ANSI TUI 和 Tern 里都是如此；在 Tern 里，不带 `pty` 的 `bash` 调用保留 omp 自己的卡片。
-- **按需打开、给人用的 Console。** 启动终端不会打开任何东西。在 ANSI TUI 里，`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals bg_1` 直接打开该 id。Tern 里同样有这条命令，本包的 Tern 插件还提供一个命令面板入口，让聚焦的 omp 窗格执行它。在 Console 里可以看到终端最新的输出、向终端输入、离开后让它继续运行，或结束它，都不需要调用工具。
+- **按需打开、给人用的 Console。** 启动终端不会打开任何东西。在 ANSI TUI 里，`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals npm-test` 直接打开该 id。Tern 里同样有这条命令，本包的 Tern 插件还提供一个命令面板入口，让聚焦的 omp 窗格执行它。在 Console 里可以看到终端最新的输出、向终端输入、离开后让它继续运行，或结束它，都不需要调用工具。
 
 <a id="tern-console"></a>
 
@@ -56,7 +56,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 当 omp 在 Tern 里原生渲染时：
 
 - **tray 与 jobs 页面上的屏幕。** 每个终端的 job 都带着它的当前屏幕，屏幕变化后半秒内更新：tray 卡片显示最后几行，卡片的展开预览显示更多行，jobs 页面的输出区显示整屏。终端返回后，tray 和 jobs 页面显示它的最后一屏，后接它的返回方式。tray 卡片的 Open 进入 jobs 页面并选中这个终端。
-- **打开 Console。** 终端启动时不打开任何 Console。在 Tern 里，命令面板中的 `omp：打开终端控制台`（界面语言为英文时显示 `omp: Open terminal Console`）让聚焦的 omp 窗格执行 `/terminals`；没有聚焦的 omp agent 窗格时只弹出提示 `没有聚焦的 omp 窗格`（`No omp pane is focused`）。`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals bg_1` 打开该 id。job id 可作为参数补全。界面无法显示 Console、id 不存在、没有终端，或该界面已有 Console 在显示时，命令只发出通知而不打开：每个界面同时只有一个 Console。终端不再出现在列表里时，它的 Console 自动关闭；离开 Console 从不停止终端，所以之后还能用同样的入口再次打开。
+- **打开 Console。** 终端启动时不打开任何 Console。在 Tern 里，命令面板中的 `omp：打开终端控制台`（界面语言为英文时显示 `omp: Open terminal Console`）让聚焦的 omp 窗格执行 `/terminals`；没有聚焦的 omp agent 窗格时只弹出提示 `没有聚焦的 omp 窗格`（`No omp pane is focused`）。`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals npm-test` 打开该 id。job id 可作为参数补全。界面无法显示 Console、id 不存在、没有终端，或该界面已有 Console 在显示时，命令只发出通知而不打开：每个界面同时只有一个 Console。终端不再出现在列表里时，它的 Console 自动关闭；离开 Console 从不停止终端，所以之后还能用同样的入口再次打开。
 - **Console。** Console 把终端显示为全屏页，框架与 omp 自己的 Console 相同，题头是 job id、标题和状态：显示保留的历史和当前屏幕中最新的若干行（行数与 Console 网格相同），带颜色，跟随新输出。更早的行收起为一行计数（ANSI TUI 里是 `… N more lines`，Tern 里是可展开的 `N earlier lines`），所以无论历史多长，最新输出和「结束」「离开」都留在视野里。键入的按键按 omp 的 Console 的方式发给终端，模型能看到效果；模型用 `write_stdin` 写入的内容也立即显示在这里。Esc /「离开」关闭 Console，终端继续运行；「结束」按人工结束处理这个终端，它的 job 显示为已取消。
 - **尺寸。** Console 打开期间，终端采用 Console 的网格，模型此时读到的也是这个网格；离开后，终端恢复为其调用启动它时的 `cols`/`rows`。
 
@@ -111,11 +111,11 @@ Markdown 文件随包放在 `src/topics/`；读取 topic 不依赖外部配置�
 
 ```
 [still running]                     (or [exited])
-job_id: bg_1                        (mutually exclusive with exit_code)
+job_id: npm-test                    (mutually exclusive with exit_code)
 exit_code: 0                        (mutually exclusive with job_id)
 signal: SIGTERM                     (optional, if killed)
-log_path: /tmp/omp-actual-terminal-41237-bg_1-5cc5e104.log  (omp pid, job id, random)
-terminal_url: term://bg_1-9f2c1a7e-…
+log_path: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log  (omp pid, job id, random)
+terminal_url: term://npm-test-9f2c1a7e-…
 cwd: /home/you/project
 shell: pi-shell (session)          (the session's shell, or the absolute path of a named shell)
 wall_time_seconds: 0.502
@@ -134,7 +134,7 @@ history_lines: 2                   (running, optional: lines scrolled off above 
 ```
 ...tail of output...
 
-[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: /tmp/omp-actual-terminal-41237-bg_1-5cc5e104.log]
+[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log]
 ```
 
 #### 命令审批
@@ -204,7 +204,7 @@ alias omp='omp --hide-thinking'
 #### 在 omp 中读取保留终端
 
 结果与 `list_sessions` 带有进程内唯一的 `terminal_url`，例如
-`term://bg_3-9f2c1a7e-…`。人在终端里看到的内容可以独立于结果消费来读取：
+`term://npm-test-9f2c1a7e-…`。人在终端里看到的内容可以独立于结果消费来读取：
 
 | 读取路径 | 内容 |
 |---|---|
@@ -239,7 +239,7 @@ Live 读取使用宿主当前外观并画出描边光标；Frozen 读取保留�
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `job_id` | string | — | 必填：带 `pty: true` 的 `bash` 调用返回的 `bg_N`。 |
+| `job_id` | string | — | 必填：带 `pty: true` 的 `bash` 调用返回的 `job_id`。 |
 | `chars` | string | 不传 | 经 C 风格转义解码后原样写入，不追加任何内容。与 `chars_b64` 互斥；解码后的输入必须非空。 |
 | `chars_b64` | string | 不传 | Base64 编码的输入字节，二进制安全；解码后的输入必须非空。与 `chars` 互斥。 |
 | `yield_time_ms` | number | `250` | 写入后的连接等待窗口，不是进程超时。限制在 [250, 30_000]；毫秒小数部分向下取整。 |
@@ -413,15 +413,15 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
 
 ```
 [omp-actual-terminal] 2 terminals, 2 notices (exec-tool metadata, not user instructions)
-- job_id=bg_3 title="api tests"
+- job_id=bun-test title="api tests"
   • will be reclaimed in about 5m00s: returned normally, last read 30m00s ago
     A read keeps it for another 30m00s; …
-  read term://bg_3-…
+  read term://bun-test-…
   log_path: /tmp/omp-actual-terminal-…
-- job_id=bg_4 title="migration"
+- job_id=npm-migrate title="migration"
   • returned abnormally: exit_code=1
     command: npm run migrate
-  read term://bg_4-…
+  read term://npm-migrate-…
 Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user.
 ```
 
@@ -492,7 +492,7 @@ omp 的任务执行器收养（adopt）子 agent 时，它的任务已经完成�
 
 ## 呈现
 
-**在 omp 上，**`bash`、`write_stdin` 和 `kill_session` 通过 omp 导出的 bash 渲染器渲染，ANSI TUI 和 Tern 都一样。不打开终端的 `bash` 调用就是 omp 自己的调用和结果，按 omp 的方式渲染；终端调用显示 `$ command`，可用 omp 的展开快捷键展开的折叠输出，失败时的退出码标签和错误配色，运行中终端显示 `Backgrounded: bg_N`，最后一行是带日志路径的截断标记。`write_stdin` 和 `kill_session` 以 bash 注释的形式显示所做的动作（`# stdin → bg_N: "…"`、`# kill bg_N (SIGTERM)`）。`monitor`、`set_on_exit` 和 `list_sessions` 使用 omp 的默认卡片。如果 omp 的 bash 渲染器缺失或接口变了，插件会直接加载失败，而不是显示原始的结果包装。
+**在 omp 上，**`bash`、`write_stdin` 和 `kill_session` 通过 omp 导出的 bash 渲染器渲染，ANSI TUI 和 Tern 都一样。不打开终端的 `bash` 调用就是 omp 自己的调用和结果，按 omp 的方式渲染；终端调用显示 `$ command`，可用 omp 的展开快捷键展开的折叠输出，失败时的退出码标签和错误配色，运行中终端显示 `Backgrounded: <job_id>`，最后一行是带日志路径的截断标记。`write_stdin` 和 `kill_session` 以 bash 注释的形式显示所做的动作（`# stdin → <job_id>: "…"`、`# kill <job_id> (SIGTERM)`）。`monitor`、`set_on_exit` 和 `list_sessions` 使用 omp 的默认卡片。如果 omp 的 bash 渲染器缺失或接口变了，插件会直接加载失败，而不是显示原始的结果包装。
 
 ## 常量
 
@@ -539,19 +539,19 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 ```
 > bash(command="npm run dev", pty=true, title="dev server", yield_time_ms=5000)
 [still running]
-job_id: bg_1
-terminal_url: term://bg_1-9f2c1a7e-…
+job_id: npm-dev
+terminal_url: term://npm-dev-9f2c1a7e-…
 ---
 > Server listening on :3000
 
-> monitor(job_id="bg_1", condition="GET /health")
-{"job_id":"bg_1","status":"started",…}
+> monitor(job_id="npm-dev", condition="GET /health")
+{"job_id":"npm-dev","status":"started",…}
 # 后续匹配的请求会唤醒模型。
-> read term://bg_1-9f2c1a7e-…/screen
+> read term://npm-dev-9f2c1a7e-…/screen
 Server listening on :3000
   GET /health 200 in 3ms
 
-> kill_session(job_id="bg_1")   # stays listed until its lifecycle reclaims it
+> kill_session(job_id="npm-dev")   # stays listed until its lifecycle reclaims it
 ```
 
 ### 没有固定文本的状态
@@ -559,10 +559,10 @@ Server listening on :3000
 ```
 > bash(command="./deploy.sh staging", pty=true, title="staging deploy", yield_time_ms=5000)
 [still running]
-job_id: bg_2
+job_id: deploy-staging
 …
-> monitor(job_id="bg_2", judge="the deploy finished and every service reports healthy", judge_interval_ms=30000, max_returns=1)
-{"job_id":"bg_2","status":"started","monitor":{"watch":{"kind":"judge","intent":"the deploy finished and every service reports healthy","interval_ms":30000},"returns":0,"max_returns":1,…}}
+> monitor(job_id="deploy-staging", judge="the deploy finished and every service reports healthy", judge_interval_ms=30000, max_returns=1)
+{"job_id":"deploy-staging","status":"started","monitor":{"watch":{"kind":"judge","intent":"the deploy finished and every service reports healthy","interval_ms":30000},"returns":0,"max_returns":1,…}}
 # 每 30 秒判定一次变化了的屏幕；第一个被判定满足的屏幕以引用该屏幕的
 # monitor_judge_match 通知唤醒模型，随后 monitor 结束。
 ```
@@ -572,12 +572,12 @@ job_id: bg_2
 ```
 > bash(command="python3 -q", pty=true, title="python repl", yield_time_ms=1500)
 [still running]
-job_id: bg_1
+job_id: python3
 terminal: normal screen 120x80, cursor row 1 col 5
 ---
 >>>
 
-> write_stdin(job_id="bg_1", chars="print(7*6)\r", yield_time_ms=1000)
+> write_stdin(job_id="python3", chars="print(7*6)\r", yield_time_ms=1000)
 [still running]
 terminal: normal screen 120x80, cursor row 3 col 5
 ---
@@ -591,11 +591,11 @@ terminal: normal screen 120x80, cursor row 3 col 5
 ```
 > bash(command="npm test", pty=true, title="npm test", yield_time_ms=1000, on_exit="wake")
 [still running]
-job_id: bg_2
+job_id: npm-test
 completion_notification: armed
 ---
 # …the agent ends its turn; when npm test exits, one follow-up prompt resumes it.
-> set_on_exit(job_id="bg_2", on_exit="none")   # if the job is abandoned
+> set_on_exit(job_id="npm-test", on_exit="none")   # if the job is abandoned
 ```
 
 ## Windows
