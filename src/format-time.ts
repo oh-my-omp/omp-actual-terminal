@@ -9,22 +9,6 @@ export function formatElapsed(ms: number): string {
 	return `${hours}h${String(totalMinutes % 60).padStart(2, "0")}m`;
 }
 
-export function formatElapsedUi(ms: number): string {
-	const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-	if (totalSeconds < 60) return tr(`${totalSeconds}s`, `${totalSeconds}秒`);
-	const totalMinutes = Math.floor(totalSeconds / 60);
-	if (totalMinutes < 60) return tr(
-		`${totalMinutes}m${String(totalSeconds % 60).padStart(2, "0")}s`,
-		`${totalMinutes}分${String(totalSeconds % 60).padStart(2, "0")}秒`,
-	);
-	const hours = Math.floor(totalMinutes / 60);
-	return tr(
-		`${hours}h${String(totalMinutes % 60).padStart(2, "0")}m`,
-		`${hours}小时${String(totalMinutes % 60).padStart(2, "0")}分`,
-	);
-}
-
-
 export function formatElapsedShort(ms: number): string {
 	const s = Math.max(0, Math.round(ms / 1000));
 	if (s < 60) return `${s}s`;

@@ -47,14 +47,14 @@ that same factory before omp modules load or any tools register.
 
 ## UI language
 
-Human-facing notifications, widgets, the omp bash card annotations, the Tern
+Human-facing notifications, the status line, the omp bash card annotations, the Tern
 Console and the Tern plugin's palette entry follow `OMOMP_LANG` (`en` or `zh`,
 case-insensitive).
 When it is unset or invalid, the plugin uses the first non-empty `LC_ALL`,
 `LC_MESSAGES`, or `LANG` value (`zh*` selects Chinese); otherwise it uses English.
 For language selection this plugin does not read an `omomp` file. Tool labels
 resolve the environment once when registered for each session;
-notifications, widgets, renderers, and the Console resolve it when generating their
+notifications, the status line, renderers, and the Console resolve it when generating their
 display text. Tool descriptions, prompts, protocol values, and model-facing tool
 results remain in English.
 
@@ -977,8 +977,7 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
   A descendant that survives the shell and still holds the PTY (e.g. a
   `nohup`'d or SIGHUP-ignoring job) keeps it open; such results carry a `note`
   on how to detach it (`setsid cmd >log 2>&1 </dev/null &`; on Windows, where
-  no session shell runs that recipe, the note names only `kill_session`), and the
-  running-session widget marks the session `terminal held`. `kill_session`,
+  no session shell runs that recipe, the note names only `kill_session`). `kill_session`,
   reclaim and shutdown still signal the shell's process group then, so a
   descendant that stayed in it is ended; one that left it (`setsid`) is not.
 - **A closed terminal** never crashes the host; writes report `failure_message`.
