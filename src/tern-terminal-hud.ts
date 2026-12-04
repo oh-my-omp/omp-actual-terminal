@@ -2,10 +2,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Extension
 import {
 	createRoot,
 	effect,
-	isUiNode,
-	type JSX,
 	type JSXNode,
-	jsx,
 	type KeyEvent,
 	nativeRendering,
 	type PasteEvent,
@@ -14,7 +11,8 @@ import {
 	type UiNode,
 } from "@oh-my-pi/pi-tui";
 
-import { sanitizeOutputText } from "./output-safety.ts";
+import { element } from "./nodes.ts";
+import { oneLine } from "./output-safety.ts";
 import { tr } from "./omomp-shared/i18n.ts";
 import type { ExecSession } from "./session.ts";
 import type { SessionStore } from "./session-store.ts";
@@ -44,16 +42,11 @@ export interface TerminalEntry extends TerminalSummary {
 
 const TITLE_MAX = 120;
 
-function oneLine(text: string): string {
-	const line = sanitizeOutputText(text).replace(/\s+/g, " ").trim();
-	return line.length <= TITLE_MAX ? line : `${line.slice(0, TITLE_MAX - 1)}…`;
-}
-
 function terminalSummary(session: ExecSession): TerminalSummary {
 	const state: TerminalState = session.hasExited
 		? { kind: "exited", exitCode: session.exitCode, signal: session.signal, failure: session.failureMessage }
 		: { kind: "running" };
-	return { id: session.id, title: oneLine(session.title), state };
+	return { id: session.id, title: oneLine(session.title, TITLE_MAX), state };
 }
 
 function exitSucceeded(state: Extract<TerminalState, { kind: "exited" }>): boolean {
@@ -62,7 +55,7 @@ function exitSucceeded(state: Extract<TerminalState, { kind: "exited" }>): boole
 
 function stateText(state: TerminalState): string {
 	if (state.kind === "running") return tr("running", "运行中");
-	if (state.failure !== null) return tr(`failed: ${oneLine(state.failure)}`, `失败：${oneLine(state.failure)}`);
+	if (state.failure !== null) return tr(`failed: ${oneLine(state.failure, TITLE_MAX)}`, `失败：${oneLine(state.failure, TITLE_MAX)}`);
 	if (state.signal !== null) return state.signal;
 	return state.exitCode === null ? tr("exited", "已退出") : tr(`exit ${state.exitCode}`, `退出 ${state.exitCode}`);
 }
@@ -104,35 +97,29 @@ export function terminalPageFrame(
 	return { role: PAGE_ROLE, anchor: "bottom", size: "full", head: frameHead(entry, id) };
 }
 
-function el<K extends keyof JSX.IntrinsicElements>(kind: K, props: JSX.IntrinsicElements[K]): UiNode {
-	const node: JSXNode = jsx(kind, { ...props });
-	if (!isUiNode(node)) throw new TypeError(`omp-actual-terminal: jsx(${String(kind)}) did not build a node`);
-	return node;
-}
-
 function consoleFooter(entry: () => TerminalEntry | undefined): JSXNode {
-	return el("row", {
+	return element("row", {
 		key: "footer",
 		role: "omp.actions",
 		align: "center",
 		gap: "sm",
 		children: () => {
 			const current = entry();
-			const leave = el("button", {
+			const leave = element("button", {
 				key: "leave",
 				text: tr("Leave", "离开"),
 				keys: ["escape"],
 				actions: { click: LEAVE_ACTION },
 			});
-			if (current === undefined) return [el("spacer", { key: "spacer", grow: 1 }), leave];
+			if (current === undefined) return [element("spacer", { key: "spacer", grow: 1 }), leave];
 			const running = current.state.kind === "running";
 			return [
-				el("text", {
+				element("text", {
 					key: "note",
 					spans: [{ t: running ? tr("Keys go to the terminal", "按键将发送到终端") : tr("Terminal finished", "终端已结束"), s: "dim" }],
 				}),
-				el("spacer", { key: "spacer", grow: 1 }),
-				running ? el("button", { key: "end", text: tr("End", "结束"), variant: "danger", actions: { click: KILL_ACTION } }) : null,
+				element("spacer", { key: "spacer", grow: 1 }),
+				running ? element("button", { key: "end", text: tr("End", "结束"), variant: "danger", actions: { click: KILL_ACTION } }) : null,
 				leave,
 			];
 		},
@@ -140,17 +127,17 @@ function consoleFooter(entry: () => TerminalEntry | undefined): JSXNode {
 }
 
 export function describeTerminalPage(entry: () => TerminalEntry | undefined, rows: () => number): JSXNode {
-	return el("col", {
+	return element("col", {
 		key: "body",
 		gap: "sm",
 		min: { h: 1 },
 		children: [
-			el("text", {
+			element("text", {
 				key: "gone",
 				hidden: () => entry() !== undefined,
 				spans: [{ t: tr("This terminal is no longer stored.", "此终端已不再存储。"), s: "dim" }],
 			}),
-			el("ansi", {
+			element("ansi", {
 				key: "screen",
 				hidden: () => entry() === undefined,
 				follow: true,
@@ -319,7 +306,7 @@ class TerminalPage {
 			return consoleGrid(size.columns, size.rows).rows;
 		});
 		return nativeRendering()
-			? el("overlay", {
+			? element("overlay", {
 					role: PAGE_ROLE,
 					anchor: "bottom",
 					size: "full",
@@ -327,10 +314,10 @@ class TerminalPage {
 					...handlers,
 					children: body,
 				})
-			: el("col", {
+			: element("col", {
 					...handlers,
 					children: [
-						el("text", { key: "head", wrap: "none", truncate: "end", spans: head }),
+						element("text", { key: "head", wrap: "none", truncate: "end", spans: head }),
 						body,
 					],
 				});

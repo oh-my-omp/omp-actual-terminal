@@ -88,3 +88,11 @@ export function sanitizeOutputText(input: string): string {
 	if (!/[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufff9-\ufffb]/.test(input)) return input;
 	return stripControls(input);
 }
+
+export function oneLine(text: string, max = 4096): string {
+	let end = Math.min(text.length, max * 8);
+	if (end < text.length && end > 0 && /[\ud800-\udbff]/.test(text[end - 1]!)) end--;
+	const line = sanitizeOutputText(text.slice(0, end)).replace(/\s+/g, " ").trim();
+	if (end === text.length && line.length <= max) return line;
+	return `${line.slice(0, Math.max(0, max - 1))}…`;
+}

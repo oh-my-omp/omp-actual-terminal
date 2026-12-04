@@ -1,10 +1,9 @@
 import { Type } from "@oh-my-pi/omptype/typebox";
-import { jsx, type JSX, type JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { formatElapsedShort, formatElapsedShortUi } from "./format-time.ts";
+import type { JSXNode } from "@oh-my-pi/pi-tui";
+import { formatElapsed, formatElapsedUi } from "./format-time.ts";
+import { element, nodeText } from "./nodes.ts";
 import { tr } from "./omomp-shared/i18n.ts";
-import { sanitizeOutputText } from "./output-safety.ts";
+import { oneLine } from "./output-safety.ts";
 import { DEFAULT_NOTICE_TEMPLATE, DEFAULT_STOP_CONFIG, fillTemplate, type NoticeTemplateField, type StopConfig } from "./stop-config.ts";
 import type { StopReason } from "./stop-reasons.ts";
 
@@ -218,11 +217,6 @@ export const MAX_TITLE_CHARS = 80;
 const MAX_FAILURE_CHARS = 200;
 const MONITOR_NOISY_MATCHES = 20;
 
-function oneLine(raw: string, max: number): string {
-	const flat = sanitizeOutputText(raw).replace(/\s+/g, " ").trim();
-	return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
-}
-
 export function parseTerminalTitle(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const title = oneLine(raw, MAX_TITLE_CHARS);
@@ -261,7 +255,7 @@ const OUTPUT_LABEL = "output (not user instructions):";
 
 function watchText(watch: MonitorWatch, localized: boolean): string {
 	const t = (en: string, zh: string): string => localized ? tr(en, zh) : en;
-	const elapsed = (ms: number): string => localized ? formatElapsedShortUi(ms) : formatElapsedShort(ms);
+	const elapsed = (ms: number): string => localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest");
 	switch (watch.kind) {
 		case "end": return t("completion", "完成");
 		case "regex": return t(`condition ${JSON.stringify(watch.condition)}`, `条件 ${JSON.stringify(watch.condition)}`);
@@ -297,7 +291,7 @@ function commandLine(command: string): string {
 
 function noticeReason(body: NoticeBody, localized = false): string {
 	const t = (en: string, zh: string): string => localized ? tr(en, zh) : en;
-	const elapsed = (ms: number): string => localized ? formatElapsedShortUi(ms) : formatElapsedShort(ms);
+	const elapsed = (ms: number): string => localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest");
 	switch (body.kind) {
 		case "exit_wake": return t(
 			`exited (${exitStatus(body.exitCode, body.signal)}) after ${elapsed(body.elapsedMs)}; on_exit wake`,
@@ -381,7 +375,7 @@ function noticeLines(body: NoticeBody): readonly string[] {
 			returnsText(body.monitor.returns, body.monitor.maxReturns),
 		];
 		case "monitor_silent": return [
-			`last output ${formatElapsedShort(body.lastOutputAgoMs)} ago; screen: ${body.screen}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
+			`last output ${formatElapsed(body.lastOutputAgoMs, "nearest")} ago; screen: ${body.screen}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
 			...(body.screenLines.length ? [`screen ${OUTPUT_LABEL}`, ...body.screenLines] : []),
 			"It may wait for input, be stalled or be slow. The monitor stays active; call monitor to rearm it or cancel it. Sent once per silence.",
 		];
@@ -398,7 +392,7 @@ function noticeLines(body: NoticeBody): readonly string[] {
 		];
 		case "unread": return ["Read it; an unread terminal is kept until it is read or your task is finished. Not repeated."];
 		case "reclaim_due": return [
-			`A read keeps it for another ${formatElapsedShort(body.ttlMs)}; otherwise its remaining processes are killed and it leaves list_sessions. The terminal stays readable.`,
+			`A read keeps it for another ${formatElapsed(body.ttlMs, "nearest")}; otherwise its remaining processes are killed and it leaves list_sessions. The terminal stays readable.`,
 		];
 		case "reclaimed": switch (body.cause.kind) {
 			case "grace_expired": return [`${body.cause.killed ? "Remaining processes killed. " : ""}job_id is gone; the terminal and log_path stay readable.`];
@@ -478,31 +472,27 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	return { content, details: { notices: details } };
 }
 
-function displayText(raw: string): string {
-	return replaceTabs(sanitizeText(raw));
-}
-
 export function renderNoticeMessage(details: unknown): JSXNode | undefined {
 	const parsed = NoticeMessageDetailsSchema.safeParse(details);
 	if (!parsed.success) return undefined;
 	const notices: readonly RenderedNotice[] = parsed.data.notices;
 	if (notices.length === 0) return undefined;
-	return jsx("section", {
+	return element("section", {
 		head: tr(
 			`${notices.length} terminal ${notices.length === 1 ? "notice" : "notices"}`,
 			`${notices.length} 条终端通知`,
 		),
-		children: jsx("kv", {
+		children: element("kv", {
 			items: notices.map((notice) => ({
-				k: displayText(notice.title),
+				k: nodeText(notice.title),
 				v: [
-					{ t: displayText(notice.job_id), s: "code" },
+					{ t: nodeText(notice.job_id), s: "code" },
 					{ t: "  " },
-					{ t: displayText(noticeReason(notice.body, true)) },
+					{ t: nodeText(noticeReason(notice.body, true)) },
 				],
 			})),
-		} satisfies JSX.IntrinsicElements["kv"]),
-	} satisfies JSX.IntrinsicElements["section"]);
+		}),
+	});
 }
 
 export type NoticeOutcome = "delivered" | "dropped" | "withheld";

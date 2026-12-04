@@ -620,19 +620,21 @@ src/
 ├── terminal-job.ts       # a terminal as an omp job: registration, its screen as progress, its status and last screen at the return, cancels from omp
 ├── collect.ts            # CollectResult: screen, final screen or none
 ├── long-wait.ts          # event-driven waits (collection, shutdown, kill)
-├── format-time.ts        # elapsed labels and host UTC time
+├── format-time.ts        # elapsed labels, the bash card's wall time and host UTC time
 ├── completion.ts         # on_exit "wake" coordination (exactly-once), monitor ownership
 ├── notify.ts             # Notify / Gate / sleep primitives
 ├── pty.ts                # Bun.Terminal backend, host admission, spawn preflight, shell-exit events, process-group signals, Windows tree-kill
 ├── bash-tool.ts          # the plugin's `bash` schema; splits a call between omp's bash and a terminal
 ├── terminal-host.ts      # omp's bash, session-shell seed, shell process and URL mounts, loaded at factory time
 ├── shell.ts              # shell choice (session shell, explicit shell, refused cmd) and argv; omp's POSIX-shell test
-├── output-safety.ts      # terminal-control stripping
+├── output-safety.ts      # terminal-control stripping and the one-line clamp for titles, commands and metadata
 ├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
 ├── unescape.ts           # C-style escape decoder for `chars`
-├── omp-presentation.ts   # omp host detection, bash-renderer delegation, theme appearance
+├── omp-presentation.ts   # omp host detection, bash-renderer delegation, the bash/write/kill cards, theme appearance
+├── nodes.ts              # node construction and external text cleaned for nodes
+├── host-internals.ts     # every omp-internal module and instance this plugin reaches (agent registry/lifecycle, AgentSession's job manager, the Console's pty-console)
 ├── shell-host.ts         # omp's cmd.exe test, loaded at factory time
 ├── agent-park.ts         # omp's agent registry/lifecycle reader; parked subagents' terminal runtimes
 ├── session-binding.ts    # activation-local AgentSession identity for bash settings, stop detectors and the terminals' job owner

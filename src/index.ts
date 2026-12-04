@@ -43,7 +43,7 @@ import { readTodos } from "./omomp-shared/todo-read.ts";
 import { omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
 import { sleep } from "./notify.ts";
-import { sanitizeOutputText } from "./output-safety.ts";
+import { oneLine, sanitizeOutputText } from "./output-safety.ts";
 import type { MonitorScriptResult } from "./script-result.ts";
 import { ExecSession } from "./session.ts";
 import { SessionStore } from "./session-store.ts";
@@ -807,13 +807,6 @@ function sessionWord(count: number): string {
 	return count === 1 ? tr("session", "会话") : tr("sessions", "会话");
 }
 
-function oneLineCommand(command: string, max = 120): string {
-	// sanitizeMeta strips control chars (ESC included) — \s+ alone would let
-	// terminal escape sequences through to widgets and pickers.
-	const oneLine = sanitizeMeta(command).replace(/\s+/g, " ").trim();
-	return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
-}
-
 function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { notifyTree?: boolean } = {}): void {
 	const ui = ctx.ui;
 	if (!ui) return;
@@ -1107,7 +1100,7 @@ function createTerminalUrlRuntime(getCtx: () => ExtensionCtx): TerminalUrlRuntim
 				const mon = runtime.coordinator.monitorStatus(s.id);
 				const monitor = mon ? ` [monitor ${mon.returns}/${mon.max_returns} ${watchLabel(mon.watch)}]` : "";
 				const urlPart = s.terminalUrl ? ` url=${s.terminalUrl}` : "";
-				return `  job_id=${s.id} ${JSON.stringify(s.title)} [${status}] pid=${s.pid ?? "?"} ${elapsed}${wake}${monitor}${lifeTag}${urlPart} cmd=${JSON.stringify(oneLineCommand(s.displayCommand, 60))} log=${s.logPath}`;
+				return `  job_id=${s.id} ${JSON.stringify(s.title)} [${status}] pid=${s.pid ?? "?"} ${elapsed}${wake}${monitor}${lifeTag}${urlPart} cmd=${JSON.stringify(oneLine(s.displayCommand, 60))} log=${s.logPath}`;
 			});
 			return `${header}\n${lines.join("\n")}`;
 		},
@@ -1720,7 +1713,7 @@ export function activate(
 						const life = s.lifecycle ? `  [returned ${s.lifecycle.returned}; ${s.lifecycle.read ? "read" : "unread"}; ${s.lifecycle.phase}]` : "";
 						const wake = s.wake_armed ? " [wake]" : "";
 						const monitor = s.monitor ? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]` : "";
-						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLineCommand(s.command, 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}`;
+						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLine(s.command, 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}`;
 					})
 				: ["  (no terminals)"];
 			const header = `omp-actual-terminal terminals (${runningCount} running, ${returnedCount} returned):`;

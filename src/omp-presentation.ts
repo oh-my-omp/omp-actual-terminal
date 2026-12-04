@@ -8,11 +8,11 @@ import type {
 import type { BashToolDetails } from "@oh-my-pi/pi-coding-agent/tools";
 import type * as GhCache from "@oh-my-pi/pi-coding-agent/tools/gh-cache-invalidation";
 import { z } from "@oh-my-pi/omptype/zod";
-import { jsx, nativeRendering } from "@oh-my-pi/pi-tui";
-import type { JSX, JSXNode, UiKind } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { nativeRendering } from "@oh-my-pi/pi-tui";
+import type { JSXNode } from "@oh-my-pi/pi-tui";
 import type * as ThemeRuntime from "@oh-my-pi/pi-tui/theme/runtime";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { formatWallTime } from "./format-time.ts";
+import { element, nodeText } from "./nodes.ts";
 
 import { sanitizeOutputText } from "./output-safety.ts";
 import { tr } from "./omomp-shared/i18n.ts";
@@ -77,13 +77,6 @@ interface ShellToolHooks {
 		args?: unknown,
 	) => JSXNode | undefined;
 	readonly mergeCallAndResult: true;
-}
-
-function element<K extends UiKind>(
-	kind: K,
-	attributes: JSX.IntrinsicElements[K] & Readonly<Record<string, unknown>>,
-): JSXNode {
-	return jsx(kind, attributes);
 }
 
 export type ResultView =
@@ -329,14 +322,6 @@ function collapsedOutput(text: string, expanded: boolean): string {
 	return lines.length <= COLLAPSED_OUTPUT_LINES ? body : lines.slice(-COLLAPSED_OUTPUT_LINES).join("\n");
 }
 
-function formatWallTime(ms: number): string {
-	if (ms < 1000) return `${Math.round(ms)}ms`;
-	if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-	const minutes = Math.floor(ms / 60_000);
-	const seconds = Math.floor((ms % 60_000) / 1000);
-	return seconds > 0 ? `${minutes}m${seconds}s` : `${minutes}m`;
-}
-
 type CardOutcome =
 	| { readonly kind: "running" }
 	| { readonly kind: "background"; readonly jobId: string }
@@ -387,10 +372,6 @@ function statusGlyph(outcome: CardOutcome): JSXNode | undefined {
 		case "killed":
 			return undefined;
 	}
-}
-
-function nodeText(text: string): string {
-	return replaceTabs(sanitizeText(text));
 }
 
 function summaryText(command: string | undefined): string {
