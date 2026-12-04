@@ -1,15 +1,18 @@
 import type {
 	ExtensionAPI,
-	ExtensionRender,
 	ExtensionTheme,
 	ToolDefinition,
 	ToolRenderResultOptions,
 	TruncationResult,
 } from "@oh-my-pi/pi-coding-agent";
+import type { BashToolDetails } from "@oh-my-pi/pi-coding-agent/tools";
 import type * as GhCache from "@oh-my-pi/pi-coding-agent/tools/gh-cache-invalidation";
+import { z } from "@oh-my-pi/omptype/zod";
 import { jsx, nativeRendering } from "@oh-my-pi/pi-tui";
 import type { JSX, JSXNode, UiKind } from "@oh-my-pi/pi-tui";
+import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type * as ThemeRuntime from "@oh-my-pi/pi-tui/theme/runtime";
+import { sanitizeText } from "@oh-my-pi/pi-utils";
 
 import { sanitizeOutputText } from "./output-safety.ts";
 import { tr } from "./omomp-shared/i18n.ts";
@@ -17,7 +20,7 @@ import { omompTool } from "./omomp-shared/tool-entry.ts";
 import { requireBunRuntime } from "./pty.ts";
 import type { SessionStore } from "./session-store.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
-import { truncationMarker } from "./tool-result.ts";
+import { returnedAbnormally, truncationMarker } from "./tool-result.ts";
 import { type AgentHost, loadAgentHost } from "./agent-park.ts";
 import { loadShellHost, type ShellHost } from "./shell-host.ts";
 import { loadTerminalHost, type TerminalHost } from "./terminal-host.ts";
@@ -38,11 +41,7 @@ export interface ShellArgs {
 	readonly cwd?: string;
 }
 
-export interface ShellDetails {
-	readonly exitCode?: number;
-	readonly wallTimeMs?: number;
-	readonly async?: { readonly state: "running"; readonly jobId: string; readonly type: "bash" };
-}
+export type ShellDetails = Pick<BashToolDetails, "exitCode" | "wallTimeMs" | "async">;
 
 export interface ShellResult {
 	readonly content: Array<{ type: "text"; text: string }>;
@@ -60,18 +59,23 @@ type ToolRenderResult = Parameters<NonNullable<ToolDefinition["renderResult"]>>[
 
 type ShellHeadline = "command" | "description";
 
+export interface ShellTool {
+	readonly label: () => string;
+	readonly headline: ShellHeadline;
+}
+
 interface ShellToolHooks {
 	readonly renderCall: (
 		args: unknown,
 		options: ToolRenderResultOptions,
 		theme?: ExtensionTheme,
-	) => ExtensionRender | undefined;
+	) => JSXNode | undefined;
 	readonly renderResult: (
 		result: ToolRenderResult,
 		options: ToolRenderResultOptions,
 		theme?: ExtensionTheme,
 		args?: unknown,
-	) => ExtensionRender | undefined;
+	) => JSXNode | undefined;
 	readonly mergeCallAndResult: true;
 }
 
@@ -94,6 +98,7 @@ export type ResultView =
 	| {
 			readonly kind: "exited";
 			readonly output: string;
+			readonly abnormal: boolean;
 			readonly exitCode: number | undefined;
 			readonly signal: string | undefined;
 			readonly failure: string | undefined;
@@ -183,11 +188,14 @@ export function parseResultView(result: ToolRenderResult, isPartial: boolean): R
 				return { kind: "backgrounded", output, jobId, wallTimeMs, marker };
 			}
 			if (details.status === "exited") {
+				const exitCode = optionalNumber(details.exit_code);
+				const signal = optionalString(details.signal);
 				return {
 					kind: "exited",
 					output,
-					exitCode: optionalNumber(details.exit_code),
-					signal: optionalString(details.signal),
+					abnormal: returnedAbnormally({ status: "exited", exit_code: exitCode, signal, failure_message: failure }),
+					exitCode,
+					signal,
 					failure,
 					wallTimeMs,
 					marker,
@@ -239,7 +247,7 @@ export function toShellResult(view: ResultView): ShellResult {
 					view.marker,
 				]),
 				{ exitCode: view.exitCode, wallTimeMs: view.wallTimeMs },
-				(view.exitCode !== undefined && view.exitCode !== 0) || view.signal !== undefined || view.failure !== undefined,
+				view.abnormal,
 			);
 		case "killed":
 			return shellResult(
@@ -329,24 +337,75 @@ function formatWallTime(ms: number): string {
 	return seconds > 0 ? `${minutes}m${seconds}s` : `${minutes}m`;
 }
 
-interface CardState {
+type CardOutcome =
+	| { readonly kind: "running" }
+	| { readonly kind: "background"; readonly jobId: string }
+	| { readonly kind: "exited"; readonly exitCode: number; readonly failed: boolean }
+	| { readonly kind: "failed" }
+	| { readonly kind: "killed" };
+
+function cardOutcome(result: ShellResult | undefined, options: ToolRenderResultOptions): CardOutcome {
+	const job = result?.details.async;
+	if (job?.state === "running") return { kind: "background", jobId: job.jobId };
+	if (result === undefined || options.isPartial) return { kind: "running" };
+	const exitCode = result.details.exitCode;
+	if (exitCode !== undefined) return { kind: "exited", exitCode, failed: exitCode !== 0 || result.isError };
+	return result.isError ? { kind: "failed" } : { kind: "killed" };
+}
+
+interface StateWord {
 	readonly word: string;
 	readonly token: string;
 }
 
-function cardState(result: ShellResult | undefined, options: ToolRenderResultOptions): CardState {
-	const job = result?.details.async;
-	if (job !== undefined) return { word: `background · job ${job.jobId}`, token: "warning" };
-	if (result === undefined || options.isPartial) return { word: "running", token: "warning" };
-	const exitCode = result.details.exitCode;
-	if (exitCode !== undefined) {
-		return { word: `exit ${exitCode}`, token: exitCode === 0 && !result.isError ? "success" : "error" };
+function stateWord(outcome: CardOutcome): StateWord {
+	switch (outcome.kind) {
+		case "running":
+			return { word: tr("running", "运行中"), token: "warning" };
+		case "background":
+			return { word: tr(`background · job ${outcome.jobId}`, `后台 · 作业 ${outcome.jobId}`), token: "warning" };
+		case "exited":
+			return { word: tr(`exit ${outcome.exitCode}`, `退出 ${outcome.exitCode}`), token: outcome.failed ? "error" : "success" };
+		case "failed":
+			return { word: tr("failed", "失败"), token: "error" };
+		case "killed":
+			return { word: tr("killed", "已结束"), token: "muted" };
 	}
-	return result.isError ? { word: "failed", token: "error" } : { word: "killed", token: "muted" };
+}
+
+function statusGlyph(outcome: CardOutcome): JSXNode | undefined {
+	switch (outcome.kind) {
+		case "running":
+			return element("spinner", {});
+		case "exited":
+			return outcome.failed
+				? element("icon", { name: "status.error", tone: "error" })
+				: element("icon", { name: "status.success", tone: "success" });
+		case "failed":
+			return element("icon", { name: "status.error", tone: "error" });
+		case "background":
+		case "killed":
+			return undefined;
+	}
+}
+
+function nodeText(text: string): string {
+	return replaceTabs(sanitizeText(text));
+}
+
+function summaryText(command: string | undefined): string {
+	return command === undefined ? "…" : nodeText(command).replace(/\s*\n\s*/g, " ").trim();
+}
+
+function headRow(tool: ShellTool, args: ShellArgs, outcome: CardOutcome): JSXNode {
+	const glyph = statusGlyph(outcome);
+	const label = element("text", { spans: [{ t: nodeText(tool.label()), s: "strong" }], wrap: "none" });
+	const summary = element("text", { spans: [{ t: summaryText(args.command), s: "muted" }], wrap: "none", truncate: "end" });
+	return element("row", { gap: "xs", children: glyph === undefined ? [label, summary] : [glyph, label, summary] });
 }
 
 function headlineNode(command: string | undefined, headline: ShellHeadline): JSXNode {
-	const text = command ?? "…";
+	const text = command === undefined ? "…" : nodeText(command);
 	switch (headline) {
 		case "command":
 			return element("code", { lang: "bash", text: `$ ${text}` });
@@ -355,33 +414,37 @@ function headlineNode(command: string | undefined, headline: ShellHeadline): JSX
 	}
 }
 
-function footerNode(result: ShellResult | undefined, options: ToolRenderResultOptions): JSXNode {
-	const state = cardState(result, options);
+function footerNode(outcome: CardOutcome, wallTimeMs: number | undefined): JSXNode {
+	const state = stateWord(outcome);
 	const spans: Array<{ readonly t: string; readonly s?: string }> = [{ t: state.word, s: state.token }];
-	const wallTimeMs = result?.details.wallTimeMs;
 	if (wallTimeMs !== undefined) spans.push({ t: " · ", s: "muted" }, { t: formatWallTime(wallTimeMs), s: "muted" });
 	return element("text", { spans });
 }
 
 export function shellCard(
+	tool: ShellTool,
 	args: ShellArgs,
 	result: ShellResult | undefined,
 	options: ToolRenderResultOptions,
-	headline: ShellHeadline,
-): ExtensionRender {
-	const children: JSXNode[] = [headlineNode(args.command, headline)];
+): JSXNode {
+	const outcome = cardOutcome(result, options);
 	const output = result === undefined ? "" : collapsedOutput(contentText(result), options.expanded);
-	if (output.length > 0) children.push(element("ansi", { text: output }));
-	children.push(footerNode(result, options));
-	return element("col", { gap: "xs", children });
+	const body: JSXNode[] = [];
+	if (output.length > 0) body.push(element("ansi", { text: output }));
+	body.push(footerNode(outcome, result?.details.wallTimeMs));
+	if (nativeRendering()) {
+		return element("col", { gap: "xs", children: [headlineNode(args.command, tool.headline), ...body] });
+	}
+	const unfolded = options.expanded && tool.headline === "command" ? [headlineNode(args.command, tool.headline)] : [];
+	return element("col", { gap: "xs", children: [headRow(tool, args, outcome), ...unfolded, ...body] });
 }
 
-export function shellToolHooks(headline: ShellHeadline, adaptArgs: (args: unknown) => ShellArgs): ShellToolHooks {
+export function shellToolHooks(tool: ShellTool, adaptArgs: (args: unknown) => ShellArgs): ShellToolHooks {
 	return {
 		mergeCallAndResult: true,
-		renderCall: (args, options) => shellCard(adaptArgs(args), undefined, options, headline),
+		renderCall: (args, options) => shellCard(tool, adaptArgs(args), undefined, options),
 		renderResult: (result, options, _theme, args) =>
-			shellCard(adaptArgs(args), toShellResult(parseResultView(result, options.isPartial)), options, headline),
+			shellCard(tool, adaptArgs(args), toShellResult(parseResultView(result, options.isPartial)), options),
 	};
 }
 
@@ -393,40 +456,53 @@ function isTerminalCall(args: unknown): boolean {
 	return streamedArgs<"pty">(args)?.pty === true;
 }
 
+const hostBashDetails = z.object({
+	exitCode: z.number().optional(),
+	wallTimeMs: z.number().optional(),
+	async: z
+		.object({
+			state: z.enum(["running", "completed", "failed", "cancelled"]),
+			jobId: z.string(),
+			type: z.literal("bash"),
+		})
+		.optional(),
+});
+
+function hostDetails(value: unknown): ShellDetails {
+	const parsed = hostBashDetails.safeParse(value);
+	if (!parsed.success) return {};
+	const details: ShellDetails = parsed.data;
+	return details;
+}
+
 function ompShellResult(result: ToolRenderResult): ShellResult {
-	const details = recordOf(result.details);
-	const job = recordOf(details?.async);
-	const jobId = job?.state === "running" && typeof job.jobId === "string" ? job.jobId : undefined;
+	const details = hostDetails(result.details);
 	const isError = result.isError === true;
-	const exitCode = optionalNumber(details?.exitCode) ?? (isError ? undefined : 0);
-	const wallTimeMs = optionalNumber(details?.wallTimeMs);
+	const exitCode = details.exitCode ?? (isError ? undefined : 0);
+	const job = details.async?.state === "running" ? details.async : undefined;
 	return shellResult(
 		sanitizeOutputText(contentText(result)),
-		jobId === undefined
-			? { exitCode, wallTimeMs }
-			: { exitCode, wallTimeMs, async: { state: "running", jobId, type: "bash" } },
+		job === undefined
+			? { exitCode, wallTimeMs: details.wallTimeMs }
+			: { exitCode, wallTimeMs: details.wallTimeMs, async: job },
 		isError,
 	);
 }
 
-export function bashToolHooks(): ShellToolHooks {
+export function bashToolHooks(label: () => string): ShellToolHooks {
+	const tool: ShellTool = { label, headline: "command" };
 	return {
 		mergeCallAndResult: true,
 		renderCall: (args, options) => {
 			if (!isTerminalCall(args) && nativeRendering()) return undefined;
-			return shellCard(shellArgsOf(args), undefined, options, "command");
+			return shellCard(tool, shellArgsOf(args), undefined, options);
 		},
 		renderResult: (result, options, _theme, args) => {
 			if (isTerminalResult(result)) {
-				return shellCard(
-					shellArgsOf(args),
-					toShellResult(parseResultView(result, options.isPartial)),
-					options,
-					"command",
-				);
+				return shellCard(tool, shellArgsOf(args), toShellResult(parseResultView(result, options.isPartial)), options);
 			}
 			if (nativeRendering()) return undefined;
-			return shellCard(shellArgsOf(args), ompShellResult(result), options, "command");
+			return shellCard(tool, shellArgsOf(args), ompShellResult(result), options);
 		},
 	};
 }
@@ -439,14 +515,16 @@ function isShellPresented(name: string): name is ShellPresentedTool {
 }
 
 export async function presentOnOmp(pi: ExtensionAPI): Promise<ExtensionAPI> {
-	const hooks: Record<ShellPresentedTool, ShellToolHooks> = {
-		bash: bashToolHooks(),
-		write_stdin: shellToolHooks("description", (args) => writeStdinShellArgs(streamedArgs(args))),
-		kill_session: shellToolHooks("description", (args) => killShellArgs(streamedArgs(args))),
+	const presenters: Record<ShellPresentedTool, (label: () => string) => ShellToolHooks> = {
+		bash: bashToolHooks,
+		write_stdin: (label) =>
+			shellToolHooks({ label, headline: "description" }, (args) => writeStdinShellArgs(streamedArgs(args))),
+		kill_session: (label) =>
+			shellToolHooks({ label, headline: "description" }, (args) => killShellArgs(streamedArgs(args))),
 	};
 	const registerTool: ExtensionAPI["registerTool"] = (definition) => {
 		const overrides = isShellPresented(definition.name)
-			? { loadMode: "essential" as const, ...hooks[definition.name] }
+			? { loadMode: "essential" as const, ...presenters[definition.name](() => definition.label) }
 			: { loadMode: "essential" as const };
 		// Copied by descriptor: a spread would freeze getters such as bash's settings-dependent
 		// `description` and `parameters` at their registration-time value.

@@ -14,13 +14,14 @@ interface Details {
 	sessions?: Array<{ job_id: string; running: boolean }>;
 }
 interface ToolDef {
-	execute: (id: string, params: object, signal: undefined, onUpdate: undefined, ctx: object) => Promise<{ details: Details }>;
+	execute: (id: string, params: object, signal: undefined, onUpdate: undefined, ctx: object) => Promise<{ details: Details; isError?: boolean }>;
 }
 type Handler = (event: object, ctx: object) => unknown;
 
 interface Harness {
 	readonly jobs: AsyncJobManager;
 	call(name: string, params: object): Promise<Details>;
+	result(name: string, params: object): Promise<{ details: Details; isError?: boolean }>;
 	shutdown(): Promise<void>;
 }
 
@@ -44,6 +45,9 @@ async function makeHarness(jobs: AsyncJobManager = stubJobManager()): Promise<Ha
 		jobs,
 		async call(name, params) {
 			return (await tools[name]!.execute("call", params, undefined, undefined, ctx)).details;
+		},
+		result(name, params) {
+			return tools[name]!.execute("call", params, undefined, undefined, ctx);
 		},
 		async shutdown() {
 			for (const h of handlers.session_shutdown ?? []) await h({}, ctx);
@@ -162,6 +166,25 @@ describe("terminals as omp jobs", () => {
 		assert.equal(h.jobs.getJob(ok)?.progressText, "done here\n\nreturned normally");
 		assert.match(h.jobs.getJob(bad)?.errorText ?? "", /^started\nbroke here\n\nreturned abnormally \(/);
 		assert.equal(h.jobs.getJob(bad)?.progressText, h.jobs.getJob(bad)?.errorText);
+	});
+
+	it("gives the bash card the same failed or done as the terminal's job for one return", async () => {
+		const h = await makeHarness();
+		for (const [code, status] of [[3, "failed"], [0, "completed"]] as const) {
+			const result = await h.result("bash", { pty: true, title: `exit ${code}`, command: `printf hello-from-pty; exit ${code}`, shell: SHELL, yield_time_ms: 5000 });
+			assert.equal(result.details.exit_code, code);
+			const job = h.jobs.getAllJobs().find((candidate) => candidate.label === `exit ${code}`);
+			assert.ok(job, "the terminal became a job");
+			assert.equal(await statusOf(h.jobs, job.id, status), status);
+			assert.equal(result.isError === true, status === "failed");
+		}
+		const waiting = await h.call("bash", { pty: true, title: "typed", command: "read line; exit 4", shell: SHELL, yield_time_ms: 250 });
+		const id = waiting.job_id;
+		assert.ok(id !== undefined, JSON.stringify(waiting));
+		const typed = await h.result("write_stdin", { job_id: id, chars: "x\n", yield_time_ms: 5000 });
+		assert.equal(typed.details.exit_code, 4);
+		assert.equal(await statusOf(h.jobs, id, "failed"), "failed");
+		assert.equal(typed.isError, true);
 	});
 
 	it("returns omp's limit error verbatim and starts nothing at capacity", async () => {

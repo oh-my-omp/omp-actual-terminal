@@ -51,10 +51,12 @@ import { type JobHost, TerminalJob } from "./terminal-job.ts";
 import { buildShellCommand, chooseShell, IS_WINDOWS, resolveBinary, resolveWindowsShell, type TerminalShell } from "./shell.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import {
+	deliveredReturn,
 	finalizeKillResult,
 	finalizeProcessResult,
 	renderKillResultText,
 	renderProcessResultText,
+	returnedAbnormally,
 	terminalViewDetails,
 	type FinalizeProcessInput,
 	type ProcessOperation,
@@ -1173,7 +1175,7 @@ function createTerminalUrlRuntime(getCtx: () => ExtensionCtx): TerminalUrlRuntim
 				undefined,
 				callId,
 			);
-			const isErr = (shape.exit_code != null && shape.exit_code !== 0) || shape.signal != null || shape.failure_message != null;
+			const isErr = returnedAbnormally(shape);
 			if (synthetic) {
 				runtime.lifecycle.commitToolReads(callId, isErr);
 				runtime.coordinator.handleToolExecutionEnd(callId, isErr);
@@ -1367,8 +1369,9 @@ export function activate(
 	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => buildNoticeDisplayMessage(message.details));
 
 	pi.on("tool_execution_end", async (event) => {
-		ctx.lifecycle.commitToolReads(event.toolCallId, event.isError === true);
-		ctx.coordinator.handleToolExecutionEnd(event.toolCallId, event.isError === true);
+		const failed = event.isError === true && !deliveredReturn(event.result);
+		ctx.lifecycle.commitToolReads(event.toolCallId, failed);
+		ctx.coordinator.handleToolExecutionEnd(event.toolCallId, failed);
 	});
 	pi.on("agent_start", async () => {
 		await refreshStopConfig(hostCwd);
@@ -1514,6 +1517,7 @@ export function activate(
 					return {
 						content: [{ type: "text", text: renderProcessResultText(shape) }],
 						details: shape,
+						...(returnedAbnormally(shape) ? { isError: true } : {}),
 					};
 				}
 			}
@@ -1548,6 +1552,7 @@ export function activate(
 			return {
 				content: [{ type: "text", text: renderProcessResultText(shape) }],
 				details: shape,
+				...(returnedAbnormally(shape) ? { isError: true } : {}),
 			};
 		},
 	} satisfies ToolDefinition<typeof writeStdinParameters> & { docTopics(): Readonly<Record<string, string>> }));
