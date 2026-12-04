@@ -443,8 +443,9 @@ reloads of the same version do not.
 
 `@oh-my-pi/pi-coding-agent/async/job-manager` must still export
 `AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process})`
-returns the `bg_N` id, calls `run` with an abort `signal` and a
-`reportProgress(text)` that sets the job's `progressText`, and throws its own
+returns the job id (named from `process.command`, e.g. `npm-test`), calls
+`run` with an abort `signal` and a `reportProgress(text)` that sets the job's
+`progressText`, and throws its own
 error at the running-job limit; `run`'s returned text must become the job's
 `resultText` and its thrown message its `errorText`;
 `acknowledgeDeliveries(ids)` must keep a job's result out of delivery and out
@@ -453,9 +454,10 @@ of the run's awaited work, and `cancel(id)` must abort `run` and keep the job
 change nothing for a job that is no longer running. The bound
 AgentSession must still expose `asyncJobManager`, a subagent's being its
 root's, and `AgentRegistry` entries `parentId`. Through real omp, in a main
-agent and a subagent: a terminal's `bash` result must carry `job_id: bg_N`
-that `write_stdin` and `kill_session` accept; the main session's jobs page and
-`/jobs` must list the terminal under its `title`; an exit 0 must show the job
+agent and a subagent: a terminal's `bash` result must carry the `job_id` the
+manager returned, which `write_stdin` and `kill_session` accept; the main
+session's jobs page and `/jobs` must list the terminal under its `title`; an
+exit 0 must show the job
 completed, a non-zero exit failed and `kill_session` cancelled, each with the
 last screen above how it returned on the jobs page and the tray card, whose
 `progressText` takes that text too; cancelling the job from the jobs page must
