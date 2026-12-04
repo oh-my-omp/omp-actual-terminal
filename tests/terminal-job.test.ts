@@ -66,8 +66,9 @@ async function statusOf(jobs: AsyncJobManager, id: string, want: string): Promis
 
 async function start(h: Harness, command: string): Promise<string> {
 	const started = await h.call("bash", { pty: true, title: "job test", command, shell: SHELL, yield_time_ms: 250 });
-	assert.match(started.job_id ?? "", /^bg_\d+$/, JSON.stringify(started));
-	return started.job_id!;
+	const id = started.job_id ?? "";
+	assert.equal(h.jobs.getJob(id)?.id, id, JSON.stringify(started));
+	return id;
 }
 
 describe("terminals as omp jobs", () => {
