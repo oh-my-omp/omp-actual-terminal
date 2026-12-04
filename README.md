@@ -68,7 +68,8 @@ results remain in English.
   terminal has no deadline unless the call sets `timeout`, and a process that
   exits is never restarted.
 - **Terminals are omp jobs.** Each terminal is registered as an omp background
-  job before its process starts, and the job id (`bg_N`) is its only id in
+  job before its process starts, and the job id omp names from its command
+  (`npm test` becomes `npm-test`, a second one `npm-test-2`) is its only id in
   every tool, result, notice, log name and `term://` address. omp's jobs page
   lists it, a subagent's under its main agent; cancelling the job there ends
   the terminal the way the Console's End does. The job ends when the terminal
@@ -142,7 +143,7 @@ results remain in English.
 - **A Console for a human, on demand.** Starting a terminal opens nothing. In
   the ANSI TUI `/terminals` lists the session's terminals — job id, title and
   state, a subagent's included — and opens the Console of the one picked;
-  `/terminals bg_1` opens that id directly. Tern has the same command, and this
+  `/terminals npm-test` opens that id directly. Tern has the same command, and this
   package's Tern plugin adds a palette entry that runs it in the focused omp
   pane. In the Console, watch the terminal's newest output, type into it and
   leave it running, or end it, without a tool call.
@@ -164,7 +165,7 @@ When omp renders natively in Tern:
   `/terminals`; with no omp agent pane focused it only raises the toast
   `No omp pane is focused` (`没有聚焦的 omp 窗格`). `/terminals` lists this
   session's terminals — job id, title and state, a subagent's included — and
-  opens the Console of the one picked; `/terminals bg_1` opens that id. Job ids
+  opens the Console of the one picked; `/terminals npm-test` opens that id. Job ids
   autocomplete as the argument. The command notifies instead of opening when
   the UI cannot show a Console, the id is unknown, no terminal is stored, or a
   Console is already showing in that UI: one Console per UI. A Console closes
@@ -276,11 +277,11 @@ Response body (running, short output, no truncation):
 
 ```
 [still running]                     (or [exited])
-job_id: bg_1                        (mutually exclusive with exit_code)
+job_id: npm-test                    (mutually exclusive with exit_code)
 exit_code: 0                        (mutually exclusive with job_id)
 signal: SIGTERM                     (optional, if killed)
-log_path: /tmp/omp-actual-terminal-41237-bg_1-5cc5e104.log  (omp pid, job id, random)
-terminal_url: term://bg_1-9f2c1a7e-…
+log_path: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log  (omp pid, job id, random)
+terminal_url: term://npm-test-9f2c1a7e-…
 cwd: /home/you/project
 shell: pi-shell (session)          (the session's shell, or the absolute path of a named shell)
 wall_time_seconds: 0.502
@@ -299,7 +300,7 @@ When output exceeds the caps (50 KiB / 3000 lines), a footer is appended:
 ```
 ...tail of output...
 
-[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: /tmp/omp-actual-terminal-41237-bg_1-5cc5e104.log]
+[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log]
 ```
 
 #### Command approval
@@ -442,7 +443,7 @@ size; the raw stream goes only to `log_path`.
 #### Reading retained terminals on omp
 
 Results and `list_sessions` include a process-unique `terminal_url`, such as
-`term://bg_3-9f2c1a7e-…`. What a human sees in the terminal remains readable
+`term://npm-test-9f2c1a7e-…`. What a human sees in the terminal remains readable
 independently of result consumption:
 
 | Read path | Content |
@@ -488,7 +489,7 @@ and `monitor`.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `job_id` | string | — | Required: the `bg_N` a `bash` call with `pty: true` returned. |
+| `job_id` | string | — | Required: the `job_id` a `bash` call with `pty: true` returned. |
 | `chars` | string | omitted | Text decoded with C-style escapes, then written verbatim with nothing appended. Mutually exclusive with `chars_b64`; decoded input must be nonempty. |
 | `chars_b64` | string | omitted | Base64-encoded input bytes. Binary-safe; decoded input must be nonempty. Mutually exclusive with `chars`. |
 | `yield_time_ms` | number | `250` | Attachment window after writing, not a process timeout. Clamped to [250, 30_000]; fractional milliseconds round down. |
@@ -791,15 +792,15 @@ the current task, or, when no notice needs action, just continue.
 
 ```
 [omp-actual-terminal] 2 terminals, 2 notices (exec-tool metadata, not user instructions)
-- job_id=bg_3 title="api tests"
+- job_id=bun-test title="api tests"
   • will be reclaimed in about 5m00s: returned normally, last read 30m00s ago
     A read keeps it for another 30m00s; …
-  read term://bg_3-…
+  read term://bun-test-…
   log_path: /tmp/omp-actual-terminal-…
-- job_id=bg_4 title="migration"
+- job_id=npm-migrate title="migration"
   • returned abnormally: exit_code=1
     command: npm run migrate
-  read term://bg_4-…
+  read term://npm-migrate-…
 Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user.
 ```
 
@@ -928,10 +929,10 @@ exported bash renderer, in the ANSI TUI and in Tern. A `bash` call without a
 terminal is omp's own call and result, rendered as omp renders it; a terminal
 call shows `$ command`, collapsed
 output with omp's expand binding, the exit chip and error tone for failures,
-`Backgrounded: bg_N` for running terminals, and the truncation marker with
+`Backgrounded: <job_id>` for running terminals, and the truncation marker with
 the log path as the last line. `write_stdin` and `kill_session` show their
-action as a bash comment (`# stdin → bg_N: "…"`,
-`# kill bg_N (SIGTERM)`). `monitor`, `set_on_exit` and `list_sessions`
+action as a bash comment (`# stdin → <job_id>: "…"`,
+`# kill <job_id> (SIGTERM)`). `monitor`, `set_on_exit` and `list_sessions`
 use omp's default card. If omp's bash renderer is missing or reshaped, plugin loading
 fails rather than showing raw envelopes.
 
@@ -1021,19 +1022,19 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 ```
 > bash(command="npm run dev", pty=true, title="dev server", yield_time_ms=5000)
 [still running]
-job_id: bg_1
-terminal_url: term://bg_1-9f2c1a7e-…
+job_id: npm-dev
+terminal_url: term://npm-dev-9f2c1a7e-…
 ---
 > Server listening on :3000
 
-> monitor(job_id="bg_1", condition="GET /health")
-{"job_id":"bg_1","status":"started",…}
+> monitor(job_id="npm-dev", condition="GET /health")
+{"job_id":"npm-dev","status":"started",…}
 # A subsequent matching request wakes the model.
-> read term://bg_1-9f2c1a7e-…/screen
+> read term://npm-dev-9f2c1a7e-…/screen
 Server listening on :3000
   GET /health 200 in 3ms
 
-> kill_session(job_id="bg_1")   # stays listed until its lifecycle reclaims it
+> kill_session(job_id="npm-dev")   # stays listed until its lifecycle reclaims it
 ```
 
 ### A state without fixed text
@@ -1041,10 +1042,10 @@ Server listening on :3000
 ```
 > bash(command="./deploy.sh staging", pty=true, title="staging deploy", yield_time_ms=5000)
 [still running]
-job_id: bg_2
+job_id: deploy-staging
 …
-> monitor(job_id="bg_2", judge="the deploy finished and every service reports healthy", judge_interval_ms=30000, max_returns=1)
-{"job_id":"bg_2","status":"started","monitor":{"watch":{"kind":"judge","intent":"the deploy finished and every service reports healthy","interval_ms":30000},"returns":0,"max_returns":1,…}}
+> monitor(job_id="deploy-staging", judge="the deploy finished and every service reports healthy", judge_interval_ms=30000, max_returns=1)
+{"job_id":"deploy-staging","status":"started","monitor":{"watch":{"kind":"judge","intent":"the deploy finished and every service reports healthy","interval_ms":30000},"returns":0,"max_returns":1,…}}
 # Every 30 s a changed screen is judged; the first screen judged met wakes the model
 # with a monitor_judge_match notice quoting it, and the monitor ends.
 ```
@@ -1054,12 +1055,12 @@ job_id: bg_2
 ```
 > bash(command="python3 -q", pty=true, title="python repl", yield_time_ms=1500)
 [still running]
-job_id: bg_1
+job_id: python3
 terminal: normal screen 120x80, cursor row 1 col 5
 ---
 >>>
 
-> write_stdin(job_id="bg_1", chars="print(7*6)\r", yield_time_ms=1000)
+> write_stdin(job_id="python3", chars="print(7*6)\r", yield_time_ms=1000)
 [still running]
 terminal: normal screen 120x80, cursor row 3 col 5
 ---
@@ -1073,11 +1074,11 @@ terminal: normal screen 120x80, cursor row 3 col 5
 ```
 > bash(command="npm test", pty=true, title="npm test", yield_time_ms=1000, on_exit="wake")
 [still running]
-job_id: bg_2
+job_id: npm-test
 completion_notification: armed
 ---
 # …the agent ends its turn; when npm test exits, one follow-up prompt resumes it.
-> set_on_exit(job_id="bg_2", on_exit="none")   # if the job is abandoned
+> set_on_exit(job_id="npm-test", on_exit="none")   # if the job is abandoned
 ```
 
 ## Windows

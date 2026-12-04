@@ -642,9 +642,10 @@ describe("omp-actual-terminal e2e", () => {
 			await waitFor(() => h.uiEvents.statuses.get("omp-actual-terminal.sessions") === "omp-actual-terminal: 1 session running"),
 			`status did not decrement: ${h.uiEvents.statuses.get("omp-actual-terminal.sessions")}`,
 		);
-		const widget = h.uiEvents.widgets.get("omp-actual-terminal.sessions")?.content?.join("\n") ?? "";
-		assert.ok(widget.includes(`${longSid} `), `widget=${widget}`);
-		assert.ok(!widget.includes(`${shortSid} `), `widget=${widget}`);
+		const rows = h.uiEvents.widgets.get("omp-actual-terminal.sessions")?.content ?? [];
+		const listedIds = rows.map((row: string) => row.trimStart().split(" ")[0]);
+		assert.ok(listedIds.includes(longSid), `widget=${rows.join("\n")}`);
+		assert.ok(!listedIds.includes(shortSid), `widget=${rows.join("\n")}`);
 
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s: { job_id: string }) => s.job_id === shortSid)?.exit_code, 0);

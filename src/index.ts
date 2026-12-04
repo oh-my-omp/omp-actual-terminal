@@ -64,7 +64,7 @@ import { unescapeChars } from "./unescape.ts";
 
 
 const DEFAULT_WRITE_STDIN_YIELD_MS = 250;
-const JOB_ID_DESCRIPTION = "Job id (`bg_N`) from a `bash` call with `pty: true`.";
+const JOB_ID_DESCRIPTION = "Job id (named from the command, e.g. `npm-test`) from a `bash` call with `pty: true`.";
 const EARLY_EXIT_GRACE_PERIOD_MS = 150;
 const SHUTDOWN_TERM_GRACE_MS = 1000;
 const SHUTDOWN_KILL_GRACE_MS = 500;

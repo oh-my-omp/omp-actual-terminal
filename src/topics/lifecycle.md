@@ -1,6 +1,6 @@
 # Terminal lifetime, reclaim and exit wakes
 
-- Every terminal is an omp job: a running result returns its `job_id` (`bg_N`); a finished one returns `exit_code`. A process that exits is never restarted, so run it again yourself if that is what you want.
+- Every terminal is an omp job: a running result returns its `job_id` (named from the command, e.g. `npm-test`); a finished one returns `exit_code`. A process that exits is never restarted, so run it again yourself if that is what you want.
 - With a `job_id`, send input with `write_stdin`, wait for output or completion with `monitor`, and read `terminal_url` (`term://`) for state.
 - The job ends when the terminal returns, but it never delivers a job result: notices name a terminal by `job_id` and `title`. While you work they arrive between your steps, after the current tool results; when you are idle, a notice wakes you. They are not addressed to the user and need no reply.
 - The human sees the terminal on omp's jobs page; cancelling its job there ends the terminal as if the human had ended it.
