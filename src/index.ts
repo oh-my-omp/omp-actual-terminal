@@ -23,7 +23,7 @@ import {
 	killSessionDocumentation, killSessionTopicPointers,
 	listSessionsDocumentation, listSessionsTopicPointers,
 } from "./tool-docs.ts";
-import { bindingContext, bindSession, type HostBindingState, recheckBinding } from "./session-binding.ts";
+import { bindingContext, bindSession, type HostBindingState, jobHostOf, recheckBinding } from "./session-binding.ts";
 import { MonitorError, type MonitorWatchStatus } from "./monitor-subscription.ts";
 import { loadInitFile, shellScript } from "./exec-init.ts";
 import { noShellHost, type ShellHost } from "./shell-host.ts";
@@ -1462,9 +1462,7 @@ export function activate(
 						skills: bound?.skills,
 						attachments: bound?.getImageAttachments() ?? [],
 						bash: terminalHost.bash(settings),
-						jobs: binding.kind === "bound" && binding.session.asyncJobManager !== undefined
-							? { manager: binding.session.asyncJobManager, ownerId: binding.rootAgentId }
-							: undefined,
+						jobs: jobHostOf(binding),
 					}, signal, onUpdate, toolCallId);
 					updateRunningSessionsUi(ctx);
 					return {
