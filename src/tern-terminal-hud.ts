@@ -1,6 +1,4 @@
-import type { ExtensionAPI, ExtensionContext, ExtensionUiHost } from "@oh-my-pi/pi-coding-agent";
-import type { AutocompleteItem } from "@oh-my-pi/pi-coding-agent/autocomplete/autocomplete";
-import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionUiHost, RegisteredCommand } from "@oh-my-pi/pi-coding-agent";
 import {
 	createRoot,
 	effect,
@@ -476,7 +474,9 @@ function terminalLabel(terminal: TerminalSummary): string {
 	return `${terminal.id}  ${terminal.title}  ${stateText(terminal.state)}`;
 }
 
-function terminalCompletions(activation: HudActivation, prefix: string): AutocompleteItem[] | null {
+type CommandCompletions = ReturnType<NonNullable<RegisteredCommand["getArgumentCompletions"]>>;
+
+function terminalCompletions(activation: HudActivation, prefix: string): CommandCompletions {
 	const wanted = prefix.trim();
 	const items = listTerminals(activation)
 		.filter((terminal) => terminal.id.startsWith(wanted))

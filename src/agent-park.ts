@@ -1,5 +1,4 @@
-import type { AgentLifecycleApi } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import type { AgentRegistryApi, AgentRef } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import { type AgentLifecycleApi, type AgentRef, type AgentRegistryApi, importAgentLifecycle, importAgentRegistry } from "./host-internals.ts";
 
 /**
  * One agent generation, as the registry mints it. The lifecycle compares an expected ref by
@@ -47,10 +46,7 @@ function parseRegistry(Class: AgentHostModules["AgentRegistry"]): AgentRegistryH
 }
 
 export async function loadAgentHost(): Promise<AgentHost> {
-	const [registryModule, lifecycleModule] = await Promise.all([
-		import("@oh-my-pi/pi-coding-agent/registry/agent-registry"),
-		import("@oh-my-pi/pi-coding-agent/registry/agent-lifecycle"),
-	]);
+	const [registryModule, lifecycleModule] = await Promise.all([importAgentRegistry(), importAgentLifecycle()]);
 	return parseAgentHost(registryModule, lifecycleModule);
 }
 
