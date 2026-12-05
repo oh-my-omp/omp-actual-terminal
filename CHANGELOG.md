@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-06
+
 ### Changed
 
 - A terminal's `bash` card now shows the same outcome as its job in the tray: a non-zero exit, a signal or a failure marks both failed, an exit 0 both completed ([#71](https://github.com/oh-my-omp/omp-actual-terminal/issues/71))
