@@ -17,6 +17,7 @@ import {
 	type TerminalEntry,
 	type TerminalState,
 } from "../src/tern-terminal-hud.ts";
+import { type HostConsole, importHostConsole } from "../src/host-internals.ts";
 import { ExecSession } from "../src/session.ts";
 import { SessionStore } from "../src/session-store.ts";
 
@@ -578,16 +579,10 @@ describe("terminals command", () => {
 	});
 });
 
-const PTY_CONSOLE = new URL("../node_modules/@oh-my-pi/pi-coding-agent/src/ui/overlays/panels/pty-console.tsx", import.meta.url).href;
-
-async function ompConsole(): Promise<{ readonly keyBytes: Function; readonly model: object; readonly gridFor: Function }> {
-	const module: unknown = await import(PTY_CONSOLE);
-	assert.ok(typeof module === "object" && module !== null, "omp's pty-console module loads");
-	assert.ok("ptyKeyBytes" in module && typeof module.ptyKeyBytes === "function", "omp still exports ptyKeyBytes");
-	assert.ok("PtyConsoleModel" in module && typeof module.PtyConsoleModel === "function", "omp still exports PtyConsoleModel");
-	const model = module.PtyConsoleModel;
-	assert.ok("gridFor" in model && typeof model.gridFor === "function", "PtyConsoleModel still has gridFor");
-	return { keyBytes: module.ptyKeyBytes, model, gridFor: model.gridFor };
+async function ompConsole(): Promise<HostConsole> {
+	const hostConsole = await importHostConsole();
+	if (typeof hostConsole === "string") assert.fail(hostConsole);
+	return hostConsole;
 }
 
 describe("Console bytes and grid against omp's own Console", () => {
@@ -618,7 +613,7 @@ describe("Console bytes and grid against omp's own Console", () => {
 			for (const key of keys) {
 				assert.equal(
 					consoleKeyBytes(key, applicationCursorKeys),
-					Reflect.apply(omp.keyBytes, undefined, [key, applicationCursorKeys]),
+					omp.keyBytes(key, applicationCursorKeys),
 					`${key.id} application=${applicationCursorKeys}`,
 				);
 			}
@@ -631,7 +626,7 @@ describe("Console bytes and grid against omp's own Console", () => {
 		for (const native of [false, true]) {
 			setNativeRenderingForTest(native);
 			for (const [columns, rows] of [[10, 3], [80, 24], [100, 50], [233, 61]] as const) {
-				assert.deepEqual(consoleGrid(columns, rows), Reflect.apply(omp.gridFor, omp.model, [columns, rows]), `${columns}x${rows} native=${native}`);
+				assert.deepEqual(consoleGrid(columns, rows), omp.gridFor(columns, rows), `${columns}x${rows} native=${native}`);
 			}
 		}
 	});

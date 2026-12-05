@@ -77,9 +77,9 @@ indexed by concern:
 | Terminals as omp jobs: registration before spawn, the screen as the job's progress, the job's status and last screen at the return, cancels from omp's jobs page; the root agent as owner | `src/terminal-job.ts`; `runTerminal`, `terminateSessionById` and `endRuntime` in `src/index.ts`; `rootAgentOf` in `src/session-binding.ts` |
 | Per-call observation (`CollectResult`: screen, final screen or none) | `src/collect.ts`; produced by `ExecSession.collect` in `src/session.ts` |
 | Event-driven, monotonic waits: collection, shutdown and kill confirmation | `src/long-wait.ts` |
-| Human duration labels and host UTC time | `src/format-time.ts` |
+| Human duration labels, the bash card's wall time and host UTC time | `src/format-time.ts` |
 | `on_exit: "wake"` completion scheduling (exactly-once) and monitor ownership | `src/completion.ts` (`setOnExit`, tombstones, flush) |
-| Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts` |
+| Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with title, `job_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
 | Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors, silent collection of returned terminals; a finished agent woken only by a terminal problem (`isTerminalProblem`, the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `TerminalLifecycle.collectReturned`, `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
 | Compaction handoff PTY terminal table & notice barrier | `src/compact-handoff-wiring.ts`, `src/omomp-shared/compact-handoff.ts`, `src/omomp-shared/context-delta.ts`; `tests/compact-handoff.test.ts` |
 | Structured stop/config diagnostics and boundary-only English/Chinese rendering | `src/stop-reasons.ts`; producers in `stop-config.ts`, `stop-gate.ts` and `terminal-notice.ts`, human notifications in `src/index.ts` |
@@ -87,16 +87,18 @@ indexed by concern:
 | A subagent's terminals across omp's idle park: agent registry/lifecycle reader, parked runtimes, revive-then-deliver | `src/agent-park.ts`; `createRuntime`, `deliverNotice`, `endRuntime` and the `session_start`/`session_shutdown` handlers in `src/index.ts`; `finished` in `src/terminal-notice.ts`; `tests/agent-park.test.ts` |
 | Rendered terminal screen: emulator, history + screen observations, snapshots | `src/terminal-screen.ts` (owned by `ExecSession`) |
 | On-disk raw log file mirroring | `src/session.ts` (`logStream`) |
-| Terminal-inert result/partial text | `src/output-safety.ts` |
+| Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | C-style escape decoding for `chars` | `src/unescape.ts` |
 | Bun.Terminal backend, runtime admission, spawn preflight, shell-exit events, process-group signals, Windows tree-kill | `src/pty.ts` |
 | Shell selection & argv construction; omp's cmd.exe test loaded at factory time | `src/shell.ts`; `src/shell-host.ts` |
 | `exec.initFile` plugin setting: parse, path resolution, the source-then-`eval` script for POSIX shells | `src/exec-init.ts`; omp's POSIX-shell test in `src/shell.ts` (`isPosixShell`); read per call in `runTerminal` (`src/index.ts`); `tests/exec-init.test.ts` |
-| omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards | `src/omp-presentation.ts` |
+| omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |
+| Node construction (`element`) and external text made safe for nodes (`nodeText`) | `src/nodes.ts` |
+| Every omp-internal module and instance the plugin reaches for agents, jobs and the Console: `AgentRegistry`, `AgentLifecycleManager`, AgentSession's `asyncJobManager`, `ui/overlays/panels/pty-console.tsx` | `src/host-internals.ts`; `tests/host-internals.test.ts` |
 | The full-pane Console over one terminal (`openTerminalConsole(id, ui)`), the `/terminals` command that lists a session's terminals and opens one, one Console per UI, the terminal's size while it is open | `src/tern-terminal-hud.ts`; `resize` in `src/session.ts`, `src/terminal-screen.ts` and `src/pty.ts` (`SpawnedChild`) |
 | Removal of the `omp-unified-exec` Tern plugin that versions up to 0.14.7 installed | `src/tern-plugin-removal.ts` |
-| The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals` — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts` |
+| The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals`, its language resolution — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts`; `tests/tern-plugin-language.test.ts` runs `window.luau` in `luau-web` against the language test vectors |
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher, notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertInputWait` in `src/completion.ts` |
@@ -136,9 +138,13 @@ omp --no-extensions -e "$PWD/src/index.ts" --no-session
 
 Ask the model to start a long-running command through `bash` with
 `pty: true`, drive input with `write_stdin`, and terminate it with
-`kill_session`. Bash/write/kill must draw bash cards whose state line matches
-the call's exit, and in Tern a `bash` call without `pty` must look exactly as
-without the plugin; monitor/set-on-exit/list use omp's default cards.
+`kill_session`. Bash/write/kill must draw bash cards whose state matches the
+call's exit and the terminal's job in the tray (a non-zero exit fails both);
+in the ANSI TUI the card's first row is a head row with that state, `Bash` and
+the command. In Tern a `bash` call without `pty` must look exactly as without
+the plugin; monitor/set-on-exit/list use omp's default cards. Running
+terminals appear in the tray, the jobs page and one status-line entry, never
+as a widget above the input.
 A terminal must start without a Console; `/terminals` must list it — job id,
 title and state, a subagent's terminal too — and open its Console, which takes
 typed keys and keeps the terminal running after Esc; `/terminals <job_id>`
@@ -183,6 +189,12 @@ bun test ./tests/omp-presentation.test.ts
 
 # Console and `/terminals` on a stub ExtensionUiHost over real Bun PTY sessions
 bun test ./tests/tern-terminal-hud.test.ts
+
+# omp-internal modules and instances, loaded from the installed omp
+bun test ./tests/host-internals.test.ts
+
+# window.luau's language resolution against the language test vectors
+bun test ./tests/tern-plugin-language.test.ts
 
 # The package's Tern plugin installer against a stub tern CLI
 bun test ./tests/tern-plugin-install.test.ts
@@ -327,7 +339,11 @@ observed qualification in `CHANGELOG.md` with environment and evidence.
 ## omp upgrade requalification
 
 Each seam below is a host contract the plugin depends on. On an omp upgrade,
-check the named exports and run the listed real-omp scenario.
+check the named exports and run the listed real-omp scenario. The agent
+registry and lifecycle, AgentSession's `asyncJobManager` and the Console's
+`pty-console.tsx` are reached only through `src/host-internals.ts`;
+`tests/host-internals.test.ts` imports them from the installed omp and fails
+when one is renamed or moved.
 
 ### Tool text and topics
 
@@ -472,7 +488,8 @@ boundary (`/dump`) and start no turn after the final answer, and one sent
 while idle must start a model turn without an additional user prompt. Verify
 monitor default/custom limits, batching, advisory, last partial output,
 human/model termination, End/wake merging, rendered prompts and redraws, and
-unchanged default-card/message styling in ANSI/Tern. With a short
+the notice drawn in ANSI and Tern as one section with a row per notice (title,
+`job_id`, reason) in the omomp language. With a short
 `remind_after_ms`, a silent monitor must send exactly one `monitor_silent`
 notice on its own, and a delivered match must restart its clock. Without any
 monitor, a real whiptail/debconf dialog (`ucf --debconf-ok` on a modified file

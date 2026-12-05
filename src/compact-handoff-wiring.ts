@@ -7,6 +7,7 @@ import {
 	registerCompactHandoff,
 } from "./omomp-shared/compact-handoff.ts";
 import type { NoticeMessage } from "./terminal-notice.ts";
+import { oneLine } from "./output-safety.ts";
 
 export const COMPACT_HANDOFF_PLUGIN_ID = "omp-actual-terminal";
 export const COMPACT_HANDOFF_SOURCE = "omp-actual-terminal/sessions";
@@ -69,11 +70,6 @@ export function createCompactNoticeSender(opts: {
 			return queued.length;
 		},
 	};
-}
-
-function oneLine(text: string, maxLen: number): string {
-	const compact = text.replace(/\s+/g, " ").trim();
-	return compact.length <= maxLen ? compact : `${compact.slice(0, maxLen - 1)}…`;
 }
 
 export function formatPtySessionsSnapshot(state: PtySessionsSnapshot): string {

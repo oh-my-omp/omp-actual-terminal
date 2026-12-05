@@ -1,40 +1,22 @@
 import { tr } from "./omomp-shared/i18n.ts";
 
-export function formatElapsed(ms: number): string {
-	const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-	if (totalSeconds < 60) return `${totalSeconds}s`;
-	const totalMinutes = Math.floor(totalSeconds / 60);
-	if (totalMinutes < 60) return `${totalMinutes}m${String(totalSeconds % 60).padStart(2, "0")}s`;
-	const hours = Math.floor(totalMinutes / 60);
-	return `${hours}h${String(totalMinutes % 60).padStart(2, "0")}m`;
+type Rounding = "floor" | "nearest";
+
+function wholeSeconds(ms: number, rounding: Rounding): number {
+	const seconds = rounding === "floor" ? Math.floor(ms / 1000) : Math.round(ms / 1000);
+	return Math.max(0, seconds);
 }
 
-export function formatElapsedUi(ms: number): string {
-	const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-	if (totalSeconds < 60) return tr(`${totalSeconds}s`, `${totalSeconds}秒`);
-	const totalMinutes = Math.floor(totalSeconds / 60);
-	if (totalMinutes < 60) return tr(
-		`${totalMinutes}m${String(totalSeconds % 60).padStart(2, "0")}s`,
-		`${totalMinutes}分${String(totalSeconds % 60).padStart(2, "0")}秒`,
-	);
-	const hours = Math.floor(totalMinutes / 60);
-	return tr(
-		`${hours}h${String(totalMinutes % 60).padStart(2, "0")}m`,
-		`${hours}小时${String(totalMinutes % 60).padStart(2, "0")}分`,
-	);
-}
-
-
-export function formatElapsedShort(ms: number): string {
-	const s = Math.max(0, Math.round(ms / 1000));
+export function formatElapsed(ms: number, rounding: Rounding = "floor"): string {
+	const s = wholeSeconds(ms, rounding);
 	if (s < 60) return `${s}s`;
 	const m = Math.floor(s / 60);
 	if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
 	return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 }
 
-export function formatElapsedShortUi(ms: number): string {
-	const s = Math.max(0, Math.round(ms / 1000));
+export function formatElapsedUi(ms: number): string {
+	const s = wholeSeconds(ms, "nearest");
 	if (s < 60) return tr(`${s}s`, `${s}秒`);
 	const m = Math.floor(s / 60);
 	if (m < 60) return tr(
@@ -47,8 +29,12 @@ export function formatElapsedShortUi(ms: number): string {
 	);
 }
 
-export function formatDurationSeconds(ms: number): string {
-	return `${(ms / 1000).toFixed(1)}s`;
+export function formatWallTime(ms: number): string {
+	if (ms < 1000) return `${Math.round(ms)}ms`;
+	if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+	const minutes = Math.floor(ms / 60_000);
+	const seconds = Math.floor((ms % 60_000) / 1000);
+	return seconds > 0 ? `${minutes}m${seconds}s` : `${minutes}m`;
 }
 
 export function nowUtcIso(nowMs: number = Date.now()): string {
