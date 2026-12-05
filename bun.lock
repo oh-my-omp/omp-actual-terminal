@@ -16,6 +16,7 @@
         "@oh-my-pi/pi-utils": "latest",
         "@types/bun": "latest",
         "@types/node": "latest",
+        "luau-web": "latest",
         "typescript": "latest",
       },
       "peerDependencies": {
@@ -176,6 +177,8 @@
     "get-caller-file": ["get-caller-file@2.0.5", "", {}, "sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg=="],
 
     "get-east-asian-width": ["get-east-asian-width@1.7.0", "", {}, "sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q=="],
+
+    "luau-web": ["luau-web@1.5.1", "", {}, "sha512-/PINL46SDMR7ezqnVxxjR66+k8+JH8U7VH/ct+tY53jXfQvTMwcgGzF0jW3MFYWaY5MnGtj0wlYKSAf3L/2Slw=="],
 
     "lucide-react": ["lucide-react@1.77.0", "", { "peerDependencies": { "@types/react": "*", "react": "^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0" }, "optionalPeers": ["@types/react"] }, "sha512-VS6sOi8ZUH1qm6swBL/tpI4xAhB6pFTdHvw3pfCJD+DaTJwpyynVzfOS6mdyMZ+OCdY/GMSQbqinOMOPbNSrQA=="],
 

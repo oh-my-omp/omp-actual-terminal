@@ -1,7 +1,6 @@
 import type { BashTool, ImageAttachmentEntry, Settings, ToolSession, ToolTier } from "@oh-my-pi/pi-coding-agent";
 import type * as BashModule from "@oh-my-pi/pi-coding-agent/tools/bash";
 import type * as SettingsModule from "@oh-my-pi/pi-coding-agent/config/settings";
-import type * as AgentRegistryModule from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type * as BashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
 import type * as ExecSettings from "@oh-my-pi/pi-coding-agent/exec/settings";
 import type * as NonInteractiveEnv from "@oh-my-pi/pi-coding-agent/exec/non-interactive-env";
@@ -16,6 +15,7 @@ import type * as ToolSettings from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type AgentRegistryModule, importAgentRegistry } from "./host-internals.ts";
 import type { SessionRegistry } from "./session-binding.ts";
 
 /** omp's own bash as a session without a terminal UI sees it: the plugin reuses its approval and description. */
@@ -124,7 +124,7 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 	] = await Promise.all([
 		import("@oh-my-pi/pi-coding-agent/tools/bash"),
 		import("@oh-my-pi/pi-coding-agent/config/settings"),
-		import("@oh-my-pi/pi-coding-agent/registry/agent-registry"),
+		importAgentRegistry(),
 		import("@oh-my-pi/pi-coding-agent/exec/bash-executor"),
 		import("@oh-my-pi/pi-coding-agent/exec/settings"),
 		import("@oh-my-pi/pi-coding-agent/exec/non-interactive-env"),

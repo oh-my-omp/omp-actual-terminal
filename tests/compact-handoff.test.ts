@@ -271,6 +271,25 @@ describe("omp-actual-terminal compact handoff", () => {
 		expect(formatted).toContain("[Authoritative PTY Terminal Table — omp-actual-terminal]");
 	});
 
+	test("PTY table rows keep a title and command byte for byte apart from whitespace", () => {
+		const formatted = formatPtySessionsSnapshot({
+			sessions: [
+				{
+					jobId: "echo",
+					title: "red  \u001b[31mtitle",
+					command: "echo\n\u001b[31mred",
+					cwd: "/repo",
+					status: "running",
+					exitCode: null,
+					pid: 100,
+					terminalUrl: undefined,
+					logPath: "/tmp/a.log",
+				},
+			],
+		});
+		expect(formatted).toContain("| red \u001b[31mtitle | cwd=/repo | cmd=`echo \u001b[31mred` |");
+	});
+
 	test("Plane 2B before_agent_start reads live SessionStore state when PTY exits during compaction", async () => {
 		const store = new SessionStore({ maxSessions: 8, lruProtectedCount: 2 });
 		const host = createMockHost();

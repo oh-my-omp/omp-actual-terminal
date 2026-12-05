@@ -85,6 +85,7 @@
 		"@oh-my-pi/pi-utils": "latest",
 		"@types/bun": "latest",
 		"@types/node": "latest",
+		"luau-web": "latest",
 		"typescript": "latest"
 	},
 	"dependencies": {

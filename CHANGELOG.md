@@ -4,6 +4,16 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- A terminal's `bash` card now shows the same outcome as its job in the tray: a non-zero exit, a signal or a failure marks both failed, an exit 0 both completed ([#71](https://github.com/oh-my-omp/omp-actual-terminal/issues/71))
+- In the ANSI TUI the `bash`, `write_stdin` and `kill_session` cards start with a head row — status, tool label and the command — and fold their output by the card's expanded state ([#71](https://github.com/oh-my-omp/omp-actual-terminal/issues/71))
+- Terminal notices (`omp-actual-terminal-notice`) are drawn as one section with a row per terminal — title, `job_id` and reason in the omomp language — instead of a paragraph of text; what the model reads is unchanged ([#71](https://github.com/oh-my-omp/omp-actual-terminal/issues/71))
+
+### Removed
+
+- The `⚠ omp-actual-terminal: N sessions still running` widget above the input, also after `/tree`; running terminals stay in the tray, the jobs page and one status-line entry ([#71](https://github.com/oh-my-omp/omp-actual-terminal/issues/71))
+
 ## [0.19.3] - 2026-12-02
 
 ### Fixed

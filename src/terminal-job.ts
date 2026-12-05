@@ -1,5 +1,4 @@
-import type { AsyncJobManagerApi } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-
+import type { AsyncJobManagerApi } from "./host-internals.ts";
 import { sanitizeOutputText } from "./output-safety.ts";
 import { classifyReturn, NATURAL_ENDING, type ShellExit } from "./terminal-lifecycle.ts";
 import type { TerminalSnapshot } from "./terminal-screen.ts";

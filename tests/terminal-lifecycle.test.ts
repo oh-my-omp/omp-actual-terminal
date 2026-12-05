@@ -22,10 +22,11 @@ interface ToolDetails {
 	output?: string;
 	killed?: boolean;
 	status?: string;
+	exit_code?: number;
 	sessions?: ListedSession[];
 }
 
-interface ToolResult { details: ToolDetails; content: ReadonlyArray<{ readonly text: string }> }
+interface ToolResult { details: ToolDetails; content: ReadonlyArray<{ readonly text: string }>; isError?: boolean }
 
 interface ToolDef {
 	name: string;
@@ -87,7 +88,7 @@ function makeHarness(pluginSettings?: PluginSettingsReader): Harness {
 		async call(name, params) {
 			const toolCallId = `call-${nextCallId++}`;
 			const result = await tools[name]!.execute(toolCallId, params, undefined, undefined, stubCtx);
-			await harness.emit("tool_execution_end", { toolCallId, isError: false });
+			await harness.emit("tool_execution_end", { toolCallId, toolName: name, result, isError: result.isError === true });
 			return result;
 		},
 		advance(ms) {
@@ -415,6 +416,16 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		const answered = await h.call("write_stdin", { job_id: sid, chars: "yes\r", yield_time_ms: 2000 });
 		assert.equal(answered.details.job_id, undefined, "the result reports the exit");
 		assert.deepEqual((await h.listed(sid))?.lifecycle, { returned: "normally", read: true, phase: "linger" });
+	});
+
+	it("a write_stdin result that shows an abnormal return is an error result and still counts as a read", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		const { sid } = await startBackground(h, "read line; exit 5", "refused");
+		const answered = await h.call("write_stdin", { job_id: sid, chars: "no\r", yield_time_ms: 2000 });
+		assert.equal(answered.details.exit_code, 5);
+		assert.equal(answered.isError, true);
+		assert.equal((await h.listed(sid))?.lifecycle?.read, true);
 	});
 
 	it("writes verbatim stdin and terminates via term://<job_id> CRUD", async () => {

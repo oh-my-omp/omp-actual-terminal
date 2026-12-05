@@ -23,7 +23,7 @@ import {
 	killSessionDocumentation, killSessionTopicPointers,
 	listSessionsDocumentation, listSessionsTopicPointers,
 } from "./tool-docs.ts";
-import { bindingContext, bindSession, type HostBindingState, recheckBinding } from "./session-binding.ts";
+import { bindingContext, bindSession, type HostBindingState, jobHostOf, recheckBinding } from "./session-binding.ts";
 import { MonitorError, type MonitorWatchStatus } from "./monitor-subscription.ts";
 import { loadInitFile, shellScript } from "./exec-init.ts";
 import { noShellHost, type ShellHost } from "./shell-host.ts";
@@ -33,17 +33,17 @@ import { detectStop, type StopHost } from "./stop-gate.ts";
 import { screenJudge, type ScreenJudge } from "./screen-judge.ts";
 import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
 import { type LifecycleClock, type ReclaimResult, type ShellExit, TerminalLifecycle } from "./terminal-lifecycle.ts";
-import { buildNoticeDisplayMessage, NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText } from "./terminal-notice.ts";
+import { NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText, renderNoticeMessage } from "./terminal-notice.ts";
 import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
 import { type CollectResult, NO_OUTPUT } from "./collect.ts";
 import { CompletionCoordinator, type OnExitPolicy, sanitizeMeta } from "./completion.ts";
-import { formatElapsed, formatElapsedUi, nowUtcIso } from "./format-time.ts";
+import { formatElapsed, nowUtcIso } from "./format-time.ts";
 import { language, tr } from "./omomp-shared/i18n.ts";
 import { readTodos } from "./omomp-shared/todo-read.ts";
 import { omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
 import { sleep } from "./notify.ts";
-import { sanitizeOutputText } from "./output-safety.ts";
+import { oneLine, sanitizeOutputText } from "./output-safety.ts";
 import type { MonitorScriptResult } from "./script-result.ts";
 import { ExecSession } from "./session.ts";
 import { SessionStore } from "./session-store.ts";
@@ -51,10 +51,12 @@ import { type JobHost, TerminalJob } from "./terminal-job.ts";
 import { buildShellCommand, chooseShell, IS_WINDOWS, resolveBinary, resolveWindowsShell, type TerminalShell } from "./shell.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import {
+	deliveredReturn,
 	finalizeKillResult,
 	finalizeProcessResult,
 	renderKillResultText,
 	renderProcessResultText,
+	returnedAbnormally,
 	terminalViewDetails,
 	type FinalizeProcessInput,
 	type ProcessOperation,
@@ -127,7 +129,6 @@ interface ExtensionCtx extends ParkedRuntime {
 	notices: NoticeDispatcher;
 	lifecycle: TerminalLifecycle;
 	ui: ExtensionContext["ui"] | undefined;
-	widgetVisible: boolean;
 	exitUnsubscribers: Map<string, () => void>;
 	/** The jobs of terminals that have not returned yet, by job id. */
 	jobs: Map<string, TerminalJob>;
@@ -806,45 +807,7 @@ function sessionWord(count: number): string {
 	return count === 1 ? tr("session", "会话") : tr("sessions", "会话");
 }
 
-function oneLineCommand(command: string, max = 120): string {
-	// sanitizeMeta strips control chars (ESC included) — \s+ alone would let
-	// terminal escape sequences through to widgets and pickers.
-	const oneLine = sanitizeMeta(command).replace(/\s+/g, " ").trim();
-	return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…`;
-}
-
-function formatRunningSessionsWidget(ctx: ExtensionCtx, sessions: ExecSession[]): string[] {
-	const now = Date.now();
-	const shown = sessions.slice(0, 5);
-	const lines = [
-		tr(
-			`⚠ omp-actual-terminal: ${sessions.length} ${sessionWord(sessions.length)} still running`,
-			`⚠ omp-actual-terminal：${sessions.length} 个会话仍在运行`,
-		),
-		...shown.map((s) => {
-			const wake = ctx.coordinator.isArmed(s.id) ? tr(" [wake]", " [已唤醒]") : "";
-			const held = s.shellExited ? tr(" (shell exited, terminal held)", "（shell 已退出，终端仍被占用）") : "";
-			const elapsed = formatElapsedUi(now - s.startedAt);
-			return tr(
-				`  ${s.id} ${elapsed}${wake}${held} ${oneLineCommand(s.title, 40)} — ${oneLineCommand(s.displayCommand, 60)} (${s.cwd})`,
-				`  ${s.id} ${elapsed}${wake}${held} ${oneLineCommand(s.title, 40)} — ${oneLineCommand(s.displayCommand, 60)}（${s.cwd}）`,
-			);
-		}),
-	];
-	if (sessions.length > shown.length) {
-		lines.push(tr(
-			`  … ${sessions.length - shown.length} more; use list_sessions`,
-			`  … 还有 ${sessions.length - shown.length} 个；使用 list_sessions`,
-		));
-	}
-	lines.push(tr(
-		"  Use list_sessions, write_stdin, set_on_exit (disarm wake), or kill_session.",
-		"  使用 list_sessions、write_stdin、set_on_exit（取消唤醒）或 kill_session。",
-	));
-	return lines;
-}
-
-function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { showWidget?: boolean; notifyTree?: boolean } = {}): void {
+function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { notifyTree?: boolean } = {}): void {
 	const ui = ctx.ui;
 	if (!ui) return;
 	const sessions = runningSessions(ctx);
@@ -864,19 +827,6 @@ function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { showWidget?: boolean
 			),
 			"warning",
 		);
-	}
-
-	if (sessions.length === 0) {
-		if (ctx.widgetVisible) {
-			ui.setWidget(SESSION_UI_KEY, undefined);
-			ctx.widgetVisible = false;
-		}
-		return;
-	}
-
-	if (opts.showWidget || ctx.widgetVisible) {
-		ui.setWidget(SESSION_UI_KEY, formatRunningSessionsWidget(ctx, sessions), { placement: "aboveEditor" });
-		ctx.widgetVisible = true;
 	}
 }
 
@@ -1035,7 +985,6 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 			},
 		}),
 		ui: undefined,
-		widgetVisible: false,
 		exitUnsubscribers: new Map(),
 		jobs: new Map(),
 		pendingSessions: new Set(),
@@ -1151,7 +1100,7 @@ function createTerminalUrlRuntime(getCtx: () => ExtensionCtx): TerminalUrlRuntim
 				const mon = runtime.coordinator.monitorStatus(s.id);
 				const monitor = mon ? ` [monitor ${mon.returns}/${mon.max_returns} ${watchLabel(mon.watch)}]` : "";
 				const urlPart = s.terminalUrl ? ` url=${s.terminalUrl}` : "";
-				return `  job_id=${s.id} ${JSON.stringify(s.title)} [${status}] pid=${s.pid ?? "?"} ${elapsed}${wake}${monitor}${lifeTag}${urlPart} cmd=${JSON.stringify(oneLineCommand(s.displayCommand, 60))} log=${s.logPath}`;
+				return `  job_id=${s.id} ${JSON.stringify(s.title)} [${status}] pid=${s.pid ?? "?"} ${elapsed}${wake}${monitor}${lifeTag}${urlPart} cmd=${JSON.stringify(oneLine(sanitizeMeta(s.displayCommand), 60))} log=${s.logPath}`;
 			});
 			return `${header}\n${lines.join("\n")}`;
 		},
@@ -1173,7 +1122,7 @@ function createTerminalUrlRuntime(getCtx: () => ExtensionCtx): TerminalUrlRuntim
 				undefined,
 				callId,
 			);
-			const isErr = (shape.exit_code != null && shape.exit_code !== 0) || shape.signal != null || shape.failure_message != null;
+			const isErr = returnedAbnormally(shape);
 			if (synthetic) {
 				runtime.lifecycle.commitToolReads(callId, isErr);
 				runtime.coordinator.handleToolExecutionEnd(callId, isErr);
@@ -1364,11 +1313,12 @@ export function activate(
 	registerActualTerminalCompactHandoff(pi, () => ctx.store);
 	const urlRuntime = createTerminalUrlRuntime(currentRuntime);
 	setTerminalUrlRuntime(urlRuntime);
-	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => buildNoticeDisplayMessage(message.details));
+	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => renderNoticeMessage(message.details));
 
 	pi.on("tool_execution_end", async (event) => {
-		ctx.lifecycle.commitToolReads(event.toolCallId, event.isError === true);
-		ctx.coordinator.handleToolExecutionEnd(event.toolCallId, event.isError === true);
+		const failed = event.isError === true && !deliveredReturn(event.result);
+		ctx.lifecycle.commitToolReads(event.toolCallId, failed);
+		ctx.coordinator.handleToolExecutionEnd(event.toolCallId, failed);
 	});
 	pi.on("agent_start", async () => {
 		await refreshStopConfig(hostCwd);
@@ -1437,7 +1387,7 @@ export function activate(
 	pi.on("session_tree", async (_event, eventCtx) => {
 		activeSessionManager = eventCtx.sessionManager;
 		ctx.ui = eventCtx.ui;
-		updateRunningSessionsUi(ctx, { showWidget: true, notifyTree: runningSessions(ctx).length > 0 });
+		updateRunningSessionsUi(ctx, { notifyTree: true });
 	});
 
 	pi.on("session_shutdown", async () => {
@@ -1445,7 +1395,6 @@ export function activate(
 		if (agentHost && agent && agentHost.isParking(agent)) {
 			ctx.host = { kind: "parked" };
 			ctx.ui = undefined;
-			ctx.widgetVisible = false;
 			parked.hold(agentHost, agent.generation, ctx);
 			return;
 		}
@@ -1506,14 +1455,13 @@ export function activate(
 						skills: bound?.skills,
 						attachments: bound?.getImageAttachments() ?? [],
 						bash: terminalHost.bash(settings),
-						jobs: binding.kind === "bound" && binding.session.asyncJobManager !== undefined
-							? { manager: binding.session.asyncJobManager, ownerId: binding.rootAgentId }
-							: undefined,
+						jobs: jobHostOf(binding),
 					}, signal, onUpdate, toolCallId);
 					updateRunningSessionsUi(ctx);
 					return {
 						content: [{ type: "text", text: renderProcessResultText(shape) }],
 						details: shape,
+						...(returnedAbnormally(shape) ? { isError: true } : {}),
 					};
 				}
 			}
@@ -1548,6 +1496,7 @@ export function activate(
 			return {
 				content: [{ type: "text", text: renderProcessResultText(shape) }],
 				details: shape,
+				...(returnedAbnormally(shape) ? { isError: true } : {}),
 			};
 		},
 	} satisfies ToolDefinition<typeof writeStdinParameters> & { docTopics(): Readonly<Record<string, string>> }));
@@ -1764,7 +1713,7 @@ export function activate(
 						const life = s.lifecycle ? `  [returned ${s.lifecycle.returned}; ${s.lifecycle.read ? "read" : "unread"}; ${s.lifecycle.phase}]` : "";
 						const wake = s.wake_armed ? " [wake]" : "";
 						const monitor = s.monitor ? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]` : "";
-						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLineCommand(s.command, 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}`;
+						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}`;
 					})
 				: ["  (no terminals)"];
 			const header = `omp-actual-terminal terminals (${runningCount} running, ${returnedCount} returned):`;

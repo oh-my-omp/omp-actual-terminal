@@ -9,7 +9,8 @@ import { formatBytes } from "@oh-my-pi/pi-utils";
 
 import type { CollectResult } from "./collect.ts";
 import type { OnExitPolicy } from "./completion.ts";
-import { sanitizeOutputText } from "./output-safety.ts";
+import { oneLine, sanitizeOutputText } from "./output-safety.ts";
+import { classifyReturn, NATURAL_ENDING } from "./terminal-lifecycle.ts";
 import type { TerminalObservation, TerminalScreenKind, TerminalView } from "./terminal-screen.ts";
 
 export type ProcessOperation = "bash" | "write_stdin";
@@ -127,13 +128,11 @@ function approxTokenCount(byteLength: number): number {
 }
 
 export function safeMeta(value: string, max = 4096): string {
-	const scanLimit = max * 8;
-	let end = Math.min(value.length, scanLimit);
+	let end = Math.min(value.length, max * 8);
 	if (end < value.length && end > 0 && /[\ud800-\udbff]/.test(value[end - 1]!)) end--;
-	const clipped = end < value.length;
-	const clean = sanitizeOutputText(value.slice(0, end)).replace(/\s+/g, " ").trim();
-	if (!clipped && clean.length <= max) return clean;
-	return `${clean.slice(0, Math.max(0, max - 1))}…`;
+	const clean = sanitizeOutputText(value.slice(0, end));
+	if (end === value.length) return oneLine(clean, max);
+	return `${oneLine(clean, Number.POSITIVE_INFINITY).slice(0, Math.max(0, max - 1))}…`;
 }
 
 type OutputEnvelope = Pick<
@@ -279,6 +278,22 @@ export function finalizeKillResult(input: FinalizeKillInput): KillResultDetails 
 	if (input.shell) shape.shell = input.shell;
 	if (input.command) shape.command = input.command;
 	return shape;
+}
+
+export type ProcessReturn = Pick<ProcessResultDetails, "status" | "exit_code" | "signal" | "failure_message">;
+
+export function returnedAbnormally(shape: ProcessReturn): boolean {
+	if (shape.status !== "exited") return false;
+	const exit = { exitCode: shape.exit_code ?? null, signal: shape.signal ?? null };
+	return classifyReturn(exit, shape.failure_message ?? null, NATURAL_ENDING).kind === "abnormal";
+}
+
+export function deliveredReturn(result: unknown): boolean {
+	if (typeof result !== "object" || result === null || !("details" in result)) return false;
+	const details = result.details;
+	if (typeof details !== "object" || details === null) return false;
+	if (!("operation" in details) || (details.operation !== "bash" && details.operation !== "write_stdin")) return false;
+	return "status" in details && details.status === "exited";
 }
 
 export function truncationMarker(t: TruncationResult | undefined, logPath: string | undefined): string | null {

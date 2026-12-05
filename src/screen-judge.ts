@@ -1,4 +1,4 @@
-import type { BoundSession } from "./session-binding.ts";
+import type { BoundSession } from "./host-internals.ts";
 import { detectorSession, judgeChain, type StopHost } from "./stop-gate.ts";
 
 export const JUDGE_DEADLINE_MS = 30_000;

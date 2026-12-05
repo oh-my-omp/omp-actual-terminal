@@ -5,7 +5,7 @@ import {
 	type CompletionSessionLike,
 	sanitizeMeta,
 } from "../src/completion.ts";
-import { buildNoticeMessage, NoticeDispatcher, type NoticeMessage, type TerminalNotice } from "../src/terminal-notice.ts";
+import { buildNoticeMessage, NoticeDispatcher, type NoticeMessage, parseTerminalTitle, type TerminalNotice } from "../src/terminal-notice.ts";
 
 class FakeSession implements CompletionSessionLike {
 	readonly id: string;
@@ -377,6 +377,17 @@ describe("buildNoticeMessage", () => {
 		assert.equal(msg.content.split('- job_id=bg_40 title="Job 40"').length, 2, "one terminal heading for both notices");
 		assert.match(msg.content, /on_exit wake/);
 		assert.match(msg.content, /returned abnormally: failed/);
+	});
+
+	it("collapses a title's whitespace over the whole title before clamping it", () => {
+		const title = `${" ".repeat(640)}x`;
+		assert.equal(parseTerminalTitle(title), "x");
+		const msg = buildNoticeMessage([{
+			identity: { jobId: "spaced", title, logPath: undefined, terminalUrl: undefined },
+			body: { kind: "abnormal_return", command: "false", reason: "exit_code=1" },
+		}]);
+		assert.ok(msg.content.includes('- job_id=spaced title="x"'), msg.content);
+		assert.equal(msg.details.notices[0]?.title, "x");
 	});
 });
 

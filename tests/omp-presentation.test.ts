@@ -12,14 +12,13 @@ import { describe, it } from "node:test";
 import type {
 	AgentToolResult,
 	ExtensionAPI,
-	ExtensionRender,
 	ToolDefinition,
 } from "@oh-my-pi/pi-coding-agent";
 import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { DEFAULT_MAX_LINES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
 import { Type } from "@oh-my-pi/omptype/typebox";
 import { isUiNode, setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { JSXNode, UiNode } from "@oh-my-pi/pi-tui";
 
 import {
 	bashToolHooks,
@@ -350,7 +349,7 @@ describe("omp shell argument presentation", () => {
 	});
 });
 
-function cardNode(render: ExtensionRender | undefined): UiNode {
+function cardNode(render: JSXNode | undefined): UiNode {
 	if (render === undefined || !isUiNode(render)) assert.fail("the shell card is not one node");
 	return render;
 }
@@ -388,74 +387,118 @@ function spanTokens(node: UiNode): ReadonlyArray<{ readonly t: string; readonly 
 	return tokens;
 }
 
+function kinds(node: UiNode): readonly string[] {
+	return node.children().map((child) => child.kind);
+}
+
+function headOf(card: UiNode): UiNode {
+	const head = card.children()[0];
+	if (head === undefined || head.kind !== "row") assert.fail("the card's first row is not a head row");
+	return head;
+}
+
+function glyphOf(head: UiNode): { readonly kind: string; readonly name?: unknown; readonly tone?: unknown } | undefined {
+	const first = head.children()[0];
+	if (first === undefined || first.kind === "text") return undefined;
+	const props = propsOf(first);
+	return { kind: first.kind, name: props.name, tone: props.tone };
+}
+
+function lastText(card: UiNode): UiNode {
+	const footer = card.children().at(-1);
+	if (footer === undefined || footer.kind !== "text") assert.fail("the card has no footer text");
+	return footer;
+}
+
+function exitedPty(exitCode: number, output: string): AgentToolResult {
+	return {
+		details: { operation: "bash", status: "exited", running: false, output, exit_code: exitCode, wall_time_seconds: 0.033 },
+		content: [],
+	};
+}
+
 describe("omp shell card hooks", () => {
-	const options = { expanded: false, isPartial: false };
+	const collapsed = { expanded: false, isPartial: false };
+	const expanded = { expanded: true, isPartial: false };
+	const bash = bashToolHooks(() => "Bash");
 
-	it("draws a terminal result's command, output and job id", () => {
-		const result: AgentToolResult = {
-			details: {
-				operation: "bash",
-				status: "running",
-				running: true,
-				job_id: "bg_1",
-				wall_time_seconds: 0.501,
-				output: "waiting for input\n",
-			},
-			content: [{ type: "text", text: "" }],
-		};
-		const card = cardNode(
-			bashToolHooks().renderResult(result, options, undefined, { command: "ssh host", pty: true }),
-		);
-		assert.equal(textOf(childOf(card, "code")), "$ ssh host");
-		assert.equal(propsOf(childOf(card, "ansi")).text, "waiting for input");
-		const footer = spanTokens(childOf(card, "text")).map((span) => span.t).join("");
-		assert.match(footer, /background · job bg_1/);
-		assert.match(footer, /501ms/);
+	it("draws a head row in the terminal: error glyph, strong label, muted command summary, then output and footer", () => {
+		const card = cardNode(bash.renderResult(exitedPty(3, "hello-from-pty\n"), collapsed, undefined, {
+			command: "printf hello-from-pty; exit 3",
+			pty: true,
+		}));
+		assert.deepEqual(kinds(card), ["row", "ansi", "text"]);
+		const head = headOf(card);
+		assert.deepEqual(glyphOf(head), { kind: "icon", name: "status.error", tone: "error" });
+		assert.deepEqual(head.children().slice(1).map((child) => spanTokens(child).map((span) => span.s)), [["strong"], ["muted"]]);
+		assert.equal(propsOf(head.children()[2]!).truncate, "end");
+		assert.equal(propsOf(childOf(card, "ansi")).text, "hello-from-pty");
+		assert.equal(spanTokens(lastText(card))[0]?.s, "error");
 	});
 
-	it("tones a non-zero exit as an error", () => {
-		const result: AgentToolResult = {
-			details: {
-				operation: "bash",
-				status: "exited",
-				running: false,
-				output: "boom\n",
-				exit_code: 3,
-				wall_time_seconds: 0.007,
-			},
-			content: [],
-		};
-		const card = cardNode(
-			bashToolHooks().renderResult(result, options, undefined, { command: "exit 3", pty: true }),
-		);
-		assert.equal(propsOf(childOf(card, "ansi")).text, "boom");
-		assert.equal(spanTokens(childOf(card, "text")).find((span) => span.t === "exit 3")?.s, "error");
+	it("gives a zero exit the success glyph in the terminal head", () => {
+		const card = cardNode(bash.renderResult(exitedPty(0, "ok\n"), collapsed, undefined, { command: "true", pty: true }));
+		assert.deepEqual(glyphOf(headOf(card)), { kind: "icon", name: "status.success", tone: "success" });
+		assert.equal(spanTokens(lastText(card))[0]?.s, "success");
 	});
 
-	it("leaves omp's own bash to native rendering and draws it in the plain terminal", (t) => {
+	it("spins the head glyph while the call runs and keeps the head row in the streamed card", () => {
+		const call = cardNode(bash.renderCall({ command: "sleep 9", pty: true }, collapsed));
+		assert.equal(glyphOf(headOf(call))?.kind, "spinner");
+		const streaming = cardNode(bash.renderResult(
+			{ details: { operation: "bash", job_id: "bg_1", running: true, output: "tick\n" }, content: [] },
+			{ expanded: false, isPartial: true },
+			undefined,
+			{ command: "sleep 9", pty: true },
+		));
+		assert.equal(glyphOf(headOf(streaming))?.kind, "spinner");
+		assert.deepEqual(kinds(streaming), ["row", "ansi", "text"]);
+	});
+
+	it("folds the terminal body: the full command and output only when expanded", () => {
+		const output = `${Array.from({ length: 30 }, (_, index) => `line-${index}`).join("\n")}\n`;
+		const args = { command: "seq 30\necho done", pty: true };
+		const folded = cardNode(bash.renderResult(exitedPty(0, output), collapsed, undefined, args));
+		assert.deepEqual(kinds(folded), ["row", "ansi", "text"]);
+		assert.equal(String(propsOf(childOf(folded, "ansi")).text).split("\n").length, 10);
+		const open = cardNode(bash.renderResult(exitedPty(0, output), expanded, undefined, args));
+		assert.deepEqual(kinds(open), ["row", "code", "ansi", "text"]);
+		assert.equal(String(propsOf(childOf(open, "ansi")).text).split("\n").length, 30);
+		assert.equal(spanTokens(headOf(open).children()[2]!)[0]?.t.includes("\n"), false);
+	});
+
+	it("keeps the Tern body headless: the pty card is command, ansi screen and footer, omp's own bash is left to the host", (t) => {
 		t.after(() => setNativeRenderingForTest(false));
-		const hooks = bashToolHooks();
-		const result: AgentToolResult = {
-			details: { wallTimeMs: 12 },
-			content: [{ type: "text", text: "hello from omp\n" }],
-		};
 		setNativeRenderingForTest(true);
-		assert.equal(hooks.renderCall({ command: "echo hello" }, options), undefined);
-		assert.equal(hooks.renderResult(result, options, undefined, { command: "echo hello" }), undefined);
-		assert.ok(isUiNode(hooks.renderCall({ command: "ssh host", pty: true }, options)));
+		const card = cardNode(bash.renderResult(exitedPty(3, "boom\n"), collapsed, undefined, { command: "exit 3", pty: true }));
+		assert.deepEqual(kinds(card), ["code", "ansi", "text"]);
+		assert.equal(spanTokens(lastText(card))[0]?.s, "error");
+		const native: AgentToolResult = { details: { wallTimeMs: 12 }, content: [{ type: "text", text: "hello from omp\n" }] };
+		assert.equal(bash.renderCall({ command: "echo hello" }, collapsed), undefined);
+		assert.equal(bash.renderResult(native, collapsed, undefined, { command: "echo hello" }), undefined);
+		assert.equal(kinds(cardNode(bash.renderCall({ command: "ssh host", pty: true }, collapsed)))[0], "code");
+	});
 
-		setNativeRenderingForTest(false);
-		const card = cardNode(hooks.renderResult(result, options, undefined, { command: "echo hello" }));
-		assert.equal(textOf(childOf(card, "code")), "$ echo hello");
+	it("draws omp's own bash in the terminal from the host's details shape", () => {
+		const done: AgentToolResult = { details: { wallTimeMs: 12 }, content: [{ type: "text", text: "hello from omp\n" }] };
+		const card = cardNode(bash.renderResult(done, collapsed, undefined, { command: "echo hello" }));
+		assert.deepEqual(glyphOf(headOf(card)), { kind: "icon", name: "status.success", tone: "success" });
 		assert.equal(propsOf(childOf(card, "ansi")).text, "hello from omp");
-		assert.equal(spanTokens(childOf(card, "text")).find((span) => span.t === "exit 0")?.s, "success");
+
+		const failed: AgentToolResult = { details: { exitCode: 2 }, content: [{ type: "text", text: "nope\n" }], isError: true };
+		assert.deepEqual(glyphOf(headOf(cardNode(bash.renderResult(failed, collapsed, undefined, { command: "false" })))), {
+			kind: "icon",
+			name: "status.error",
+			tone: "error",
+		});
 
 		const background: AgentToolResult = {
-			details: { async: { state: "running", jobId: "bg_7" } },
+			details: { async: { state: "running", jobId: "bg_7", type: "bash" } },
 			content: [],
 		};
-		const live = cardNode(hooks.renderResult(background, options, undefined, { command: "sleep 9" }));
-		assert.match(spanTokens(childOf(live, "text")).map((span) => span.t).join(""), /background · job bg_7/);
+		const live = cardNode(bash.renderResult(background, collapsed, undefined, { command: "sleep 9" }));
+		assert.equal(glyphOf(headOf(live)), undefined);
+		assert.equal(spanTokens(lastText(live))[0]?.s, "warning");
 	});
 });
 

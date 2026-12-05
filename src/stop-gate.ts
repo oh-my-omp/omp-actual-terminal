@@ -2,7 +2,7 @@ import type { TodoReadResult } from "./omomp-shared/todo-read.ts";
 import { fillTemplate, type JudgePromptField, type StopConfig } from "./stop-config.ts";
 import type { StopInput, StopVerdict } from "./terminal-notice.ts";
 import type { ModelFailure } from "./stop-reasons.ts";
-import type { BoundSession } from "./session-binding.ts";
+import type { BoundSession } from "./host-internals.ts";
 
 import type * as AgentRoot from "@oh-my-pi/pi-coding-agent";
 import type * as PiUtils from "@oh-my-pi/pi-utils";
