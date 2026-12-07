@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the shared copies of `compact-handoff.ts`, `tool-entry.ts` to oh-my-omp/shared@f01c91d.
+
 ## [0.19.5] - 2026-12-07
 
 ### Changed
