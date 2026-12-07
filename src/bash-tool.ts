@@ -71,8 +71,13 @@ export function bashParameters(services: boolean): BashSchema {
 	return services ? BASH_PARAMETERS : BASH_PARAMETERS_WITHOUT_SERVICES;
 }
 
-/** Fields that only shape a terminal; a call that does not open one must not carry them. */
 const TERMINAL_FIELDS = ["cwd", "title", "shell", "cols", "rows", "yield_time_ms", "on_exit"] as const satisfies readonly (keyof BashParams)[];
+const TERMINAL_INTENT_FIELDS = ["cwd", "title", "shell"] as const satisfies readonly (keyof BashParams)[];
+
+function stripPassiveTerminalFields(params: BashParams): BashParams {
+	const { cols: _cols, rows: _rows, yield_time_ms: _yieldTimeMs, on_exit: _onExit, ...rest } = params;
+	return rest;
+}
 
 export type Deadline = { readonly kind: "none" } | { readonly kind: "after"; readonly seconds: number };
 
@@ -103,7 +108,13 @@ export function parseBashCall(input: unknown): BashCall {
 	const params = parsed.data;
 	const service = params.name;
 	if (params.pty !== true || service !== undefined) {
-		const stray = TERMINAL_FIELDS.filter((field) => params[field] !== undefined);
+		const explicitNonPty = params.pty === false && service === undefined;
+		const stray: (keyof BashParams)[] = explicitNonPty
+			? [
+					...TERMINAL_INTENT_FIELDS.filter((field) => params[field] !== undefined),
+					...(params.on_exit === "wake" ? (["on_exit"] as const) : []),
+				]
+			: TERMINAL_FIELDS.filter((field) => params[field] !== undefined);
 		if (stray.length > 0) {
 			const fields = stray.map((field) => `\`${field}\``).join(", ");
 			const [applies, them] = stray.length === 1 ? ["applies", "it"] : ["apply", "them"];
@@ -112,7 +123,7 @@ export function parseBashCall(input: unknown): BashCall {
 				? `bash: ${fields} only ${applies} with \`pty: true\`; drop ${them}, or set \`pty: true\` to open a terminal.${cdHint}`
 				: `bash: ${fields} only ${applies} to a terminal (\`pty: true\` without \`name\`); a named service takes none of these fields.${cdHint}`);
 		}
-		return { kind: "native", params };
+		return { kind: "native", params: explicitNonPty ? stripPassiveTerminalFields(params) : params };
 	}
 	if (params.ready !== undefined) {
 		throw new Error("bash: `ready` only applies to a named service; add `name` to start a service, or drop `ready` to open a terminal.");
