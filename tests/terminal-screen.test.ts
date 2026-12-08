@@ -3,7 +3,7 @@ import { describe, it, type TestContext } from "node:test";
 
 import { VtTerminal, vtEngineFootprint, vtStopCodes } from "../src/ghostty-vt.ts";
 import type { TerminalProtocolEvent } from "../src/terminal-protocol.ts";
-import { TERMINAL_HISTORY_CELLS, type TerminalAppearance, TerminalScreen, type TerminalObservation } from "../src/terminal-screen.ts";
+import { TERMINAL_HISTORY_CELLS, type TerminalAppearance, type TerminalLineSubscription, TerminalScreen, type TerminalObservation } from "../src/terminal-screen.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -284,7 +284,7 @@ describe("TerminalScreen observable terminal state", () => {
 			}
 		};
 		for (let index = 0; index < 50; index++) {
-			const vt = new VtTerminal(20, 3, {
+			const vt = VtTerminal.create(20, 3, {
 				writePty: () => { throw new Error("reply"); },
 				titleChanged: () => { throw new Error("title"); },
 				pwdChanged: noop, reset: noop, desktopNotification: noop, progressReport: noop,
@@ -325,7 +325,7 @@ describe("TerminalScreen observable terminal state", () => {
 		assert.equal(designated.snapshot().text, "?1049h");
 	});
 
-	it("reflows the cached primary screen when resized inside the alternate screen, as the engine does on leave", (t) => {
+	it("reflows the primary screen when resized inside the alternate screen, as the engine does on leave", (t) => {
 		for (const [from, to, input, expected] of [
 			[[10, 3], [30, 4], "aaaaaaaaaaaaaaa\r\nbb\r\n完成完成完成x\r\nline4\r\nline5", ["aaaaaaaaaaaaaaa", "bb", "完成完成完成x", "line4", "line5"]],
 			[[30, 3], [7, 3], "abcdefghijklmnopqrstuvwxyz0123\r\nshort\r\n完成完成完成完成完成\r\nend", ["abcdefg", "hijklmn", "opqrstu", "vwxyz01", "23", "short", "完成完", "成完成", "完成完", "成", "end"]],
@@ -339,7 +339,7 @@ describe("TerminalScreen observable terminal state", () => {
 		}
 	});
 
-	it("keeps wide-glyph padding, written spaces, background-erased cells, the cursor cell and grapheme widths as the engine does when resized inside the alternate screen", (t) => {
+	it("shows the primary screen inside the alternate screen as the engine restores it after resizes", (t) => {
 		for (const [from, sizes, input, expected] of [
 			[[9, 3], [[10, 3]], `a${"完成".repeat(8)}\r\ntail`, ["a完成完成", "完成完成完", "成完成完成", "完成", "tail"]],
 			[[5, 3], [[8, 3]], "abc       \r\ndef", ["abc", "", "def"]],
@@ -349,6 +349,7 @@ describe("TerminalScreen observable terminal state", () => {
 			[[4, 2], [[1, 4]], "完ab", ["", "a", "b"]],
 			[[3, 3], [[2, 4]], "abcdef\x1b[1;3H\x1b[K", ["ab", "", "de", "f"]],
 			[[20, 4], [[10, 4], [15, 4]], `a${"完成".repeat(12)}\r\ntail`, ["a完成完成完成完", "成完成完成完成", "完成完成完成完", "成完成", "tail"]],
+			[[3, 4], [[3, 2], [2, 4]], "ab界cd\x1b[1;3H\x1b[K", ["ab", "界", "cd"]],
 		] as const) {
 			const screen = terminal(t, from[0], from[1]);
 			screen.write(encoder.encode(`${input}\x1b[?1049halt`));
@@ -358,6 +359,20 @@ describe("TerminalScreen observable terminal state", () => {
 			assert.deepEqual(screen.project().retainedLines, expected, JSON.stringify(input));
 			assert.deepEqual(during, expected, JSON.stringify(input));
 		}
+	});
+
+	it("keeps the history the engine keeps when the width shrinks and grows again inside the alternate screen", (t) => {
+		const screen = terminal(t, 240, 4);
+		screen.write(encoder.encode(Array.from({ length: 1500 }, (_, index) => `row ${index}`).join("\r\n")));
+		screen.write(encoder.encode("\x1b[?1049h"));
+		screen.resize(300, 4);
+		screen.resize(240, 4);
+		const during = screen.project();
+		screen.write(encoder.encode("\x1b[?1049l"));
+		const after = screen.project();
+		assert.equal(during.retainedLines.length, 1004);
+		assert.deepEqual(during.retainedLines, after.retainedLines);
+		assert.equal(during.historyMayBeTruncated, true);
 	});
 
 	it("delivers the in-band size report while resizing", (t) => {
@@ -382,6 +397,42 @@ describe("TerminalScreen observable terminal state", () => {
 		assert.throws(() => screen.write(encoder.encode("\x1b]9;a\x07\x1b[cx")), /listener/);
 		assert.deepEqual(inner, []);
 		assert.equal(screen.snapshot().text, "xy");
+	});
+
+	it("keeps the outer write's events and failures out of a write or resize made by a line listener during the write", (t) => {
+		for (const nested of ["write", "resize"] as const) {
+			const screen = terminal(t, 20, 3);
+			screen.write(encoder.encode("\x1b[?1049h"));
+			const inner: unknown[] = [];
+			const notified: string[] = [];
+			let subscription: TerminalLineSubscription | undefined;
+			screen.subscribeLines(() => true, () => {
+				try {
+					if (nested === "resize") screen.resize(21, 4);
+					else screen.write(encoder.encode("i"));
+				} catch (error) {
+					inner.push(error);
+				}
+			}, (handle) => {
+				subscription = handle;
+				return true;
+			});
+			screen.onProtocolEvent((event) => {
+				notified.push(event.kind);
+				throw new Error("outer notification");
+			});
+			assert.throws(() => screen.write(encoder.encode("\x1b]9;x\x07A\rB")), /outer notification/, nested);
+			assert.deepEqual(inner, [], nested);
+			assert.deepEqual(notified, ["desktop_notification"], nested);
+			subscription?.cancel();
+		}
+	});
+
+	it("reads graphemes longer than the first read buffer", (t) => {
+		const screen = terminal(t, 20, 3);
+		const grapheme = `e${"\u0301".repeat(40)}`;
+		screen.write(encoder.encode(`${grapheme}x`));
+		assert.equal(screen.snapshot().text, `${grapheme}x`);
 	});
 
 	it("keeps parsing and dispatching in order when a listener, the reply sink or the appearance source throws", (t) => {

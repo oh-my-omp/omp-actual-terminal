@@ -1,4 +1,4 @@
-import { type VtCell, type VtColor, type VtLineCell, type VtStop, type VtStopCodes, type VtStyle, VtTerminal, type VtTracked, vtStopCodes } from "./ghostty-vt.ts";
+import { type VtCell, type VtColor, type VtStop, type VtStopCodes, type VtStyle, VtTerminal, type VtTracked, vtStopCodes } from "./ghostty-vt.ts";
 import type { InputScreen } from "./input-wait.ts";
 import type { MonitorStart } from "./monitor-subscription.ts";
 import { Osc99Assembler, type TerminalProtocolEvent } from "./terminal-protocol.ts";
@@ -18,6 +18,7 @@ const OSC_CAPTURE_BYTES = 16 * 1024;
 const encoder = new TextEncoder();
 const COLOR_RESET = encoder.encode("\x1b]110\x07\x1b]111\x07");
 const COLOR_RESET_AFTER_ESC = encoder.encode("\\\x1b]110\x07\x1b]111\x07\x1b");
+const LEAVE_ALTERNATE = encoder.encode("\x18\x1b[?1049l");
 const OSC_NUMBER = /^(?:0|[1-9][0-9]*)$/;
 const decoder = new TextDecoder();
 
@@ -246,7 +247,6 @@ function engineScrollback(history: number): number {
 
 type Cut =
 	| { readonly at: number; readonly kind: "sample" }
-	| { readonly at: number; readonly kind: "alternate_enter" }
 	| { readonly at: number; readonly kind: "mode_switched" };
 
 const CURSOR_MOVE_FINALS = new Set([..."ABDEFGHdf"].map((final) => final.charCodeAt(0)));
@@ -321,7 +321,6 @@ class ControlScanner {
 			this.endParam();
 			if (this.intermediate) return;
 			if (this.prefix === PRIVATE_MARKER && (byte === SET_MODE || byte === RESET_MODE) && this.alternateParam) {
-				if (byte === SET_MODE) cuts.push({ at: index, kind: "alternate_enter" });
 				cuts.push({ at: index + 1, kind: "mode_switched" });
 			} else if (this.prefix === 0 && sampling && CURSOR_MOVE_FINALS.has(byte)) {
 				cuts.push({ at: index, kind: "sample" });
@@ -623,19 +622,9 @@ class LineSubscription implements TerminalLineSubscription {
 	};
 }
 
-interface CachedRow extends Row {
-	readonly cells: readonly VtLineCell[];
-}
-
-interface CellPosition {
-	readonly row: number;
-	readonly cell: number;
-}
-
-interface PrimaryCache {
-	readonly rows: readonly CachedRow[];
+interface WindowRows {
+	readonly rows: readonly Row[];
 	readonly history: number;
-	readonly cursor: CellPosition;
 }
 
 type Outgoing =
@@ -643,85 +632,6 @@ type Outgoing =
 	| { readonly kind: "event"; readonly event: TerminalProtocolEvent };
 
 type StepOutput = Outgoing | { readonly kind: "desktop"; readonly title: string; readonly body: string };
-
-const SPACER_HEAD: VtLineCell = Object.freeze({ kind: "spacer_head" });
-const EMPTY_CELL: VtLineCell = Object.freeze({ kind: "empty" });
-
-function cellText(cell: VtLineCell): string {
-	if (typeof cell === "string") return cell;
-	switch (cell.kind) {
-		case "wide": return cell.chars;
-		case "empty":
-		case "background":
-		case "spacer_head": return " ";
-	}
-}
-
-function cellWidth(cell: VtLineCell): 1 | 2 {
-	return typeof cell !== "string" && cell.kind === "wide" ? 2 : 1;
-}
-
-function isEmptyCell(cell: VtLineCell): boolean {
-	return typeof cell !== "string" && cell.kind === "empty";
-}
-
-function cachedRow(cells: readonly VtLineCell[], wrapped: boolean): CachedRow {
-	return { text: cells.map(cellText).join(""), wrapped, cells };
-}
-
-function cellAtColumn(cells: readonly VtLineCell[], column: number): number {
-	let start = 0;
-	for (let index = 0; index < cells.length; index++) {
-		start += cellWidth(cells[index]!);
-		if (start > column) return index;
-	}
-	return Math.max(0, cells.length - 1);
-}
-
-function reflow(rows: readonly CachedRow[], cursor: CellPosition, cols: number): { readonly rows: CachedRow[]; readonly cursor: CellPosition } {
-	const lines: VtLineCell[][] = [];
-	let cursorLine = -1;
-	let cursorCell = 0;
-	rows.forEach((row, index) => {
-		const continues = row.wrapped && lines.length > 0;
-		if (!continues) lines.push([]);
-		const line = lines[lines.length - 1]!;
-		row.cells.forEach((cell, cellIndex) => {
-			if (index === cursor.row && cellIndex === cursor.cell) {
-				cursorLine = lines.length - 1;
-				cursorCell = line.length;
-			}
-			if (typeof cell === "string" || cell.kind !== "spacer_head") line.push(cell);
-		});
-	});
-	const reflowed: CachedRow[] = [];
-	let moved: CellPosition = { row: 0, cell: 0 };
-	lines.forEach((line, lineIndex) => {
-		let end = line.length;
-		while (end > 0 && isEmptyCell(line[end - 1]!)) end--;
-		if (lineIndex === cursorLine) end = Math.max(end, Math.min(cursorCell + 1, line.length));
-		let cells: VtLineCell[] = [];
-		let width = 0;
-		let wrapped = false;
-		for (let index = 0; index < end; index++) {
-			const original = line[index]!;
-			const cell = cellWidth(original) > cols ? EMPTY_CELL : original;
-			if (width + cellWidth(cell) > cols) {
-				if (width < cols) cells.push(SPACER_HEAD);
-				reflowed.push(cachedRow(cells, wrapped));
-				cells = [];
-				width = 0;
-				wrapped = true;
-			}
-			if (lineIndex === cursorLine && index === cursorCell) moved = { row: reflowed.length, cell: cells.length };
-			cells.push(cell);
-			width += cellWidth(cell);
-		}
-		if (lineIndex === cursorLine && end <= cursorCell) moved = { row: reflowed.length, cell: cells.length };
-		reflowed.push(cachedRow(cells, wrapped));
-	});
-	return { rows: reflowed, cursor: moved };
-}
 
 function subscribe<T>(listeners: Set<T>, listener: T): () => void {
 	listeners.add(listener);
@@ -747,7 +657,6 @@ export class TerminalScreen {
 	private failures: unknown[] = [];
 	private alternate = false;
 	private altEpoch = 0;
-	private primary: PrimaryCache | undefined;
 	private lastNormal: ObservedScreen | undefined;
 	private lastAlt: ObservedScreen | undefined;
 	private lastScreen: TerminalScreenKind | undefined;
@@ -774,7 +683,7 @@ export class TerminalScreen {
 		this.reply = reply;
 		this.appearance = appearance;
 		this.codes = vtStopCodes();
-		this.vt = new VtTerminal(cols, rows, {
+		this.vt = VtTerminal.create(cols, rows, {
 			writePty: (bytes) => { this.stepOutput.push({ kind: "reply", bytes }); },
 			titleChanged: (title) => this.queue({ kind: "title_changed", title }),
 			pwdChanged: (pwd) => this.queue({ kind: "pwd_changed", pwd }),
@@ -881,15 +790,19 @@ export class TerminalScreen {
 	}
 
 	private scoped(run: () => void): void {
-		const outer = this.failures;
+		const outer = { failures: this.failures, outbox: this.outbox, stepOutput: this.stepOutput };
 		this.failures = [];
+		this.outbox = [];
+		this.stepOutput = [];
 		try {
 			run();
 		} catch (error) {
 			this.failures.push(error);
 		}
 		const failures = this.failures;
-		this.failures = outer;
+		this.failures = outer.failures;
+		this.outbox = outer.outbox;
+		this.stepOutput = outer.stepOutput;
 		if (failures.length === 1) throw failures[0];
 		if (failures.length > 1) throw new AggregateError(failures, "terminal screen listeners failed");
 	}
@@ -918,7 +831,6 @@ export class TerminalScreen {
 		if (osc) this.handleOsc(osc);
 		if (this.resetPending) {
 			this.resetPending = false;
-			this.primary = undefined;
 			this.osc99 = new Osc99Assembler();
 			for (const listener of this.resetListeners) this.guard(listener);
 		}
@@ -952,16 +864,20 @@ export class TerminalScreen {
 
 	private inject(bytes: Uint8Array): void {
 		try {
-			this.vt.feed(bytes, (step) => {
-				let position = 0;
-				while (position < bytes.length) {
-					const stop = step(this.codes.oscEnd, bytes.length);
-					position = stop.start + stop.consumed;
-				}
-			});
+			this.feedWhole(this.vt, bytes);
 		} catch (error) {
 			this.failures.push(error);
 		}
+	}
+
+	private feedWhole(vt: VtTerminal, bytes: Uint8Array): void {
+		vt.feed(bytes, (step) => {
+			let position = 0;
+			while (position < bytes.length) {
+				const stop = step(this.codes.oscEnd, bytes.length);
+				position = stop.start + stop.consumed;
+			}
+		});
 	}
 
 	private applyCut(cut: Cut): void {
@@ -969,24 +885,9 @@ export class TerminalScreen {
 			case "sample":
 				for (const listener of this.sampleListeners) this.guard(listener);
 				return;
-			case "alternate_enter":
-				if (!this.alternate) this.primary = this.cachePrimary();
-				return;
 			case "mode_switched":
 				return;
 		}
-	}
-
-	private cachePrimary(): PrimaryCache {
-		const { offset, history } = this.window();
-		const rows: CachedRow[] = [];
-		for (let line = 0; line < history + this.rows; line++) {
-			const row = this.vt.line(line + offset, this.cols);
-			rows.push(row ? cachedRow(row.cells, row.wrapped) : { ...EMPTY_ROW, cells: [] });
-		}
-		const cursorRow = this.vt.scrollbackRows + this.vt.cursorY - offset;
-		const cursor = { row: cursorRow, cell: cellAtColumn(rows[cursorRow]?.cells ?? [], this.vt.cursorX) };
-		return { rows, history, cursor };
 	}
 
 	private checkAlternate(): void {
@@ -994,7 +895,6 @@ export class TerminalScreen {
 		if (alternate === this.alternate) return;
 		this.alternate = alternate;
 		if (alternate) this.altEpoch++;
-		else this.primary = undefined;
 		for (const listener of this.switchListeners) this.guard(() => listener(alternate ? "alternate" : "normal"));
 	}
 
@@ -1024,23 +924,12 @@ export class TerminalScreen {
 
 	resize(cols: number, rows: number): void {
 		if (this.disposed || (cols === this.cols && rows === this.rows)) return;
-		const reflows = cols !== this.cols;
-		this.vt.resize(cols, rows);
 		this.scoped(() => {
+			this.vt.resize(cols, rows);
 			this.failures.push(...this.vt.takeFailures());
 			this.size = { cols, rows };
 			this.history = historyRows(cols, rows);
 			this.vt.setScrollbackLines(engineScrollback(this.history));
-			if (this.primary) {
-				const after = reflows ? reflow(this.primary.rows, this.primary.cursor, cols) : this.primary;
-				const history = Math.max(0, after.rows.length - rows);
-				const dropped = Math.max(0, history - this.history);
-				this.primary = {
-					rows: after.rows.slice(dropped),
-					history: history - dropped,
-					cursor: { row: after.cursor.row - dropped, cell: after.cursor.cell },
-				};
-			}
 			this.takeStepOutput("osc9");
 			this.dispatch();
 		});
@@ -1068,10 +957,30 @@ export class TerminalScreen {
 		return this.revision;
 	}
 
-	private window(): { readonly offset: number; readonly history: number } {
-		const scrollback = this.vt.scrollbackRows;
+	private window(vt: VtTerminal = this.vt): { readonly offset: number; readonly history: number } {
+		const scrollback = vt.scrollbackRows;
 		const history = Math.min(scrollback, this.history);
 		return { offset: scrollback - history, history };
+	}
+
+	private windowRows(vt: VtTerminal): WindowRows {
+		const { offset, history } = this.window(vt);
+		const rows: Row[] = [];
+		for (let line = 0; line < history + this.rows; line++) {
+			const row = vt.row(line + offset, this.cols);
+			rows.push(row ? { text: rowText(row.cells), wrapped: row.wrapped } : EMPTY_ROW);
+		}
+		return { rows, history };
+	}
+
+	private primaryRows(): WindowRows {
+		const clone = this.vt.clone();
+		try {
+			this.feedWhole(clone, LEAVE_ALTERNATE);
+			return this.windowRows(clone);
+		} finally {
+			clone.free();
+		}
 	}
 
 	private mark(line: number): RowMarker | undefined {
@@ -1082,8 +991,8 @@ export class TerminalScreen {
 	private readRows(kind: TerminalScreenKind, start: number, end: number): Row[] {
 		const rows: Row[] = [];
 		if ((kind === "alternate") !== this.alternate) {
-			const cached = kind === "normal" ? this.primary?.rows ?? [] : [];
-			for (let line = start; line < end; line++) rows.push(cached[line] ?? EMPTY_ROW);
+			const other = kind === "normal" ? this.primaryRows().rows : [];
+			for (let line = start; line < end; line++) rows.push(other[line] ?? EMPTY_ROW);
 			return rows;
 		}
 		const { offset } = this.window();
@@ -1150,7 +1059,7 @@ export class TerminalScreen {
 			});
 		}
 		const retained = this.alternate
-			? this.primary ?? { rows: [], history: 0 }
+			? this.primaryRows()
 			: { rows: [...this.readRows("normal", 0, history), ...screen], history };
 		const view = this.view();
 		return Object.freeze({

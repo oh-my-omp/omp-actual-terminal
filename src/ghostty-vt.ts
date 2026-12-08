@@ -5,9 +5,12 @@ import type { TerminalAppearance } from "./terminal-screen.ts";
 
 const WASM_URL = new URL("../vendor/ghostty-vt-small.wasm", import.meta.url);
 const SUCCESS = 0;
+const OUT_OF_SPACE = -3;
 const NO_VALUE = -4;
 const UNSUPPORTED = -8;
 const SIZE_MAX = 0xffffffff;
+const CONTINUATION_LIMIT = 64 * 1024 * 1024;
+const UNROUTED = 0;
 const I32 = 0x7f;
 
 interface GhosttyExports {
@@ -34,6 +37,10 @@ interface GhosttyExports {
 	ghostty_tracked_grid_ref_free(ref: number): void;
 	ghostty_tracked_grid_ref_point(ref: number, tag: number, out: number): number;
 	ghostty_color_scheme_report_encode(scheme: number, buf: number, len: number, written: number): number;
+	ghostty_snapshot_encode_buf(terminal: number, buf: number, len: number, written: number): number;
+	ghostty_snapshot_decoder_new_buf(allocator: number, slot: number, ptr: number, len: number): number;
+	ghostty_snapshot_decoder_decode(decoder: number, slot: number): number;
+	ghostty_snapshot_decoder_free(decoder: number): void;
 }
 
 type FunctionName = Exclude<keyof GhosttyExports, "memory" | "table">;
@@ -44,6 +51,7 @@ const FUNCTION_NAMES: readonly FunctionName[] = [
 	"ghostty_terminal_vt_write_until", "ghostty_terminal_get", "ghostty_terminal_grid_ref", "ghostty_terminal_grid_ref_track",
 	"ghostty_grid_ref_cell", "ghostty_grid_ref_row", "ghostty_grid_ref_style", "ghostty_grid_ref_graphemes", "ghostty_row_get",
 	"ghostty_tracked_grid_ref_free", "ghostty_tracked_grid_ref_point", "ghostty_color_scheme_report_encode",
+	"ghostty_snapshot_encode_buf", "ghostty_snapshot_decoder_new_buf", "ghostty_snapshot_decoder_decode", "ghostty_snapshot_decoder_free",
 ];
 
 function parseExports(exports: Readonly<Record<string, unknown>>): GhosttyExports {
@@ -254,22 +262,6 @@ interface VtRow {
 	readonly wrapped: boolean;
 }
 
-export type VtLineCell =
-	| string
-	| { readonly kind: "wide"; readonly chars: string }
-	| { readonly kind: "empty" }
-	| { readonly kind: "background" }
-	| { readonly kind: "spacer_head" };
-
-const EMPTY_LINE_CELL: VtLineCell = Object.freeze({ kind: "empty" });
-const BACKGROUND_LINE_CELL: VtLineCell = Object.freeze({ kind: "background" });
-const SPACER_HEAD_LINE_CELL: VtLineCell = Object.freeze({ kind: "spacer_head" });
-
-interface VtLine {
-	readonly cells: readonly VtLineCell[];
-	readonly wrapped: boolean;
-}
-
 interface Registration {
 	readonly events: VtEvents;
 	failures: unknown[];
@@ -325,7 +317,7 @@ function reverse<T extends string>(abi: Abi, type: string, names: Readonly<Recor
 }
 
 function layoutFrom(abi: Abi): Layout {
-	const options = ["USERDATA", "KITTY_IMAGE_STORAGE_LIMIT", "SCROLLBACK_MAX_BYTES", "SCROLLBACK_MAX_LINES", "COLOR_FOREGROUND", "COLOR_BACKGROUND", ...CALLBACKS.map((callback) => callback.option)];
+	const options = ["USERDATA", "KITTY_IMAGE_STORAGE_LIMIT", "SCROLLBACK_MAX_BYTES", "SCROLLBACK_MAX_LINES", "CONTINUATION_MAX_BYTES", "COLOR_FOREGROUND", "COLOR_BACKGROUND", ...CALLBACKS.map((callback) => callback.option)];
 	const data = ["CURSOR_X", "CURSOR_Y", "CURSOR_PENDING_WRAP", "ACTIVE_SCREEN", "TITLE", "PWD", "SCROLLBACK_ROWS", "MODE"];
 	const coordinate = abi.offset("GhosttyPoint", "value");
 	return {
@@ -683,26 +675,54 @@ export class VtTracked {
 }
 
 export class VtTerminal {
-	private readonly engine: Engine;
-	private readonly id: number;
-	private handle: number;
+	private constructor(
+		private readonly engine: Engine,
+		private handle: number,
+		private readonly id: number,
+	) {}
 
-	constructor(cols: number, rows: number, events: VtEvents) {
-		this.engine = engine();
-		const { exports, layout, slot } = this.engine;
+	static create(cols: number, rows: number, events: VtEvents): VtTerminal {
+		const current = engine();
+		const { exports, layout, slot } = current;
 		if (exports.ghostty_terminal_new(0, slot, cols, rows) !== SUCCESS) throw new Error("libghostty-vt: terminal creation failed");
-		this.handle = exports.ghostty_wasm_take_opaque(slot);
-		this.id = this.engine.register(events);
+		const terminal = new VtTerminal(current, exports.ghostty_wasm_take_opaque(slot), current.register(events));
 		try {
-			this.set(layout.option.USERDATA!, this.id);
-			for (const { name, option } of CALLBACKS) this.set(layout.option[option]!, this.engine.callback(name));
-			this.engine.view().setBigUint64(this.engine.scratch, 0n, true);
-			const images = exports.ghostty_terminal_set(this.handle, layout.option.KITTY_IMAGE_STORAGE_LIMIT!, this.engine.scratch);
+			terminal.set(layout.option.USERDATA!, terminal.id);
+			for (const { name, option } of CALLBACKS) terminal.set(layout.option[option]!, current.callback(name));
+			current.view().setBigUint64(current.scratch, 0n, true);
+			const images = exports.ghostty_terminal_set(terminal.handle, layout.option.KITTY_IMAGE_STORAGE_LIMIT!, current.scratch);
 			if (images !== SUCCESS && images !== UNSUPPORTED) throw new Error(`libghostty-vt: disabling Kitty images failed (${images})`);
-			this.setU32(layout.option.SCROLLBACK_MAX_BYTES!, SIZE_MAX);
+			terminal.setU32(layout.option.SCROLLBACK_MAX_BYTES!, SIZE_MAX);
+			terminal.setU32(layout.option.CONTINUATION_MAX_BYTES!, CONTINUATION_LIMIT);
 		} catch (error) {
-			this.free();
+			terminal.free();
 			throw error;
+		}
+		return terminal;
+	}
+
+	clone(): VtTerminal {
+		const { exports, slot, written } = this.engine;
+		this.engine.view().setUint32(written, 0, true);
+		const sized = exports.ghostty_snapshot_encode_buf(this.handle, 0, 0, written);
+		if (sized !== SUCCESS && sized !== OUT_OF_SPACE) throw new Error(`libghostty-vt: snapshot size failed (${sized})`);
+		const length = this.engine.view().getUint32(written, true);
+		const buffer = this.engine.alloc(length);
+		try {
+			const encoded = exports.ghostty_snapshot_encode_buf(this.handle, buffer, length, written);
+			if (encoded !== SUCCESS) throw new Error(`libghostty-vt: snapshot failed (${encoded})`);
+			const opened = exports.ghostty_snapshot_decoder_new_buf(0, slot, buffer, length);
+			if (opened !== SUCCESS) throw new Error(`libghostty-vt: snapshot decoder failed (${opened})`);
+			const decoder = exports.ghostty_wasm_take_opaque(slot);
+			try {
+				const decoded = exports.ghostty_snapshot_decoder_decode(decoder, slot);
+				if (decoded !== SUCCESS) throw new Error(`libghostty-vt: snapshot restore failed (${decoded})`);
+				return new VtTerminal(this.engine, exports.ghostty_wasm_take_opaque(slot), UNROUTED);
+			} finally {
+				exports.ghostty_snapshot_decoder_free(decoder);
+			}
+		} finally {
+			exports.ghostty_wasm_free(buffer, length);
 		}
 	}
 
@@ -845,40 +865,6 @@ export class VtTerminal {
 		return this.rowWrapped();
 	}
 
-	line(y: number, cols: number): VtLine | undefined {
-		if (!this.resolve(y, this.engine.layout.pointScreen)) return undefined;
-		const { exports, layout, ref, cell } = this.engine;
-		const wrapped = this.rowWrapped();
-		const cells: VtLineCell[] = [];
-		const word = { lo: 0, hi: 0 };
-		for (let x = 0; x < cols; x++) {
-			this.engine.view().setUint16(ref + layout.gridRef.x, x, true);
-			if (exports.ghostty_grid_ref_cell(ref, cell) !== SUCCESS) {
-				cells.push(EMPTY_LINE_CELL);
-				continue;
-			}
-			const view = this.engine.view();
-			word.lo = view.getUint32(cell, true);
-			word.hi = view.getUint32(cell + 4, true);
-			const wide = field(word, layout.cell.wide);
-			if (wide === layout.wide.spacerTail) continue;
-			if (wide === layout.wide.spacerHead) {
-				cells.push(SPACER_HEAD_LINE_CELL);
-				continue;
-			}
-			const tag = field(word, layout.cell.contentTag);
-			if (tag === layout.content.bgPalette || tag === layout.content.bgRgb) {
-				cells.push(BACKGROUND_LINE_CELL);
-				continue;
-			}
-			const codepoint = tag === layout.content.codepoint ? field(word, layout.cell.codepoint) : undefined;
-			const chars = tag === layout.content.grapheme ? this.graphemes() : codepoint ? String.fromCodePoint(codepoint) : "";
-			if (chars === "") cells.push(EMPTY_LINE_CELL);
-			else cells.push(wide === layout.wide.wide ? { kind: "wide", chars } : chars);
-		}
-		return { cells, wrapped };
-	}
-
 	private rowWrapped(): boolean {
 		const { exports, layout, ref, row, scratch } = this.engine;
 		if (exports.ghostty_grid_ref_row(ref, row) !== SUCCESS) return false;
@@ -936,11 +922,24 @@ export class VtTerminal {
 	private graphemes(): string {
 		const { exports, ref, graphemes, written } = this.engine;
 		const result = exports.ghostty_grid_ref_graphemes(ref, graphemes, GRAPHEME_CAPACITY, written);
-		if (result !== SUCCESS) return result === NO_VALUE ? "" : "\ufffd";
+		if (result === NO_VALUE) return "";
+		if (result === SUCCESS) return this.codepoints(graphemes, this.engine.view().getUint32(written, true));
+		if (result !== OUT_OF_SPACE) throw new Error(`libghostty-vt: grapheme read failed (${result})`);
+		const needed = this.engine.view().getUint32(written, true);
+		const buffer = this.engine.alloc(needed * 4);
+		try {
+			const retried = exports.ghostty_grid_ref_graphemes(ref, buffer, needed, written);
+			if (retried !== SUCCESS) throw new Error(`libghostty-vt: grapheme read failed (${retried})`);
+			return this.codepoints(buffer, this.engine.view().getUint32(written, true));
+		} finally {
+			exports.ghostty_wasm_free(buffer, needed * 4);
+		}
+	}
+
+	private codepoints(ptr: number, count: number): string {
 		const view = this.engine.view();
-		const count = view.getUint32(written, true);
 		let text = "";
-		for (let index = 0; index < count; index++) text += String.fromCodePoint(view.getUint32(graphemes + index * 4, true));
+		for (let index = 0; index < count; index++) text += String.fromCodePoint(view.getUint32(ptr + index * 4, true));
 		return text;
 	}
 
