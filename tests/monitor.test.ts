@@ -94,12 +94,11 @@ describe("monitor source and delivery", () => {
 		const screen = new TerminalScreen(20, 3, () => {});
 		let called = false;
 		try {
-			await assert.rejects(screen.subscribeLines(() => true, () => { called = true; }, () => { throw new Error("publication failed"); }), /publication failed/);
+			assert.throws(() => screen.subscribeLines(() => true, () => { called = true; }, () => { throw new Error("publication failed"); }), /publication failed/);
 			screen.write(encoder.encode("MATCH"));
-			await screen.project();
 			await delay(80);
 			assert.equal(called, false);
-		} finally { await screen.release(); }
+		} finally { screen.release(); }
 	});
 
 	it("counts successful returns only and retries a failed batch without losing process output", async (t) => {

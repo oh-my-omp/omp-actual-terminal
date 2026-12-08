@@ -190,7 +190,6 @@ function trampolineModule(specs: readonly TrampolineSpec[]): Uint8Array {
 
 export type VtColorScheme = "dark" | "light";
 
-/** Effects the terminal asks of its host while it parses a write. */
 export interface VtEvents {
 	writePty(bytes: Uint8Array): void;
 	titleChanged(title: string): void;
@@ -255,12 +254,10 @@ export interface VtCell {
 
 export interface VtRow {
 	readonly cells: readonly VtCell[];
-	/** The row continues the previous row's soft-wrapped line. */
 	readonly wrapped: boolean;
 }
 
 export interface VtStop {
-	/** Index of the first byte this step consumed. */
 	readonly start: number;
 	readonly consumed: number;
 	readonly reached: number;
@@ -606,7 +603,6 @@ function engine(): Engine {
 	return shared ??= new Engine();
 }
 
-/** Process-wide WebAssembly footprint, for leak checks across terminal lifetimes. */
 export function vtEngineFootprint(): { readonly tableLength: number; readonly memoryBytes: number } {
 	const current = engine();
 	return { tableLength: current.tableLength, memoryBytes: current.memoryBytes };
@@ -620,7 +616,6 @@ export interface VtStopCodes {
 	readonly aborted: number;
 }
 
-/** Boundary flags and string-end codes of the loaded module, for `VtTerminal.feed`. */
 export function vtStopCodes(): VtStopCodes {
 	const { boundary, stringEnd } = engine().layout;
 	return { ...boundary, ...stringEnd };
@@ -629,7 +624,6 @@ export function vtStopCodes(): VtStopCodes {
 export class VtTracked {
 	constructor(private readonly engineRef: Engine, private handle: number) {}
 
-	/** The tracked row in screen coordinates, or undefined once the row is gone. */
 	row(): number | undefined {
 		if (this.handle === 0) return undefined;
 		const { exports, layout, point } = this.engineRef;
@@ -696,20 +690,16 @@ export class VtTerminal {
 		return this.engine.bytes().slice(scratch, scratch + length);
 	}
 
-	/**
-	 * Parses `bytes` in steps: each call of `step` consumes up to and including the first byte
-	 * that reaches one of `boundaries`, or the rest; the terminal ends as after one plain write.
-	 */
-	feed(bytes: Uint8Array, drive: (step: (boundaries: number) => VtStop | undefined) => void): void {
+	feed(bytes: Uint8Array, drive: (step: (boundaries: number, end: number) => VtStop) => void): void {
 		if (bytes.length === 0) return;
 		const { exports, layout, stop } = this.engine;
 		const input = this.engine.inputBuffer(bytes);
 		let offset = 0;
 		try {
-			drive((boundaries) => {
-				if (offset >= bytes.length) return undefined;
+			drive((boundaries, end) => {
+				if (end <= offset || end > bytes.length) throw new Error(`libghostty-vt: empty write step ${offset}..${end}`);
 				this.engine.view().setUint32(stop, layout.stop.size, true);
-				const result = exports.ghostty_terminal_vt_write_until(this.handle, input.ptr + offset, bytes.length - offset, boundaries, stop);
+				const result = exports.ghostty_terminal_vt_write_until(this.handle, input.ptr + offset, end - offset, boundaries, stop);
 				if (result !== SUCCESS && result !== NO_VALUE) throw new Error(`libghostty-vt: write failed (${result})`);
 				const view = this.engine.view();
 				const step: VtStop = {
@@ -718,6 +708,7 @@ export class VtTerminal {
 					reached: view.getUint32(stop + layout.stop.reached, true),
 					end: view.getInt32(stop + layout.stop.end, true),
 				};
+				if (step.consumed === 0 && step.reached === 0) throw new Error("libghostty-vt: write step made no progress");
 				offset += step.consumed;
 				return step;
 			});
@@ -788,13 +779,11 @@ export class VtTerminal {
 		return new VtTracked(this.engine, exports.ghostty_wasm_take_opaque(slot));
 	}
 
-	/** Row `y` of the active screen in screen coordinates (history first), or undefined past its end. */
 	row(y: number, cols: number): VtRow | undefined {
 		if (!this.resolve(y, this.engine.layout.pointScreen)) return undefined;
 		return this.readRow(cols);
 	}
 
-	/** Whether row `y` of the active screen continues the previous row's line; reads no cells. */
 	wrapped(y: number): boolean {
 		if (!this.resolve(y, this.engine.layout.pointScreen)) return false;
 		return this.rowWrapped();

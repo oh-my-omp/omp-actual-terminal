@@ -25,8 +25,6 @@ export interface TerminalJobSpec {
 	readonly cancelled: () => void;
 	/** The terminal's visible screen as parsed so far; undefined before it starts and after its screen is released. */
 	readonly screen: () => TerminalSnapshot | undefined;
-	/** The visible screen once every byte read so far is parsed, for the job's final text. */
-	readonly settledScreen: () => Promise<TerminalSnapshot | undefined>;
 }
 
 type JobEnd = { readonly kind: "completed" } | { readonly kind: "failed"; readonly reason: string };
@@ -87,7 +85,7 @@ export class TerminalJob {
 			const end = await ended.promise;
 			// Once settled, the jobs page shows this text: the last screen and how the terminal returned. The
 			// tray shows a job's progress ahead of its result, so the progress becomes the same text.
-			const screen = screenText(await spec.settledScreen());
+			const screen = screenText(spec.screen());
 			const text = end.kind === "completed"
 				? withScreen(screen, "returned normally")
 				: withScreen(screen, `returned abnormally (${end.reason})`);

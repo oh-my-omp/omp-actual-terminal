@@ -60,16 +60,16 @@ describe("non-consuming terminal resources", () => {
 			assert.notEqual(a, b);
 			first.write(encoder.encode("first"));
 			second.write(encoder.encode("second"));
-			await freezeTerminal(a);
-			await freezeTerminal(b);
-			await first.release();
-			await second.release();
-			assert.deepEqual((await readTerminal(a)).retainedLines, ["first"]);
-			assert.deepEqual((await readTerminal(b)).retainedLines, ["second"]);
-			await assert.rejects(readTerminal("missing-terminal"), /unknown_terminal/);
+			freezeTerminal(a);
+			freezeTerminal(b);
+			first.release();
+			second.release();
+			assert.deepEqual(readTerminal(a).retainedLines, ["first"]);
+			assert.deepEqual(readTerminal(b).retainedLines, ["second"]);
+			assert.throws(() => readTerminal("missing-terminal"), /unknown_terminal/);
 		} finally {
-			await first.release();
-			await second.release();
+			first.release();
+			second.release();
 		}
 	});
 });

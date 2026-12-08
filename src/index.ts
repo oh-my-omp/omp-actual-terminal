@@ -391,7 +391,6 @@ async function runTerminal(
 				void terminateSessionById(ctx, target.id, "SIGTERM", { kind: "human" }).then(() => updateRunningSessionsUi(ctx));
 			},
 			screen: () => spawned?.liveSnapshot(),
-			settledScreen: () => spawned?.settledSnapshot() ?? Promise.resolve(undefined),
 		});
 	} catch (error) {
 		if (source !== undefined) await rm(source, { force: true });

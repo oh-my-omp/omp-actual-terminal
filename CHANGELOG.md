@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- Terminals now run on the bundled official `libghostty-vt` WebAssembly build instead of `@xterm/headless`. Programs get answers to OSC 7501 program-status and OSC 99 notification capability queries, Kitty keyboard, synchronized-output and color-scheme mode queries, XTVERSION and DA2, and color-scheme reports (mode 2031) that follow the omp theme. OSC 52/5522 clipboard access is refused and Kitty images are never stored. The `@xterm/headless` dependency is gone.
+
 ## [0.19.8] - 2026-12-08
 
 ### Changed

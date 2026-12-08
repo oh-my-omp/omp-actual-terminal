@@ -133,7 +133,6 @@ describe("terminals as omp jobs", () => {
 				pids: () => [],
 				cancelled: () => { reentered++; },
 				screen: () => undefined,
-				settledScreen: () => Promise.resolve(undefined),
 			},
 		);
 		job.cancel();

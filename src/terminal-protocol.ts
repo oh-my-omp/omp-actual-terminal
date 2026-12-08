@@ -5,7 +5,6 @@ export type SemanticPromptAction = "prompt_start" | "input_start" | "output_star
 export type NotificationProtocol = "osc9" | "osc777" | "osc99";
 export type NotificationUrgency = "low" | "normal" | "critical";
 
-/** One OSC 7501 report as the program sent it; text fields are decoded but untrusted. */
 export interface ProgramStatusReport {
 	readonly state: ProgramStatusState;
 	readonly statusKind: ProgramStatusKind | undefined;
@@ -16,7 +15,6 @@ export interface ProgramStatusReport {
 	readonly message: string;
 }
 
-/** What the program inside a terminal reported through OSC/mode sequences, in stream order. */
 export type TerminalProtocolEvent =
 	| ({ readonly kind: "program_status" } & ProgramStatusReport)
 	| {
@@ -55,14 +53,9 @@ const URGENCY: Readonly<Record<string, NotificationUrgency>> = { "0": "low", "1"
 const IDENTIFIER = /^[A-Za-z0-9_+.-]{1,64}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/**
- * Kitty desktop notifications (OSC 99): chunks with `d=0` wait under their identifier
- * until the closing chunk; open notifications and their text are bounded.
- */
 export class Osc99Assembler {
 	private readonly pending = new Map<string, PendingNotification>();
 
-	/** `content` is everything after `99;`. */
 	accept(content: string): Osc99Result {
 		const separator = content.indexOf(";");
 		const metadata = separator < 0 ? content : content.slice(0, separator);
