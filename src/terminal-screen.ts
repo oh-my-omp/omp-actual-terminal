@@ -9,12 +9,17 @@ const ESC = 0x1b;
 const CAN = 0x18;
 const SUB = 0x1a;
 const CSI_INTRODUCER = 0x5b;
+const C1_CSI = 0x9b;
+const BACKSLASH = 0x5c;
 const PRIVATE_MARKER = 0x3f;
 const SET_MODE = 0x68;
 const RESET_MODE = 0x6c;
 const OSC_CAPTURE_BYTES = 16 * 1024;
-const COLOR_RESET = new TextEncoder().encode("\x1b]110\x07\x1b]111\x07");
 const encoder = new TextEncoder();
+const COLOR_RESET = encoder.encode("\x1b]110\x07\x1b]111\x07");
+const COLOR_RESET_AFTER_ESC = encoder.encode("\\\x1b]110\x07\x1b]111\x07\x1b");
+const OSC_NUMBER = /^(?:0|[1-9][0-9]*)$/;
+const graphemes = new Intl.Segmenter();
 const decoder = new TextDecoder();
 
 export const TERMINAL_HISTORY_CELLS = 240_000;
@@ -270,6 +275,12 @@ class ControlScanner {
 			}
 			if (byte === ESC) {
 				this.state = "escape";
+				this.intermediate = false;
+				continue;
+			}
+			if (this.state !== "ground" && byte >= 0x80 && byte <= 0x9f) {
+				if (byte === C1_CSI) this.startCsi();
+				else this.state = "ground";
 				continue;
 			}
 			switch (this.state) {
@@ -279,15 +290,9 @@ class ControlScanner {
 					else if (sampling && bytes[index + 1] !== LF && bytes[index + 1] !== CR) cuts.push({ at: index + 1, kind: "sample" });
 					break;
 				case "escape":
-					if (byte === CSI_INTRODUCER) {
-						this.state = "csi";
-						this.prefix = 0;
-						this.intermediate = false;
-						this.param = 0;
-						this.alternateParam = false;
-					} else if (byte < 0x20 || byte > 0x2f) {
-						this.state = "ground";
-					}
+					if (byte === CSI_INTRODUCER && !this.intermediate) this.startCsi();
+					else if (byte >= 0x20 && byte <= 0x2f) this.intermediate = true;
+					else if (byte >= 0x30 && byte <= 0x7e) this.state = "ground";
 					break;
 				case "csi":
 					this.csiByte(byte, index, sampling, cuts);
@@ -295,6 +300,14 @@ class ControlScanner {
 			}
 		}
 		return cuts;
+	}
+
+	private startCsi(): void {
+		this.state = "csi";
+		this.prefix = 0;
+		this.intermediate = false;
+		this.param = 0;
+		this.alternateParam = false;
 	}
 
 	private csiByte(byte: number, index: number, sampling: boolean, cuts: Cut[]): void {
@@ -332,12 +345,13 @@ class OscCapture {
 
 	append(bytes: Uint8Array): void {
 		if (this.overflow || bytes.length === 0) return;
-		if (this.size + bytes.length > OSC_CAPTURE_BYTES) {
+		const kept = bytes.filter((byte) => byte >= 0x20);
+		if (this.size + kept.length > OSC_CAPTURE_BYTES) {
 			this.overflow = true;
 			return;
 		}
-		this.parts.push(bytes.slice());
-		this.size += bytes.length;
+		this.parts.push(kept);
+		this.size += kept.length;
 	}
 
 	finish(): EndedOsc | undefined {
@@ -350,8 +364,8 @@ class OscCapture {
 		}
 		const text = decoder.decode(joined);
 		const separator = text.indexOf(";");
-		const number = Number(separator < 0 ? text : text.slice(0, separator));
-		return Number.isInteger(number) ? { number, body: separator < 0 ? undefined : text.slice(separator + 1) } : undefined;
+		const digits = separator < 0 ? text : text.slice(0, separator);
+		return OSC_NUMBER.test(digits) ? { number: Number(digits), body: separator < 0 ? undefined : text.slice(separator + 1) } : undefined;
 	}
 }
 
@@ -616,9 +630,38 @@ interface PrimaryCache {
 	readonly history: number;
 }
 
-type StepEvent =
-	| { readonly kind: "event"; readonly event: TerminalProtocolEvent }
-	| { readonly kind: "desktop"; readonly title: string; readonly body: string };
+type Outgoing =
+	| { readonly kind: "reply"; readonly bytes: Uint8Array }
+	| { readonly kind: "event"; readonly event: TerminalProtocolEvent };
+
+type StepOutput = Outgoing | { readonly kind: "desktop"; readonly title: string; readonly body: string };
+
+function reflow(rows: readonly Row[], cols: number): Row[] {
+	const lines: string[] = [];
+	for (const row of rows) {
+		if (row.wrapped && lines.length > 0) lines[lines.length - 1] += row.text;
+		else lines.push(row.text);
+	}
+	const reflowed: Row[] = [];
+	for (const line of lines) {
+		let text = "";
+		let width = 0;
+		let wrapped = false;
+		for (const { segment } of graphemes.segment(line.trimEnd())) {
+			const cells = Bun.stringWidth(segment);
+			if (width + cells > cols) {
+				reflowed.push({ text, wrapped });
+				text = "";
+				width = 0;
+				wrapped = true;
+			}
+			text += segment;
+			width += cells;
+		}
+		reflowed.push({ text, wrapped });
+	}
+	return reflowed;
+}
 
 function subscribe<T>(listeners: Set<T>, listener: T): () => void {
 	listeners.add(listener);
@@ -634,14 +677,14 @@ export class TerminalScreen {
 	private readonly appearance: () => TerminalAppearance;
 	private colors: TerminalAppearance | undefined;
 	private readonly scanner = new ControlScanner();
-	private readonly osc99 = new Osc99Assembler();
+	private osc99 = new Osc99Assembler();
 	private osc: OscCapture | undefined;
 	private endedOsc: EndedOsc | undefined;
 	private colorReset = false;
 	private resetPending = false;
-	private stepEvents: StepEvent[] = [];
-	private events: TerminalProtocolEvent[] = [];
-	private replies: Uint8Array[] = [];
+	private stepOutput: StepOutput[] = [];
+	private outbox: Outgoing[] = [];
+	private failures: unknown[] = [];
 	private alternate = false;
 	private altEpoch = 0;
 	private primary: PrimaryCache | undefined;
@@ -672,19 +715,25 @@ export class TerminalScreen {
 		this.appearance = appearance;
 		this.codes = vtStopCodes();
 		this.vt = new VtTerminal(cols, rows, {
-			writePty: (bytes) => { this.replies.push(bytes); },
+			writePty: (bytes) => { this.stepOutput.push({ kind: "reply", bytes }); },
 			titleChanged: (title) => this.queue({ kind: "title_changed", title }),
 			pwdChanged: (pwd) => this.queue({ kind: "pwd_changed", pwd }),
 			reset: () => { this.resetPending = true; },
-			desktopNotification: (title, body) => { this.stepEvents.push({ kind: "desktop", title, body }); },
+			desktopNotification: (title, body) => { this.stepOutput.push({ kind: "desktop", title, body }); },
 			progressReport: (state, progress) => this.queue({ kind: "progress", state, progress }),
 			programStatus: (report) => this.queue({ kind: "program_status", ...report }),
 			semanticPrompt: (action, exitCode) => this.queue({ kind: "semantic_prompt", action, exitCode }),
 			renderHold: (held) => this.queue({ kind: "render_hold", held }),
-			colorScheme: () => this.appearance(),
+			colorScheme: () => this.colors ?? "dark",
 		});
-		this.vt.setScrollbackLines(engineScrollback(this.history));
-		this.syncAppearance();
+		try {
+			this.vt.setScrollbackLines(engineScrollback(this.history));
+			this.syncAppearance();
+			this.rethrow();
+		} catch (error) {
+			this.vt.free();
+			throw error;
+		}
 		const self = this;
 		this.lineSource = {
 			get rows() {
@@ -717,6 +766,10 @@ export class TerminalScreen {
 					this.trackOsc(chunk, stop);
 					position = stop.start + stop.consumed;
 					this.afterStep(stop);
+					if (this.colorReset && (stop.reached & this.codes.oscEnd) !== 0 && stop.end === this.codes.stEsc && chunk[position] !== BACKSLASH) {
+						this.colorReset = false;
+						this.inject(COLOR_RESET_AFTER_ESC);
+					}
 				}
 			};
 			for (const cut of cuts) {
@@ -725,19 +778,39 @@ export class TerminalScreen {
 			}
 			advance(chunk.length);
 		});
-		const replies = this.replies;
-		const events = this.events;
-		this.replies = [];
-		this.events = [];
-		for (const reply of replies) this.reply(reply);
-		for (const event of events) {
-			for (const listener of this.protocolListeners) listener(event);
+		const outbox = this.outbox;
+		this.outbox = [];
+		for (const out of outbox) {
+			switch (out.kind) {
+				case "reply":
+					this.guard(() => this.reply(out.bytes));
+					break;
+				case "event":
+					for (const listener of this.protocolListeners) this.guard(() => listener(out.event));
+					break;
+			}
 		}
 		this.notifyChange();
+		this.rethrow();
 	}
 
 	private queue(event: TerminalProtocolEvent): void {
-		this.stepEvents.push({ kind: "event", event });
+		this.stepOutput.push({ kind: "event", event });
+	}
+
+	private guard(run: () => void): void {
+		try {
+			run();
+		} catch (error) {
+			this.failures.push(error);
+		}
+	}
+
+	private rethrow(): void {
+		const failures = this.failures;
+		this.failures = [];
+		if (failures.length === 1) throw failures[0];
+		if (failures.length > 1) throw new AggregateError(failures, "terminal screen listeners failed");
 	}
 
 	private trackOsc(chunk: Uint8Array, stop: VtStop): void {
@@ -761,17 +834,18 @@ export class TerminalScreen {
 		const osc = this.endedOsc;
 		this.endedOsc = undefined;
 		const protocol = osc?.number === 777 ? "osc777" : "osc9";
-		for (const entry of this.stepEvents) {
-			this.events.push(entry.kind === "event"
-				? entry.event
-				: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined });
+		for (const entry of this.stepOutput) {
+			this.outbox.push(entry.kind === "desktop"
+				? { kind: "event", event: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined } }
+				: entry);
 		}
-		this.stepEvents = [];
+		this.stepOutput = [];
 		if (osc) this.handleOsc(osc);
 		if (this.resetPending) {
 			this.resetPending = false;
 			this.primary = undefined;
-			for (const listener of this.resetListeners) listener();
+			this.osc99 = new Osc99Assembler();
+			for (const listener of this.resetListeners) this.guard(listener);
 		}
 		this.checkAlternate();
 	}
@@ -781,9 +855,9 @@ export class TerminalScreen {
 			const result = this.osc99.accept(osc.body ?? "");
 			switch (result.kind) {
 				case "none": return;
-				case "query": this.replies.push(encoder.encode(result.reply)); return;
+				case "query": this.outbox.push({ kind: "reply", bytes: encoder.encode(result.reply) }); return;
 				case "notification":
-					this.events.push({ kind: "desktop_notification", protocol: "osc99", title: result.title, body: result.body, urgency: result.urgency });
+					this.outbox.push({ kind: "event", event: { kind: "desktop_notification", protocol: "osc99", title: result.title, body: result.body, urgency: result.urgency } });
 					return;
 			}
 		}
@@ -805,7 +879,7 @@ export class TerminalScreen {
 	private applyCut(cut: Cut): void {
 		switch (cut.kind) {
 			case "sample":
-				for (const listener of this.sampleListeners) listener();
+				for (const listener of this.sampleListeners) this.guard(listener);
 				return;
 			case "alternate_enter":
 				if (!this.alternate) this.primary = { rows: this.readRows("normal", 0, this.window().history + this.rows), history: this.window().history };
@@ -821,17 +895,23 @@ export class TerminalScreen {
 		this.alternate = alternate;
 		if (alternate) this.altEpoch++;
 		else this.primary = undefined;
-		for (const listener of this.switchListeners) listener(alternate ? "alternate" : "normal");
+		for (const listener of this.switchListeners) this.guard(() => listener(alternate ? "alternate" : "normal"));
 	}
 
 	private syncAppearance(): void {
-		const appearance = this.appearance();
+		let appearance: TerminalAppearance;
+		try {
+			appearance = this.appearance();
+		} catch (error) {
+			this.failures.push(error);
+			return;
+		}
 		if (appearance === this.colors) return;
 		const changed = this.colors !== undefined;
 		this.colors = appearance;
 		const colors = DEFAULT_COLORS[appearance];
 		this.vt.setDefaultColors(colors.fg, colors.bg);
-		if (changed && this.vt.mode(2031)) this.reply(this.vt.colorSchemeReport(appearance));
+		if (changed && this.vt.mode(2031)) this.outbox.push({ kind: "reply", bytes: this.vt.colorSchemeReport(appearance) });
 	}
 
 	get cols(): number {
@@ -844,11 +924,18 @@ export class TerminalScreen {
 
 	resize(cols: number, rows: number): void {
 		if (this.disposed || (cols === this.cols && rows === this.rows)) return;
-		this.size = { cols, rows };
 		this.vt.resize(cols, rows);
+		this.size = { cols, rows };
 		this.history = historyRows(cols, rows);
 		this.vt.setScrollbackLines(engineScrollback(this.history));
+		if (this.primary) {
+			const rowsAfter = reflow(this.primary.rows, cols);
+			const history = Math.max(0, rowsAfter.length - rows);
+			const dropped = Math.max(0, history - this.history);
+			this.primary = { rows: rowsAfter.slice(dropped), history: history - dropped };
+		}
 		this.notifyChange();
+		this.rethrow();
 	}
 
 	/** Whether the program asked for application cursor keys (DECCKM); arrow keys a person types must follow it. */
@@ -866,7 +953,7 @@ export class TerminalScreen {
 
 	private notifyChange(): void {
 		this.revision++;
-		for (const listener of this.changeListeners) listener();
+		for (const listener of this.changeListeners) this.guard(listener);
 	}
 
 	parsedRevision(): number {

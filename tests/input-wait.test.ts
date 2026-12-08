@@ -14,12 +14,12 @@ async function detect(cols: number, rows: number, bytes: string): Promise<InputP
 	const screen = new TerminalScreen(cols, rows, () => {});
 	try {
 		screen.write(encoder.encode(bytes));
-		await screen.project();
+		screen.project();
 		const probe = screen.inputProbe();
 		assert.ok(probe);
 		return detectInputPrompt(probe);
 	} finally {
-		await screen.release();
+		screen.release();
 	}
 }
 

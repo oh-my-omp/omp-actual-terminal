@@ -5,7 +5,6 @@ import type { ProgramStatusKind, ProgramStatusReport, ProgramStatusState, Progre
 const WASM_URL = new URL("../vendor/ghostty-vt-small.wasm", import.meta.url);
 const SUCCESS = 0;
 const NO_VALUE = -4;
-const OUT_OF_SPACE = -3;
 const UNSUPPORTED = -8;
 const SIZE_MAX = 0xffffffff;
 const I32 = 0x7f;
@@ -18,7 +17,6 @@ interface GhosttyExports {
 	ghostty_wasm_free(ptr: number, len: number): void;
 	ghostty_wasm_alloc_opaque(): number;
 	ghostty_wasm_take_opaque(slot: number): number;
-	ghostty_wasm_free_opaque(slot: number): void;
 	ghostty_terminal_new(allocator: number, slot: number, cols: number, rows: number): number;
 	ghostty_terminal_free(terminal: number): void;
 	ghostty_terminal_resize(terminal: number, cols: number, rows: number, cellWidth: number, cellHeight: number): number;
@@ -41,7 +39,7 @@ type FunctionName = Exclude<keyof GhosttyExports, "memory" | "table">;
 
 const FUNCTION_NAMES: readonly FunctionName[] = [
 	"ghostty_type_json", "ghostty_wasm_alloc", "ghostty_wasm_free", "ghostty_wasm_alloc_opaque", "ghostty_wasm_take_opaque",
-	"ghostty_wasm_free_opaque", "ghostty_terminal_new", "ghostty_terminal_free", "ghostty_terminal_resize", "ghostty_terminal_set",
+	"ghostty_terminal_new", "ghostty_terminal_free", "ghostty_terminal_resize", "ghostty_terminal_set",
 	"ghostty_terminal_vt_write_until", "ghostty_terminal_get", "ghostty_terminal_grid_ref", "ghostty_terminal_grid_ref_track",
 	"ghostty_grid_ref_cell", "ghostty_grid_ref_row", "ghostty_grid_ref_style", "ghostty_grid_ref_graphemes", "ghostty_row_get",
 	"ghostty_tracked_grid_ref_free", "ghostty_tracked_grid_ref_point", "ghostty_color_scheme_report_encode",
@@ -268,7 +266,7 @@ interface Layout {
 	readonly option: Readonly<Record<string, number>>;
 	readonly data: Readonly<Record<string, number>>;
 	readonly boundary: { readonly oscStart: number; readonly oscEnd: number; readonly ground: number };
-	readonly stringEnd: { readonly cancelled: number; readonly aborted: number };
+	readonly stringEnd: { readonly stEsc: number; readonly cancelled: number; readonly aborted: number };
 	readonly screenAlternate: number;
 	readonly pointScreen: number;
 	readonly point: { readonly size: number; readonly tag: number; readonly x: number; readonly y: number };
@@ -284,7 +282,7 @@ interface Layout {
 	readonly prompt: { readonly kind: number; readonly hasExitCode: number; readonly exitCode: number };
 	readonly promptKinds: ReadonlyMap<number, SemanticPromptAction>;
 	readonly scheme: { readonly dark: number; readonly light: number };
-	readonly modeConfig: { readonly size: number; readonly mode: number; readonly value: number };
+	readonly modeConfig: { readonly mode: number; readonly value: number };
 	readonly rowWrap: number;
 	readonly cell: {
 		readonly contentTag: Bits; readonly codepoint: Bits; readonly bgPalette: Bits; readonly bgR: Bits; readonly bgG: Bits; readonly bgB: Bits;
@@ -294,7 +292,7 @@ interface Layout {
 	readonly wide: { readonly wide: number; readonly spacerTail: number; readonly spacerHead: number };
 	readonly style: {
 		readonly size: number; readonly fg: number; readonly bg: number; readonly flags: number;
-		readonly colorTag: number; readonly colorValue: number; readonly palette: number; readonly rgb: { readonly r: number; readonly g: number; readonly b: number };
+		readonly colorTag: number; readonly colorValue: number; readonly palette: number;
 		readonly tagPalette: number; readonly tagRgb: number;
 		readonly bold: Bits; readonly italic: Bits; readonly faint: Bits; readonly blink: Bits; readonly inverse: Bits;
 		readonly invisible: Bits; readonly strikethrough: Bits; readonly overline: Bits; readonly underline: Bits;
@@ -318,7 +316,11 @@ function layoutFrom(abi: Abi): Layout {
 			oscEnd: abi.value("GhosttyTerminalBoundary", "OSC_END"),
 			ground: abi.value("GhosttyTerminalBoundary", "GROUND"),
 		},
-		stringEnd: { cancelled: abi.value("GhosttyTerminalStringEnd", "CANCELLED"), aborted: abi.value("GhosttyTerminalStringEnd", "ABORTED") },
+		stringEnd: {
+			stEsc: abi.value("GhosttyTerminalStringEnd", "ST_ESC"),
+			cancelled: abi.value("GhosttyTerminalStringEnd", "CANCELLED"),
+			aborted: abi.value("GhosttyTerminalStringEnd", "ABORTED"),
+		},
 		screenAlternate: abi.value("GhosttyTerminalScreen", "ALTERNATE"),
 		pointScreen: abi.value("GhosttyPointTag", "SCREEN"),
 		point: {
@@ -356,7 +358,7 @@ function layoutFrom(abi: Abi): Layout {
 		},
 		promptKinds: reverse(abi, "GhosttySemanticPromptKind", { PROMPT_START: "prompt_start", INPUT_START: "input_start", OUTPUT_START: "output_start", COMMAND_END: "command_end" }),
 		scheme: { dark: abi.value("GhosttyColorScheme", "DARK"), light: abi.value("GhosttyColorScheme", "LIGHT") },
-		modeConfig: { size: abi.size("GhosttyTerminalModeConfig"), mode: abi.offset("GhosttyTerminalModeConfig", "mode"), value: abi.offset("GhosttyTerminalModeConfig", "value") },
+		modeConfig: { mode: abi.offset("GhosttyTerminalModeConfig", "mode"), value: abi.offset("GhosttyTerminalModeConfig", "value") },
 		rowWrap: abi.value("GhosttyRowData", "WRAP_CONTINUATION"),
 		cell: {
 			contentTag: abi.bits("GhosttyCell", "content_tag"),
@@ -383,7 +385,6 @@ function layoutFrom(abi: Abi): Layout {
 			colorTag: abi.offset("GhosttyStyleColor", "tag"),
 			colorValue: abi.offset("GhosttyStyleColor", "value"),
 			palette: abi.offset("GhosttyStyleColorValue", "palette"),
-			rgb: { r: abi.offset("GhosttyColorRgb", "r"), g: abi.offset("GhosttyColorRgb", "g"), b: abi.offset("GhosttyColorRgb", "b") },
 			tagPalette: abi.value("GhosttyStyleColorTag", "PALETTE"),
 			tagRgb: abi.value("GhosttyStyleColorTag", "RGB"),
 			bold: abi.bits("GhosttyStyleFlags", "bold"),
@@ -413,6 +414,7 @@ class Engine {
 	private input = 0;
 	private inputCapacity = 0;
 	private writing = false;
+	private failure: { readonly error: unknown } | undefined;
 	readonly scratch: number;
 	readonly slot: number;
 	readonly stop: number;
@@ -448,7 +450,7 @@ class Engine {
 	private installTrampolines(abi: Abi): void {
 		const specs = CALLBACKS.map(({ name, type }): TrampolineSpec => ({ name, ...abi.callback(type) }));
 		const handlers: Record<string, (...args: number[]) => number | undefined> = {};
-		for (const spec of specs) handlers[spec.name] = (...args: number[]) => this.dispatch(spec.name, args);
+		for (const spec of specs) handlers[spec.name] = (...args: number[]) => this.guarded(spec.name, args);
 		const trampolines = new WebAssembly.Instance(new WebAssembly.Module(trampolineModule(specs)), { h: handlers }).exports;
 		const table = this.exports.table;
 		const base = table.grow(specs.length);
@@ -524,6 +526,21 @@ class Engine {
 		this.bytes().set(bytes, this.input);
 		this.writing = true;
 		return { ptr: this.input, release: () => { this.writing = false; } };
+	}
+
+	takeFailure(): { readonly error: unknown } | undefined {
+		const failure = this.failure;
+		this.failure = undefined;
+		return failure;
+	}
+
+	private guarded(name: CallbackName, args: readonly number[]): number | undefined {
+		try {
+			return this.dispatch(name, args);
+		} catch (error) {
+			this.failure ??= { error };
+			return name === "colorScheme" ? 0 : undefined;
+		}
 	}
 
 	private dispatch(name: CallbackName, args: readonly number[]): number | undefined {
@@ -612,6 +629,7 @@ export interface VtStopCodes {
 	readonly oscStart: number;
 	readonly oscEnd: number;
 	readonly ground: number;
+	readonly stEsc: number;
 	readonly cancelled: number;
 	readonly aborted: number;
 }
@@ -649,12 +667,17 @@ export class VtTerminal {
 		if (exports.ghostty_terminal_new(0, slot, cols, rows) !== SUCCESS) throw new Error("libghostty-vt: terminal creation failed");
 		this.handle = exports.ghostty_wasm_take_opaque(slot);
 		this.id = this.engine.register(events);
-		this.set(layout.option.USERDATA!, this.id);
-		for (const { name, option } of CALLBACKS) this.set(layout.option[option]!, this.engine.callback(name));
-		this.engine.view().setBigUint64(this.engine.scratch, 0n, true);
-		const images = exports.ghostty_terminal_set(this.handle, layout.option.KITTY_IMAGE_STORAGE_LIMIT!, this.engine.scratch);
-		if (images !== SUCCESS && images !== UNSUPPORTED) throw new Error(`libghostty-vt: disabling Kitty images failed (${images})`);
-		this.setU32(layout.option.SCROLLBACK_MAX_BYTES!, SIZE_MAX);
+		try {
+			this.set(layout.option.USERDATA!, this.id);
+			for (const { name, option } of CALLBACKS) this.set(layout.option[option]!, this.engine.callback(name));
+			this.engine.view().setBigUint64(this.engine.scratch, 0n, true);
+			const images = exports.ghostty_terminal_set(this.handle, layout.option.KITTY_IMAGE_STORAGE_LIMIT!, this.engine.scratch);
+			if (images !== SUCCESS && images !== UNSUPPORTED) throw new Error(`libghostty-vt: disabling Kitty images failed (${images})`);
+			this.setU32(layout.option.SCROLLBACK_MAX_BYTES!, SIZE_MAX);
+		} catch (error) {
+			this.free();
+			throw error;
+		}
 	}
 
 	private set(option: number, value: number): void {
@@ -695,6 +718,7 @@ export class VtTerminal {
 		const { exports, layout, stop } = this.engine;
 		const input = this.engine.inputBuffer(bytes);
 		let offset = 0;
+		let failure: { readonly error: unknown } | undefined;
 		try {
 			drive((boundaries, end) => {
 				if (end <= offset || end > bytes.length) throw new Error(`libghostty-vt: empty write step ${offset}..${end}`);
@@ -708,13 +732,15 @@ export class VtTerminal {
 					reached: view.getUint32(stop + layout.stop.reached, true),
 					end: view.getInt32(stop + layout.stop.end, true),
 				};
-				if (step.consumed === 0 && step.reached === 0) throw new Error("libghostty-vt: write step made no progress");
 				offset += step.consumed;
+				if (step.consumed === 0 && step.reached === 0) throw new Error("libghostty-vt: write step made no progress");
 				return step;
 			});
 		} finally {
 			input.release();
+			failure = this.engine.takeFailure();
 		}
+		if (failure) throw failure.error;
 	}
 
 	resize(cols: number, rows: number): void {
@@ -846,7 +872,7 @@ export class VtTerminal {
 	private graphemes(): string {
 		const { exports, ref, graphemes, written } = this.engine;
 		const result = exports.ghostty_grid_ref_graphemes(ref, graphemes, GRAPHEME_CAPACITY, written);
-		if (result === OUT_OF_SPACE || result !== SUCCESS) return result === NO_VALUE ? "" : "\ufffd";
+		if (result !== SUCCESS) return result === NO_VALUE ? "" : "\ufffd";
 		const view = this.engine.view();
 		const count = view.getUint32(written, true);
 		let text = "";
@@ -856,6 +882,7 @@ export class VtTerminal {
 
 	private decodeStyle(ptr: number): VtStyle {
 		const layout = this.engine.layout.style;
+		const rgb = this.engine.layout.colorRgb;
 		const view = this.engine.view();
 		const color = (base: number): VtColor => {
 			const tag = view.getUint8(base + layout.colorTag);
@@ -864,7 +891,7 @@ export class VtTerminal {
 			if (tag === layout.tagRgb) {
 				return {
 					kind: "rgb",
-					value: (view.getUint8(value + layout.rgb.r) << 16) | (view.getUint8(value + layout.rgb.g) << 8) | view.getUint8(value + layout.rgb.b),
+					value: (view.getUint8(value + rgb.r) << 16) | (view.getUint8(value + rgb.g) << 8) | view.getUint8(value + rgb.b),
 				};
 			}
 			return DEFAULT_COLOR;

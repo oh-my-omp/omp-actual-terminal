@@ -114,7 +114,7 @@ describe("omp-actual-terminal e2e", () => {
 			const started = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.5; echo unobserved-marker; exec cat", yield_time_ms: 250 });
 			const sid = started.details.job_id;
 			const url: string = started.details.terminal_url;
-			assert.ok(await waitFor(async () => (await readTerminal(url.slice(7))).screenLines.some((line) => line.includes("unobserved-marker"))));
+			assert.ok(await waitFor(async () => (readTerminal(url.slice(7))).screenLines.some((line) => line.includes("unobserved-marker"))));
 			for (const input of [{}, { chars: "" }, { chars_b64: "" }, { chars_b64: " \n" }]) {
 				await assert.rejects(h.call("write_stdin", { job_id: sid, ...input }), (error: unknown) => {
 					assert.ok(error instanceof EmptyPollRemovedError);
@@ -357,7 +357,7 @@ describe("omp-actual-terminal e2e", () => {
 
 		await new Promise((r) => setTimeout(r, 800));
 
-		const projection = await readTerminal(r1.details.terminal_url.slice(7));
+		const projection = readTerminal(r1.details.terminal_url.slice(7));
 		assert.ok(projection.screenLines.some((line) => line.includes("tock 3")));
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s: { job_id: string }) => s.job_id === sid)?.exit_code, 0);
@@ -388,7 +388,7 @@ describe("omp-actual-terminal e2e", () => {
 		const monitoring = await h.call("monitor", { job_id: sid });
 		assert.equal(monitoring.details.status, "started");
 		assert.ok(await waitFor(() => h.sentMessages.some((m) => m.customType === "omp-actual-terminal-notice" && m.content.includes("monitor ended:"))));
-		const projection = await readTerminal(r1.details.terminal_url.slice(7));
+		const projection = readTerminal(r1.details.terminal_url.slice(7));
 		assert.ok(projection.screenLines.some((line) => line.includes("tick 5")));
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s: { job_id: string }) => s.job_id === sid)?.exit_code, 0);

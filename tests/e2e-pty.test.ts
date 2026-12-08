@@ -56,7 +56,7 @@ async function readUntil(url: string, expected: RegExp): Promise<string> {
 	const deadline = Date.now() + 8000;
 	let text = "";
 	do {
-		text = (await readTerminal(url.slice(7))).screenLines.join("\n");
+		text = (readTerminal(url.slice(7))).screenLines.join("\n");
 		if (expected.test(text)) return text;
 		await delay(25);
 	} while (Date.now() < deadline);

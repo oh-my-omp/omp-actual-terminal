@@ -18,14 +18,14 @@ async function renderedDelta(cols: number, rows: number, before: string, after: 
 	const lines: string[] = [];
 	try {
 		screen.write(encoder.encode(before));
-		await screen.project();
+		screen.project();
 		assert.equal(await screen.subscribeLines(() => true, (batch) => lines.push(...batch), (source) => { handle = source; return true; }), "accepted");
 		for (const chunk of typeof after === "string" ? [after] : after) screen.write(encoder.encode(chunk));
 		await handle!.finish();
 		return lines;
 	} finally {
 		handle?.cancel();
-		await screen.release();
+		screen.release();
 	}
 }
 

@@ -272,6 +272,70 @@ describe("TerminalScreen observable terminal state", () => {
 		for (let index = 0; index < 200; index++) cycle();
 		assert.deepEqual(vtEngineFootprint(), before);
 	});
+
+	it("frees the engine terminal when construction fails", () => {
+		const failing = () => new TerminalScreen(20, 3, () => {}, () => { throw new Error("no appearance"); });
+		assert.throws(failing, /no appearance/);
+		const before = vtEngineFootprint();
+		for (let index = 0; index < 50; index++) assert.throws(failing, /no appearance/);
+		assert.deepEqual(vtEngineFootprint(), before);
+	});
+
+	it("keeps the primary screen when the alternate screen is entered after ignored or C1 bytes", (t) => {
+		for (const enter of [[0x1b, 0x00, 0x5b], [0x1b, 0x7f, 0x5b], [0x1b, 0x9b], [0x1b, 0xc2, 0x9b], [0x1b, 0x5b, 0x31, 0x9b]]) {
+			const screen = terminal(t);
+			screen.write(Uint8Array.from([...encoder.encode("normal\r\n"), ...enter, ...encoder.encode("?1049halt")]));
+			const projection = screen.project();
+			assert.equal(projection.view.screen, "alternate", JSON.stringify(enter));
+			assert.deepEqual(projection.retainedLines, ["normal"], JSON.stringify(enter));
+		}
+		const designated = terminal(t);
+		designated.write(encoder.encode("\x1b([?1049h"));
+		assert.equal(designated.project().view.screen, "normal");
+		assert.equal(designated.snapshot().text, "?1049h");
+	});
+
+	it("reflows the cached primary screen when resized inside the alternate screen, as the engine does on leave", (t) => {
+		for (const [from, to, input, expected] of [
+			[[10, 3], [30, 4], "aaaaaaaaaaaaaaa\r\nbb\r\n完成完成完成x\r\nline4\r\nline5", ["aaaaaaaaaaaaaaa", "bb", "完成完成完成x", "line4", "line5"]],
+			[[30, 3], [7, 3], "abcdefghijklmnopqrstuvwxyz0123\r\nshort\r\n完成完成完成完成完成\r\nend", ["abcdefg", "hijklmn", "opqrstu", "vwxyz01", "23", "short", "完成完", "成完成", "完成完", "成", "end"]],
+		] as const) {
+			const screen = terminal(t, from[0], from[1]);
+			screen.write(encoder.encode(`${input}\x1b[?1049h\x1b[Halt`));
+			screen.resize(to[0], to[1]);
+			assert.deepEqual(screen.project().retainedLines, expected);
+			screen.write(encoder.encode("\x1b[?1049l"));
+			assert.deepEqual(screen.project().retainedLines, expected);
+		}
+	});
+
+	it("keeps parsing and dispatching in order when a listener, the reply sink or the appearance source throws", (t) => {
+		const log: string[] = [];
+		let failing = false;
+		const screen = terminal(t, 20, 3, (bytes) => {
+			log.push(`reply ${JSON.stringify(decoder.decode(bytes))}`);
+			if (failing) throw new Error("reply");
+		}, () => {
+			if (failing) throw new Error("appearance");
+			return "dark";
+		});
+		screen.onProtocolEvent(() => { throw new Error("listener"); });
+		screen.onProtocolEvent((event) => log.push(event.kind === "desktop_notification" ? `notify ${event.body}` : event.kind));
+		for (let index = 0; index < 20; index++) {
+			log.length = 0;
+			assert.throws(() => screen.write(encoder.encode("\x1b]9;a\x07\x1b[c\x1b]9;b\x07x")), (error: unknown) => {
+				assert.ok(error instanceof AggregateError);
+				assert.deepEqual(error.errors.map((cause: Error) => cause.message), ["listener", "listener"]);
+				return true;
+			});
+			assert.deepEqual(log, ["notify a", "reply \"\\u001b[?62;22c\"", "notify b"]);
+		}
+		failing = true;
+		assert.throws(() => screen.write(encoder.encode("\x1b[cy")), AggregateError);
+		failing = false;
+		screen.write(encoder.encode("\r\nok"));
+		assert.equal(screen.snapshot().text, "xxxxxxxxxxxxxxxxxxxxy\nok");
+	});
 });
 
 describe("TerminalScreen protocol replies", () => {
@@ -315,8 +379,25 @@ describe("TerminalScreen protocol replies", () => {
 		]);
 		appearance = "dark";
 		replies.length = 0;
-		fragmented(screen, "\x1b]11;?\x07");
-		assert.deepEqual(replies, ["\x1b]11;rgb:0000/0000/0000\x07"]);
+		fragmented(screen, "\x1b]11;?\x07\x1b]10;?\x07");
+		assert.deepEqual(replies, ["\x1b]11;rgb:0000/0000/0000\x07", "\x1b]10;rgb:ffff/ffff/ffff\x07"]);
+	});
+
+	it("restores the appearance colours after a colour set ended by a bare ESC", (t) => {
+		const { screen, replies } = protocol(t);
+		screen.write(encoder.encode("\x1b]11;rgb:1234/1234/1234\x1b\x1b]11;?\x07"));
+		fragmented(screen, "\x1b]10;rgb:1234/1234/1234\x1b\x1b]10;?\x07");
+		screen.write(encoder.encode("\x1b]11;rgb:1234/1234/1234\x1b"));
+		screen.write(encoder.encode("\\\x1b]11;?\x07"));
+		assert.deepEqual(replies, ["\x1b]11;rgb:0000/0000/0000\x07", "\x1b]10;rgb:ffff/ffff/ffff\x07", "\x1b]11;rgb:0000/0000/0000\x07"]);
+	});
+
+	it("treats only plain decimal OSC numbers as commands and skips C0 bytes inside OSC strings", (t) => {
+		const { screen, replies, events } = protocol(t);
+		screen.write(encoder.encode("\x1b]0x63;?\x07\x1b]+99;p=?;\x07\x1b]099;p=?;\x07\x1b]99 ;p=?;\x07"));
+		screen.write(encoder.encode("\x1b]9\x01;hid\x02den\x07"));
+		assert.deepEqual(replies, []);
+		assert.deepEqual(events, [{ kind: "desktop_notification", protocol: "osc9", title: "", body: "hidden", urgency: undefined }]);
 	});
 
 	it("reports the colour scheme on request and, once mode 2031 is on, after the appearance changes", (t) => {
@@ -325,8 +406,9 @@ describe("TerminalScreen protocol replies", () => {
 		const screen = terminal(t, 20, 3, (bytes) => replies.push(decoder.decode(bytes)), () => appearance);
 		screen.write(encoder.encode("\x1b[?996n"));
 		appearance = "light";
-		screen.write(encoder.encode("x"));
-		assert.deepEqual(replies, ["\x1b[?997;1n"]);
+		screen.write(encoder.encode("x\x1b[?996n"));
+		assert.deepEqual(replies, ["\x1b[?997;1n", "\x1b[?997;2n"]);
+		replies.splice(1);
 		screen.write(encoder.encode("\x1b[?2031h\x1b[?2031$p"));
 		appearance = "dark";
 		screen.write(encoder.encode("y"));
@@ -388,6 +470,49 @@ describe("TerminalScreen protocol events", () => {
 		assert.equal(screen.snapshot().text, "ab");
 	});
 
+	it("reports every program status state and kind, every progress state, each prompt mark and both title commands", (t) => {
+		const { screen, events } = protocol(t);
+		const states = ["idle", "working", "done", "blocked", "error"] as const;
+		const kinds = ["permission", "question", "auth"] as const;
+		fragmented(screen, [
+			...states.map((state) => `\x1b]7501;state=${state}\x07`),
+			...kinds.map((kind) => `\x1b]7501;state=blocked:kind=${kind}\x07`),
+			"\x1b]9;4;0\x07\x1b]9;4;1;5\x07\x1b]9;4;2;60\x07\x1b]9;4;3\x07\x1b]9;4;4;70\x07",
+			"\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07\x1b]133;D;0\x07",
+			"\x1b]0;icon and title\x07\x1b]2;title only\x07",
+		].join(""));
+		const status = (state: (typeof states)[number], statusKind?: (typeof kinds)[number]) =>
+			({ kind: "program_status", state, statusKind, progress: undefined, id: "", app: "", title: "", message: "" });
+		assert.deepEqual(events, [
+			...states.map((state) => status(state)),
+			...kinds.map((kind) => status("blocked", kind)),
+			{ kind: "progress", state: "remove", progress: undefined },
+			{ kind: "progress", state: "set", progress: 5 },
+			{ kind: "progress", state: "error", progress: 60 },
+			{ kind: "progress", state: "indeterminate", progress: undefined },
+			{ kind: "progress", state: "pause", progress: 70 },
+			{ kind: "semantic_prompt", action: "prompt_start", exitCode: undefined },
+			{ kind: "semantic_prompt", action: "input_start", exitCode: undefined },
+			{ kind: "semantic_prompt", action: "output_start", exitCode: undefined },
+			{ kind: "semantic_prompt", action: "command_end", exitCode: 0 },
+			{ kind: "title_changed", title: "icon and title" },
+			{ kind: "title_changed", title: "title only" },
+		]);
+	});
+
+	it("reads OSC 99 urgency, rejects malformed base64 and caps text by UTF-8 bytes on character boundaries", (t) => {
+		const { screen, events } = protocol(t);
+		screen.write(encoder.encode(`\x1b]99;u=0;low\x1b\\\x1b]99;u=1;normal\x1b\\\x1b]99;e=1;${base64("ab").slice(0, 3)}\x1b\\\x1b]99;e=1;${base64("ok")}\x1b\\`));
+		for (const text of ["é".repeat(3000), "😀".repeat(1500)]) screen.write(encoder.encode(`\x1b]99;p=body;${text}\x1b\\`));
+		assert.deepEqual(events.slice(0, 3), [
+			{ kind: "desktop_notification", protocol: "osc99", title: "low", body: "", urgency: "low" },
+			{ kind: "desktop_notification", protocol: "osc99", title: "normal", body: "", urgency: "normal" },
+			{ kind: "desktop_notification", protocol: "osc99", title: "ok", body: "", urgency: undefined },
+		]);
+		const capped = events.slice(3).map((event) => (event.kind === "desktop_notification" ? event.body : ""));
+		assert.deepEqual(capped, ["é".repeat(2048), "😀".repeat(1024)]);
+	});
+
 	it("reports a reset as cleared progress and program status when the child sends RIS", (t) => {
 		const { screen, events } = protocol(t);
 		screen.write(encoder.encode("\x1b]7501;state=working\x07\x1b]9;4;3\x07"));
@@ -411,6 +536,19 @@ describe("TerminalScreen protocol events", () => {
 		const big = events[1]!;
 		assert.ok(big.kind === "desktop_notification");
 		assert.ok(big.body.length <= 4096 && big.body.length >= 4000, `body length ${big.body.length}`);
+	});
+
+	it("keeps sixteen unfinished OSC 99 notifications, evicting the oldest, and forgets them on RIS", (t) => {
+		const { screen, events } = protocol(t);
+		const open = (count: number) => {
+			for (let index = 0; index < count; index++) screen.write(encoder.encode(`\x1b]99;i=other${index}:d=0;x\x1b\\`));
+		};
+		screen.write(encoder.encode("\x1b]99;i=kept:d=0;first \x1b\\"));
+		open(15);
+		screen.write(encoder.encode("\x1b]99;i=kept;second\x1b\\\x1b]99;i=lost:d=0;first \x1b\\"));
+		open(16);
+		screen.write(encoder.encode("\x1b]99;i=lost;second\x1b\\\x1b]99;i=reset:d=0;first \x1b\\\x1bc\x1b]99;i=reset;second\x1b\\"));
+		assert.deepEqual(events.filter((event) => event.kind === "desktop_notification").map((event) => event.title), ["first second", "second", "second"]);
 	});
 
 	it("drops OSC strings cancelled by CAN or SUB", (t) => {
@@ -439,6 +577,25 @@ describe("TerminalScreen styled display", () => {
 
 	it("round-trips truecolor foreground and background including zero and maximum channels", (t) => {
 		styledRoundTrip(t, "\x1b[38;2;0;17;255;48;2;255;0;93mA\x1b[38;2;255;128;0;48;2;0;255;255mB\x1b[0mC");
+	});
+
+	it("projects SGR attributes and colours into the cell grid", (t) => {
+		const [row] = cellRows(t, "\x1b[1mB\x1b[0;2mD\x1b[0;3mI\x1b[0;4mU\x1b[0;7mV\x1b[0;8mH\x1b[0;9mS\x1b[0;38;2;1;2;3;48;5;200mR\x1b[0;31mP\x1b[0mN", 10, 1);
+		const styles = row!.map(({ chars, foreground, background, bold, dim, italic, underline, inverse, invisible, strikethrough }) =>
+			({ chars, foreground, background, flags: [bold, dim, italic, underline, inverse, invisible, strikethrough].map(Number).join("") }));
+		const plain = { foreground: { kind: "default" }, background: { kind: "default" } };
+		assert.deepEqual(styles, [
+			{ chars: "B", ...plain, flags: "1000000" },
+			{ chars: "D", ...plain, flags: "0100000" },
+			{ chars: "I", ...plain, flags: "0010000" },
+			{ chars: "U", ...plain, flags: "0001000" },
+			{ chars: "V", ...plain, flags: "0000100" },
+			{ chars: "H", ...plain, flags: "0000010" },
+			{ chars: "S", ...plain, flags: "0000001" },
+			{ chars: "R", foreground: { kind: "rgb", value: 0x010203 }, background: { kind: "palette", value: 200 }, flags: "0000000" },
+			{ chars: "P", foreground: { kind: "palette", value: 1 }, background: { kind: "default" }, flags: "0000000" },
+			{ chars: "N", ...plain, flags: "0000000" },
+		]);
 	});
 
 	it("round-trips bold, italic, underline and inverse across individual and combined transitions", (t) => {

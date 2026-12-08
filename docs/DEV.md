@@ -650,7 +650,8 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 ```
 
 `files` in `package.json` includes `src` (with `src/topics/*.md`),
-`tern-plugin/` (the Tern plugin the factory installs), `README.md`, `LICENSE`
+`tern-plugin/` (the Tern plugin the factory installs), `vendor/` (the
+libghostty-vt Wasm module the terminal screen loads), `README.md`, `LICENSE`
 and `CHANGELOG.md` (the `omomp.changelog` declaration). Keep required runtime
 files inside that package set.
 

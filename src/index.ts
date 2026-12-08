@@ -1023,7 +1023,7 @@ async function endRuntime(ctx: ExtensionCtx, opts: { notifyShutdown?: boolean } 
 	ctx.jobs.clear();
 	const drained = ctx.store.terminateAll();
 	for (const s of ctx.pendingSessions) {
-		void s.releaseForShutdown();
+		s.releaseForShutdown();
 		if (!s.hasExited) {
 			s.terminate();
 			drained.push(s);

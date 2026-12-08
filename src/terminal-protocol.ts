@@ -30,9 +30,9 @@ export type TerminalProtocolEvent =
 	| { readonly kind: "pwd_changed"; readonly pwd: string }
 	| { readonly kind: "render_hold"; readonly held: boolean };
 
-export const OSC99_MAX_PENDING = 16;
-export const OSC99_MAX_BYTES = 4096;
-export const OSC99_CAPABILITIES = "p=title,body,?:u=0,1,2:o=always";
+const OSC99_MAX_PENDING = 16;
+const OSC99_MAX_BYTES = 4096;
+const OSC99_CAPABILITIES = "p=title,body,?:u=0,1,2:o=always";
 
 type Osc99Part = "title" | "body";
 
@@ -43,7 +43,7 @@ interface PendingNotification {
 	bytes: number;
 }
 
-export type Osc99Result =
+type Osc99Result =
 	| { readonly kind: "none" }
 	| { readonly kind: "query"; readonly reply: string }
 	| { readonly kind: "notification"; readonly title: string; readonly body: string; readonly urgency: NotificationUrgency | undefined };
@@ -71,7 +71,7 @@ export class Osc99Assembler {
 		if (type === "?") return { kind: "query", reply: `\x1b]99;${id === "" ? "" : `i=${id}:`}p=?;${OSC99_CAPABILITIES}\x1b\\` };
 		if (type !== "title" && type !== "body") return NONE;
 		const base64 = keys.get("e") === "1";
-		if (base64 && !BASE64.test(payload)) return NONE;
+		if (base64 && (payload.length % 4 !== 0 || !BASE64.test(payload))) return NONE;
 		const text = base64 ? Buffer.from(payload, "base64").toString("utf8") : payload;
 		const entry = this.take(id);
 		const urgency = URGENCY[keys.get("u") ?? ""];
@@ -85,10 +85,6 @@ export class Osc99Assembler {
 		return { kind: "notification", title: entry.title, body: entry.body, urgency: entry.urgency };
 	}
 
-	get pendingCount(): number {
-		return this.pending.size;
-	}
-
 	private take(id: string): PendingNotification {
 		const entry = this.pending.get(id);
 		this.pending.delete(id);
@@ -99,7 +95,14 @@ export class Osc99Assembler {
 function append(entry: PendingNotification, part: Osc99Part, text: string): void {
 	const room = OSC99_MAX_BYTES - entry.bytes;
 	if (room <= 0) return;
-	const kept = text.length > room ? text.slice(0, room) : text;
-	entry.bytes += kept.length;
+	let kept = "";
+	let bytes = 0;
+	for (const char of text) {
+		const size = Buffer.byteLength(char);
+		if (bytes + size > room) break;
+		kept += char;
+		bytes += size;
+	}
+	entry.bytes += bytes;
 	entry[part] += kept;
 }

@@ -545,14 +545,12 @@ describe("host presentation activation", () => {
 		// node_modules mirroring the specifiers the bundle actually imports so
 		// Node reaches the factory's Bun guard; the guard throws before any of
 		// these exports is invoked, so a universal stub export is sufficient.
-		// @xterm/headless is real because the bundle reads its default export at
-		// module scope.
 		const writeStubModules = (modules: string): void => {
 			const bundle = readFileSync(compiled, "utf8");
 			const specifiers = new Map<string, Set<string>>();
 			for (const match of bundle.matchAll(/^(?:import|export)\s+[^"']*?from\s*["']([^"']+)["']/gm)) {
 				const specifier = match[1];
-				if (specifier === "@xterm/headless" || specifier.startsWith("node:")) continue;
+				if (specifier.startsWith("node:")) continue;
 				const names = specifiers.get(specifier) ?? new Set<string>();
 				const clause = match[0].slice(0, match[0].lastIndexOf("from"));
 				const namespace = /\*\s+as\s+(\w+)/.exec(clause);
@@ -599,8 +597,6 @@ describe("host presentation activation", () => {
 		};
 		const modules = join(dirname(compiled), "node_modules");
 		writeStubModules(modules);
-		mkdirSync(join(modules, "@xterm"), { recursive: true });
-		symlinkSync(join(root, "node_modules", "@xterm", "headless"), join(modules, "@xterm", "headless"), "junction");
 		const result = spawnSync("node", ["--input-type=module", "--eval", `
 			import assert from "node:assert/strict";
 			import factory from ${JSON.stringify(pathToFileURL(compiled).href)};
