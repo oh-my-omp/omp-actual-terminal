@@ -614,6 +614,16 @@ describe("TerminalScreen protocol events", () => {
 		screen.write(encoder.encode("\x1b]9;never\x18\x1b]99;;never\x1a\x1b]9;shown\x07"));
 		assert.deepEqual(events, [{ kind: "desktop_notification", protocol: "osc9", title: "", body: "shown", urgency: undefined }]);
 	});
+
+	it("skips C0 bytes inside OSC numbers and bodies as the engine does", (t) => {
+		const { screen, events } = protocol(t);
+		screen.write(encoder.encode("\x1b]99;;ti\x01tle\x1b\\\x1b]7\x0077;notify;T;B\x07"));
+		assert.deepEqual(events, [
+			{ kind: "desktop_notification", protocol: "osc99", title: "title", body: "", urgency: undefined },
+			{ kind: "desktop_notification", protocol: "osc777", title: "T", body: "B", urgency: undefined },
+		]);
+		assert.equal(screen.snapshot().text, "");
+	});
 });
 
 describe("TerminalScreen styled display", () => {

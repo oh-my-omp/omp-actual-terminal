@@ -341,14 +341,15 @@ class OscCapture {
 	private overflow = false;
 
 	append(bytes: Uint8Array): void {
-		if (this.overflow || bytes.length === 0) return;
-		if (this.size + bytes.length > OSC_CAPTURE_BYTES) {
+		if (this.overflow) return;
+		const kept = bytes.filter((byte) => byte >= 0x20);
+		if (kept.length === 0) return;
+		if (this.size + kept.length > OSC_CAPTURE_BYTES) {
 			this.overflow = true;
 			return;
 		}
-		const kept = bytes.filter((byte) => byte >= 0x20);
-		if (kept.length > 0) this.parts.push(kept);
-		this.size += bytes.length;
+		this.parts.push(kept);
+		this.size += kept.length;
 	}
 
 	finish(): EndedOsc | undefined {

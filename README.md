@@ -440,7 +440,7 @@ size; the raw stream goes only to `log_path`.
   default foreground/background colours (OSC 10/11). The colours and the
   colour-scheme reports follow omp's theme (light or dark, which in Tern
   follows Tern's appearance); once a program turns mode 2031 on, a theme change
-  is reported to it before its next output is parsed. OSC 52/5522 clipboard
+  is reported to it when its next output arrives. OSC 52/5522 clipboard
   access is refused and Kitty graphics are never stored.
 - History between calls is bounded by a cell budget (`TERMINAL_HISTORY_CELLS`
   divided by `cols` rows). Lines scrolled past it before a call reports them
