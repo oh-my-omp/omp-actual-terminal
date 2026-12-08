@@ -244,3 +244,63 @@ describe("stop detectors", () => {
 		assert.equal(parseLlmAnswer("It is done."), undefined);
 	});
 });
+
+const programStatus = (n: number, state: "blocked" | "done" | "error", statusId = "s1") => notice(n, {
+	kind: "program_status", state, statusKind: state === "blocked" ? "permission" : null, statusId, app: "claude", title: "Run", message: "Allow?", progress: null,
+});
+const terminalNotification = (n: number) => notice(n, {
+	kind: "terminal_notification", protocol: "osc9", title: "Build done", body: "", urgency: null, folded: 0,
+});
+
+describe("protocol notices around runs", () => {
+	it("stop: off still delivers program status and terminal notifications while dropping lifecycle notices", async () => {
+		const h = harness({ ...DEFAULT_STOP_CONFIG, mode: "off" });
+		h.notices.agentStarted();
+		h.notices.recordResponse("Done.");
+		const lifecycle = h.notices.submit(unread(1));
+		const status = h.notices.submit(programStatus(2, "done"));
+		const toast = h.notices.submit(terminalNotification(3));
+		h.notices.agentStopped("final");
+		assert.equal(await lifecycle, "dropped" satisfies NoticeOutcome);
+		assert.deepEqual([await status, await toast], ["delivered", "delivered"] satisfies NoticeOutcome[]);
+		assert.equal(h.inputs.length, 0);
+		assert.deepEqual(h.sent[0].details.notices.map((n) => n.kind), ["program_status", "terminal_notification"]);
+	});
+
+	it("after a done verdict only a program error wakes the agent, and it carries the rest of the batch", async () => {
+		const h = harness();
+		h.tracked.add("bg_1").add("bg_2").add("bg_3").add("bg_4");
+		h.notices.agentStarted();
+		h.notices.recordResponse("All done and pushed.");
+		const blocked = h.notices.submit(programStatus(2, "blocked"));
+		h.notices.agentStopped("final");
+		assert.equal(h.sent.length, 0, "nothing is sent before the decision");
+		h.resolveDetect({ kind: "done", detector: "judge" });
+		assert.equal(await blocked, "withheld" satisfies NoticeOutcome);
+		const done = h.notices.submit(programStatus(1, "done"));
+		const toast = h.notices.submit(terminalNotification(3));
+		h.notices.flush();
+		assert.deepEqual([await done, await toast], ["withheld", "withheld"] satisfies NoticeOutcome[]);
+		assert.equal(h.sent.length, 0, "no turn without a terminal problem");
+		const reminder = h.notices.submit(terminalNotification(3));
+		const problem = h.notices.submit(programStatus(4, "error"));
+		h.notices.flush();
+		assert.deepEqual([await reminder, await problem], ["delivered", "delivered"] satisfies NoticeOutcome[]);
+		assert.deepEqual(h.sent[0].details.notices.map((n) => n.kind), ["terminal_notification", "program_status"]);
+	});
+
+	it("a finished (adopted) agent is woken by a program error and not by program done or a terminal notification", async () => {
+		const sent: NoticeMessage[] = [];
+		const notices = new NoticeDispatcher({ send: (message) => { sent.push(message); }, finished: () => true, setTimeoutFn: () => 1, clearTimeoutFn: () => {} });
+		const quiet = [notices.submit(programStatus(1, "done")), notices.submit(terminalNotification(2)), notices.submit(programStatus(3, "blocked"))];
+		notices.flush();
+		assert.deepEqual(await Promise.all(quiet), ["withheld", "withheld", "withheld"] satisfies NoticeOutcome[]);
+		assert.equal(sent.length, 0);
+		const toast = notices.submit(terminalNotification(4));
+		const problem = notices.submit(programStatus(5, "error"));
+		notices.flush();
+		assert.deepEqual([await toast, await problem], ["delivered", "delivered"]);
+		assert.deepEqual(sent[0].details.notices.map((n) => n.kind), ["terminal_notification", "program_status"]);
+		assert.equal(sent[0].details.notices[1].body.kind === "program_status" && sent[0].details.notices[1].body.state, "error");
+	});
+});

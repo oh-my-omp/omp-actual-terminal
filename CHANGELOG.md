@@ -6,11 +6,15 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Added
 
+- Added terminal program status (OSC 7501) notices that wake the agent on blocked, done, and error states
+- Added terminal notifications (OSC 9, 777, 99) that wake the agent, with rate limiting and folding of bursts
+- Added protocol status, progress, and working directory lines to `list_sessions` and terminal job progress
 - Added a 256 MiB total quota for owned session logs and archives, deleting oldest first
 - Added the OMP_ACTUAL_TERMINAL_RAW_LOG=1 option to write raw terminal byte streams to logs
 
 ### Changed
 
+- Blocked program status (OSC 7501) now suppresses input-wait notices for that terminal
 - Changed session logs to store sanitized readable output instead of a raw byte stream
 - Changed per-session log size to an 8 MiB cap retaining the newest 4 MiB tail
 - Changed log archiving to gzip after 24 hours with deletion after 7 days

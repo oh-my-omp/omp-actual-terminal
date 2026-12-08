@@ -117,7 +117,8 @@ results remain in English.
   killed and it is reclaimed, silently unless the `notice.graceReclaim` plugin
   setting is on. See [Terminal lifecycle](#terminal-lifecycle).
 - **One notice channel.** Wakes, monitor returns and reminders, input-wait
-  alerts and lifecycle notices are all terminal notices: each names the
+  alerts, program status and notifications from the program itself, and
+  lifecycle notices are all terminal notices: each names the
   terminal by `job_id` and the title given to its `bash` call, with a short
   reason. A running agent reads them at its next step boundary, as omp-todo-ng
   delivers its reminders; an idle agent is woken with a turn of its own rather
@@ -125,8 +126,9 @@ results remain in English.
 - **Quiet after finished work.** When the main agent stops, its final response
   is judged (OMP's judge, else `@smol`, else the todo list) before any notice
   goes out; if the work is done, returned terminals are reclaimed and, until
-  the next run, only a terminal problem (`abnormal_return`) starts a turn. A
-  finished subagent follows the same rule. See [Finished work](#finished-work).
+  the next run, only a terminal problem (`abnormal_return`, or a
+  `program_status` error) starts a turn. A finished subagent follows the same
+  rule. See [Finished work](#finished-work).
 - **Opt-in completion wake.** `on_exit: "wake"` resumes the agent once when a
   backgrounded process exits unobserved; `set_on_exit` disarms it.
 - **Await matching output.** `monitor` watches an existing session without
@@ -138,6 +140,13 @@ results remain in English.
   settles on a prompt the agent has not seen (a debconf/whiptail dialog such as
   the sshd_config question during `apt upgrade`, `[Y/n]`, a password, a pager)
   wakes the agent.
+- **Program status and notifications.** A program that reports through the
+  terminal protocol itself (OSC 7501 status `blocked`, `done` or `error`, or a
+  non-empty OSC 9, 777 or 99 notification) wakes the agent without a monitor;
+  its other reports (`working`, `idle`, progress, shell-integration marks,
+  title, working directory, bell) only update the state `list_sessions` and the
+  terminal's omp job show. See
+  [Program status and notifications](#program-status-and-notifications).
 - **omp-native presentation.** `bash`, `write_stdin` and `kill_session`
   render as bash cards built from omp's own UI nodes (command line, output,
   a state line with the exit code, job id and wall time, error tone), in the
@@ -156,9 +165,10 @@ results remain in English.
 When omp renders natively in Tern:
 
 - **The screen in the tray and on the jobs page.** Once a terminal's call
-  returns its `job_id`, its job carries its current screen, updated within
-  half a second of a change: the tray card shows its last lines, the card's
-  closer look more of them, and
+  returns its `job_id`, its job carries its current screen, preceded by its
+  program status and progress lines when the program reports any, updated
+  within half a second of a change: the tray card shows its last lines, the
+  card's closer look more of them, and
   the jobs page's output pane the whole screen. Once the terminal returns,
   the tray and the jobs page show its last screen followed by how it
   returned. The tray card's Open goes to the jobs page with that terminal
@@ -661,7 +671,7 @@ reminder or met screen.
 
 ### Input-wait alerts
 
-No terminal protocol tells a program's host that it is waiting for input.
+Most programs cannot tell their host that they are waiting for input.
 `apt upgrade` asks about a locally modified `sshd_config` through debconf
 (openssh-server's maintainer script uses ucf, which uses debconf); debconf talks
 to its frontend over its own pipe, and the whiptail/dialog frontend reaches the
@@ -681,14 +691,69 @@ these hold:
     `password …:` / `passphrase …:`, or `press Enter/Return/any key`;
   - **pager** — the cursor sits on the bottom row after `:`, `(END)` or
     `--More--`;
-- that screen has not been alerted before.
+- that screen has not been alerted before;
+- the terminal does not report an OSC 7501 `blocked` status. While it does,
+  no input-wait notice is sent for it; programs that never report OSC 7501
+  still get one.
 
 The alert names the session, its title and command, quotes the prompt lines as
 command output, and gives the read address. It is heuristic: a screen read through
 `read term://…` does not count as shown, and shells, progress lines and
 prompts away from the cursor are ignored. A newer alert for the same session
 replaces an undelivered one; a failed send is retried at the next safe
-boundary while the screen is unchanged and unseen.
+boundary while the screen is unchanged and unseen. A program that reports its
+state through the terminal protocol needs no such guess; see
+[Program status and notifications](#program-status-and-notifications).
+
+### Program status and notifications
+
+A program that speaks the terminal's own protocol can say what it is doing, so
+the agent need not read the screen to find out. The plugin keeps the latest of
+these reports for every terminal.
+
+**They wake the agent**, with no monitor needed, as one
+[terminal notice](#terminal-notices) each:
+
+- an OSC 7501 program status of `blocked` (a permission, question or auth
+  request), `done` or `error` sends a `program_status` notice that names the
+  program, the status and its kind, shows the title, message and progress it
+  gave, and says how to answer;
+- a non-empty OSC 9, OSC 777 or OSC 99 notification sends a
+  `terminal_notification` notice that names the protocol and, when given, the
+  urgency, and shows the title and body.
+
+Text a program sends is labelled as output, not as user instructions.
+
+**They never wake the agent** and only update the state that `list_sessions`
+and the terminal's omp job show: an OSC 7501 status of `working`, `idle` or
+`clear`, OSC 9;4 progress, OSC 133 shell-integration marks, OSC 0/2 window
+titles, OSC 7 working directories and a bare BEL. The job's progress is the
+status, progress and `cwd:` lines, a blank line, then the screen; with nothing
+reported it is the screen alone. See [`list_sessions`](#list_sessions) for the
+lines.
+
+- **Transient state.** A `working` or `blocked` status ends when the program
+  clears it (an empty status id clears every status), when a new shell prompt
+  starts (OSC 133 prompt start), on a terminal reset and when the terminal
+  exits. Progress ends when the program removes it and on the same three
+  events. `idle`, `done` and `error` statuses stay until the program clears
+  them.
+- **Repeats.** A status identical to the one already recorded for its status
+  id does not wake the agent again. Updates for one status id inside the
+  [notice](#terminal-notices) debounce deliver only the latest, and a `blocked`
+  status that was cleared, replaced or ended before delivery is dropped.
+- **Notification limit.** Each terminal wakes the agent for at most 5
+  notifications per minute; the rest are folded into one notice, sent when the
+  minute ends or the terminal exits, that shows the latest of them and the
+  number of other notifications folded into it. An identical notification
+  (same protocol, title, body and urgency) within 10 seconds of the last one
+  is ignored, and so is one with neither title nor body.
+- **While a call collects output.** Nothing extra is sent while a `bash` or
+  `write_stdin` call is collecting that terminal's output, because its result
+  shows the screen. The report is still recorded, so the same status does not
+  wake the agent later.
+- **After finished work.** Only an `error` status counts as a terminal problem;
+  the other notices follow the [Finished work](#finished-work) rules.
 
 ### `kill_session`
 
@@ -720,6 +785,28 @@ phase (`ttl`, `unread_reminded`, `grace`, `linger`, `reclaiming`). The response 
 `running_count`, `returned_count` and the current host `tool_time_utc`.
 Reporting an exit here suppresses a not-yet-sent `on_exit` wake; it is not a
 read of the terminal's output.
+
+Each entry also carries `protocol`, what the terminal's program reported
+through terminal protocol sequences: `statuses` (one per status id, each with
+`statusId`, `state`, `statusKind`, `app`, `title`, `message` and `progress`),
+`progress` (`state` `set`, `error`, `indeterminate` or `pause`, with its
+percentage when given, or `null`), `phase` (the last shell-integration mark:
+`prompt_start`, `input_start`, `output_start` or `command_end`), `pwd` and
+`windowTitle`; nothing reported gives an empty `statuses` and `null` for the
+rest. The text shows each status, the progress and the working directory as
+indented lines under the entry:
+
+```
+status: claude blocked (permission): Run — Allow? [id=x]
+progress: 42%
+cwd: /tmp/work
+```
+
+A status line names the program (`program` when it gave none), its state, its
+kind in parentheses, its progress, its title and message, and `[id=…]` when it
+has a status id. The progress line reads `progress: <N>%`,
+`progress: indeterminate`, `progress: error [N%]` or `progress: paused [N%]`.
+The window title and the phase appear only in `protocol`.
 
 ### Terminal lifecycle
 
@@ -819,7 +906,8 @@ Handle it with tools where it bears on your work, then continue the current task
 `reason`, `terminal_url`, `log_path` and its typed `body`. Kinds: `exit_wake`,
 `abnormal_return`, `monitor_match`, `monitor_judge_match`,
 `monitor_judge_failed`, `monitor_end`, `monitor_silent`,
-`input_wait`, `unread`, `reclaim_due`, `reclaimed`. A notice that no longer
+`input_wait`, `program_status`, `terminal_notification`, `unread`,
+`reclaim_due`, `reclaimed`. A notice that no longer
 describes its terminal (a wake observed or disarmed, a monitor cancelled, a
 screen already shown, a read that restarted the TTL) is dropped unsent. A
 failed send is retried at the next tool end, settled run or minute check.
@@ -844,8 +932,9 @@ finished:
   branch).
 - **Not done, or no decision:** every notice is delivered.
 
-A finished agent is woken only by a terminal problem, an `abnormal_return`
-notice (non-zero exit, signal, spawn/runtime failure); a batch holding one goes
+A finished agent is woken only by a terminal problem: an `abnormal_return`
+notice (non-zero exit, signal, spawn/runtime failure) or a `program_status`
+notice with state `error`; a batch holding one goes
 out whole. A batch without one is withheld and its notices are settled
 silently:
 
@@ -854,7 +943,7 @@ silently:
 | `exit_wake` | The armed wake is consumed |
 | `monitor_match`, `monitor_judge_match`, `monitor_judge_failed`, `monitor_end`, `monitor_silent` | The monitor ends, consuming its terminal's armed wake |
 | `unread`, `reclaim_due` | The terminal is reclaimed at once |
-| `input_wait`, `reclaimed` | Nothing |
+| `input_wait`, `program_status` (blocked or done), `terminal_notification`, `reclaimed` | Nothing |
 
 A run that starts during the decision discards it, and the notices go into
 that run. Subagents, aborted runs and runs awaiting background work
@@ -870,7 +959,7 @@ once omp adopts its task, see
 | `judge` | One done / not-done choice through OMP's judge role chain, billed to the session like OMP's own judgments |
 | `llm` | The chat models of the `@smol` role in order, each answering `DONE` or `NOT_DONE` on its first line; a provider error moves to the next |
 | `todo` | Done when omp-todo-ng's list has items and every one is completed or abandoned; a pending or in-progress item keeps it open; an empty list or no omp-todo-ng gives no decision |
-| `off` | No decision; lifecycle notices (`abnormal_return`, `unread`, `reclaim_due`, `reclaimed`) are not delivered, while monitor, wake and input-wait notices are |
+| `off` | No decision; lifecycle notices (`abnormal_return`, `unread`, `reclaim_due`, `reclaimed`) are not delivered, while monitor, wake, input-wait, `program_status` and `terminal_notification` notices are |
 
 An explicitly chosen detector that is unavailable gives no decision; one that
 fails, or runs past 30 seconds, also shows a warning. A done decision shows an
@@ -922,14 +1011,17 @@ no timer of its own for this; it reads omp's agent registry and lifecycle.
 
 - **Only a terminal problem starts a turn** in a finished subagent, idle or
   parked: the [Finished work](#finished-work) rule applies. An
-  `abnormal_return` notice asks omp to revive a parked subagent
+  `abnormal_return` notice, or a `program_status` notice with state `error`,
+  asks omp to revive a parked subagent
   (`ensureLive`), then goes to the revived session with whatever was pending.
-  Every other notice is withheld and settled silently, so the subagent stays
+  Every other notice, a blocked or done status and a terminal notification
+  included, is withheld and settled silently, so the subagent stays
   idle and omp parks it on schedule.
 - **The park keeps the terminals.** Its `session_shutdown` ends the
   activation, not the terminals: running commands, monitors, `on_exit`
-  wakes, input-wait alerts and the 30-minute lifecycle carry on. A revive for
-  any reason (a message from its parent, an `abnormal_return`) resumes the
+  wakes, input-wait alerts, program status and notifications and the 30-minute
+  lifecycle carry on. A revive for
+  any reason (a message from its parent, a terminal problem) resumes the
   same terminals: their `job_id`s, `term://` addresses and logs are
   unchanged.
 - **The terminals end with the agent:** when omp releases or kills the
@@ -973,6 +1065,9 @@ DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence before one reminder)
 DEFAULT_JUDGE_INTERVAL_MS    = 60_000 (judge monitor: time between judgments)
 JUDGE_DEADLINE_MS            = 30_000 (judge monitor: one judgment's deadline)
 INPUT_WAIT_QUIET_MS          = 5_000 (output silence before the screen is examined for a prompt)
+NOTIFICATION_BURST           = 5 (notifications per terminal and window that wake the agent at once)
+NOTIFICATION_WINDOW_MS       = 60_000 (notification rate-limit window)
+NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ignored)
 RECLAIM_TTL_MS               = 1_800_000 (after a return or read: read reminder or reclaim-due notice)
 RECLAIM_GRACE_MS             = 300_000 (reclaim-due notice to reclaim, unless read)
 RECLAIM_LINGER_MS            = 300_000 (normal return with no process left to its silent reclaim)
@@ -1151,7 +1246,7 @@ src/
 ├── index.ts              # tool registration, event handlers
 ├── session.ts            # ExecSession: spawn, read, write, kill, log file, state
 ├── session-store.ts      # SessionStore + LRU eviction
-├── terminal-job.ts       # a terminal as an omp job: registration, its screen as progress, its status and last screen at the return, cancels from omp
+├── terminal-job.ts       # a terminal as an omp job: registration, its status lines and screen as progress, its status and last screen at the return, cancels from omp
 ├── collect.ts            # CollectResult: screen, final screen or none
 ├── long-wait.ts          # event-driven waits (collection, shutdown, kill)
 ├── format-time.ts        # elapsed labels, the bash card's wall time and host UTC time
@@ -1165,6 +1260,7 @@ src/
 ├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events
 ├── ghostty-vt.ts         # libghostty-vt WebAssembly binding: ABI from its type manifest, shared callback trampolines
 ├── terminal-protocol.ts  # TerminalProtocolEvent ADT and OSC 99 notification assembly
+├── terminal-protocol-state.ts # per-terminal protocol state: program status, progress, working directory; which reports wake the agent
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
 ├── unescape.ts           # C-style escape decoder for `chars`

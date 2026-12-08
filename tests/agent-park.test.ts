@@ -1,4 +1,7 @@
 import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { AgentRef, AgentStatus, RegistryEvent } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
@@ -14,13 +17,13 @@ function agentRef(status: AgentStatus, generation = 1): AgentRef {
 	return { id: AGENT, generation, displayName: AGENT, kind: "sub", status, session: null, sessionFile: null, createdAt: 0, lastActivity: 0 };
 }
 
-interface ListedSession { job_id: string; pid?: number; running: boolean }
+interface ListedSession { job_id: string; pid?: number; running: boolean; protocol?: { statuses: Array<{ state: string }> } }
 interface ToolResult { details: { job_id?: string; killed?: boolean; sessions?: ListedSession[] } }
 interface ToolDef {
 	name: string;
 	execute: (toolCallId: string, params: object, signal: undefined, onUpdate: undefined, ctx: object) => Promise<ToolResult>;
 }
-interface Sent { message: { details: { notices: Array<{ job_id: string; kind: string }> } } }
+interface Sent { message: { details: { notices: Array<{ job_id: string; kind: string; body: { state?: string; app?: string; message?: string } }> } } }
 type Handler = (event: object, ctx: object) => unknown;
 
 class FakeOmp implements AgentHost {
@@ -163,6 +166,35 @@ async function revive(): Promise<Harness> {
 	return revived;
 }
 
+const osc = (payload: string) => `printf '\\033]${payload}\\007'`;
+
+const quiet = () => {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	setTimeout(resolve, 1000);
+	return promise;
+};
+
+async function startProtocolTerminal(h: Harness): Promise<{ sid: string; go: () => void; cleanup: () => void }> {
+	const dir = mkdtempSync(join(tmpdir(), "oat-park-"));
+	const flag = join(dir, "go");
+	const boom = Buffer.from("boom").toString("base64");
+	const script = [
+		"sleep 1",
+		osc("7501;state=done:app=claude"),
+		osc("9;build finished"),
+		osc("7501;state=blocked:kind=permission:app=claude"),
+		`while [ ! -f '${flag}' ]; do sleep 0.1; done`,
+		osc(`7501;state=error:app=claude:msg=${boom}`),
+		"sleep 30",
+	].join("; ");
+	const { sid } = await startBackground(h, script);
+	return { sid, go: () => writeFileSync(flag, ""), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+async function protocolBlocked(h: Harness, sid: string): Promise<boolean> {
+	return waitFor(async () => (await h.listed(sid))?.protocol?.statuses.some((s) => s.state === "blocked") === true);
+}
+
 describe("a subagent's terminals across omp's park", { skip: process.platform === "win32" }, () => {
 	it("survive the park, and the revived agent drives them by their session ids", async () => {
 		const first = makeHarness();
@@ -206,6 +238,30 @@ describe("a subagent's terminals across omp's park", { skip: process.platform ==
 		assert.equal(first.sent.length, 0, "nothing went to the parked activation");
 	});
 
+	it("a parked agent is not revived by program status done/blocked or a notification, but by a program status error", async () => {
+		const first = makeHarness();
+		await first.emit("session_start");
+		const terminal = await startProtocolTerminal(first);
+		try {
+			await park(first);
+			let revived: Harness | undefined;
+			omp.reviver = async () => { revived = await revive(); };
+			assert.ok(await protocolBlocked(first, terminal.sid), "the done, notification and blocked sequences were processed");
+			await quiet();
+			assert.equal(omp.revives, 0);
+			assert.equal(first.sent.length, 0);
+			terminal.go();
+			assert.ok(await waitFor(() => (revived?.sent.length ?? 0) > 0, 2000), "the error reached the revived agent");
+			assert.equal(omp.revives, 1);
+			const notices = revived!.sent[0].message.details.notices;
+			assert.deepEqual(notices.map((n) => [n.job_id, n.kind]), [[terminal.sid, "program_status"]]);
+			assert.deepEqual([notices[0].body.state, notices[0].body.app, notices[0].body.message], ["error", "claude", "boom"]);
+			assert.equal(first.sent.length, 0, "nothing went to the parked activation");
+		} finally {
+			terminal.cleanup();
+		}
+	});
+
 	it("end when omp releases the parked agent", async () => {
 		const first = makeHarness();
 		await first.emit("session_start");
@@ -229,6 +285,25 @@ describe("a subagent's terminals across omp's park", { skip: process.platform ==
 		const problem = await startBackground(first, "sleep 0.3; exit 3");
 		assert.ok(await waitFor(() => first.sent.length > 0), "the abnormal return woke the agent");
 		assert.deepEqual(first.sent[0].message.details.notices.map((n) => [n.job_id, n.kind]), [[problem.sid, "abnormal_return"]]);
+	});
+
+	it("an idle adopted agent gets no turn from program status done/blocked or a notification, and one from a program status error", async () => {
+		const first = makeHarness();
+		await first.emit("session_start");
+		omp.adopted = true;
+		const terminal = await startProtocolTerminal(first);
+		try {
+			assert.ok(await protocolBlocked(first, terminal.sid), "the done, notification and blocked sequences were processed");
+			await quiet();
+			assert.equal(first.sent.length, 0);
+			terminal.go();
+			assert.ok(await waitFor(() => first.sent.length > 0, 2000), "the program status error woke the agent");
+			const notices = first.sent[0].message.details.notices;
+			assert.deepEqual(notices.map((n) => [n.job_id, n.kind]), [[terminal.sid, "program_status"]]);
+			assert.deepEqual([notices[0].body.state, notices[0].body.app, notices[0].body.message], ["error", "claude", "boom"]);
+		} finally {
+			terminal.cleanup();
+		}
 	});
 });
 

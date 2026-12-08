@@ -1,7 +1,6 @@
-import type { InputWaitAlert } from "./input-wait.ts";
 import { type MonitorAttachment, MonitorError, MonitorSubscription, parseMonitorCondition, parseRemindAfter, type MonitorEndReason, type MonitorSession, type MonitorStatus } from "./monitor-subscription.ts";
 import type { ScreenJudge } from "./screen-judge.ts";
-import type { NoticeDispatcher, TerminalNotice } from "./terminal-notice.ts";
+import type { NoticeAlert, NoticeDispatcher, TerminalNotice } from "./terminal-notice.ts";
 
 
 export type OnExitPolicy = "none" | "wake";
@@ -172,7 +171,7 @@ export class CompletionCoordinator {
 		this.monitors.get(jobId)?.setEndReason(reason);
 	}
 
-	alertInputWait(alert: InputWaitAlert): void {
+	alertNotice(alert: NoticeAlert): void {
 		if (this.stopped) return;
 		void this.opts.notices.submit(alert.notice, () => !this.stopped && alert.current());
 	}
