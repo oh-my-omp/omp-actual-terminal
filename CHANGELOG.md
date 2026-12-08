@@ -4,8 +4,16 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Added
+
+- Added a 256 MiB total quota for owned session logs and archives, deleting oldest first
+- Added the OMP_ACTUAL_TERMINAL_RAW_LOG=1 option to write raw terminal byte streams to logs
+
 ### Changed
 
+- Changed session logs to store sanitized readable output instead of a raw byte stream
+- Changed per-session log size to an 8 MiB cap retaining the newest 4 MiB tail
+- Changed log archiving to gzip after 24 hours with deletion after 7 days
 - Terminals now run on the bundled official `libghostty-vt` WebAssembly build instead of `@xterm/headless`. Programs get answers to OSC 7501 program-status and OSC 99 notification capability queries, Kitty keyboard, synchronized-output and color-scheme mode queries, XTVERSION and DA2, and color-scheme reports (mode 2031) that follow the omp theme. OSC 52/5522 clipboard access is refused and Kitty images are never stored. The `@xterm/headless` dependency is gone.
 
 ### Fixed

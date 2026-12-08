@@ -51,6 +51,7 @@ export class ExecSession {
 	/** The size the call started the terminal with; a Console that resized it restores this size on leaving. */
 	readonly size: { readonly cols: number; readonly rows: number };
 	private log: SessionLog | undefined;
+	private readonly leftScreens: string[] = [];
 
 	private screen: TerminalScreen | undefined;
 	private terminalKey: string | undefined;
@@ -104,6 +105,14 @@ export class ExecSession {
 				// (kill() no-ops once hasExited) and orphan the process.
 				self.recordFailure(`log stream error: ${err?.message ?? err}`);
 				self.log = undefined;
+			}, {
+				raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
+				visibleScreen: () => {
+					const left = self.leftScreens.shift();
+					if (left !== undefined) return left;
+					const snapshot = self.screen?.snapshot();
+					return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
+				},
 			});
 		} catch (err: any) {
 			self.markFailure(`failed to open log file ${self.logPath}: ${err?.message ?? err}`);
@@ -142,12 +151,14 @@ export class ExecSession {
 		self.terminalKey = key;
 		self.terminalFinalized = self.outputClosed.closed().then(() => freezeTerminal(key));
 		if (opts.inputWait) self.watchInputWait(screen, opts.inputWait);
+		screen.onAlternateLeave((text) => self.leftScreens.push(text));
 
 		self.child.onData((chunk) => {
 			self.totalOutputBytes += chunk.length;
 			self.lastOutputAtMs = Date.now();
-			self.log?.write(chunk);
 			screen.write(chunk);
+			self.log?.write(chunk);
+			self.leftScreens.length = 0;
 			self.outputNotify.notifyAll();
 		});
 

@@ -208,6 +208,15 @@ describe("TerminalScreen observable terminal state", () => {
 		assert.deepEqual(projection.retainedLines, ["one", "two", "three"]);
 	});
 
+	it("hands over the alternate screen as it was just before each leave, also within one write", (t) => {
+		const screen = terminal(t, 10, 3);
+		const left: string[] = [];
+		screen.onAlternateLeave((text) => left.push(text));
+		screen.write(encoder.encode("main\x1b[?1049l\x1b(c\x1b[?1049h\x1b[Hfirst\x1b[?1049l\x1b[?1049h\x1b[Hsecond\r\nrow\x1bcafter"));
+		assert.deepEqual(left, ["first", "second\nrow"]);
+		assert.equal(screen.snapshot().text, "after");
+	});
+
 	it("reports a pending wrap at the last column as the column past the edge", (t) => {
 		const screen = terminal(t, 5, 2);
 		screen.write(encoder.encode("abcde"));

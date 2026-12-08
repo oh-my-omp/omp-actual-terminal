@@ -104,9 +104,9 @@ results remain in English.
   the terminal queries a real terminal would (cursor position, device
   attributes, default colours), so programs that wait for them, or pick a light
   or dark palette from them, behave as in a real terminal.
-- **Bounded output, complete recovery.** Every result the model sees is
+- **Bounded output, full recovery within a cap.** Every result the model sees is
   tail-capped at 50 KiB / 3000 lines and stripped of terminal controls; the
-  complete raw stream of every session is written to `log_path`.
+  readable output of every session, up to 8 MiB, is written to `log_path`.
 - **Terminal lifecycle.** A background terminal stays listed after its
   command returns until it is reclaimed. A normal return with no process left
   lingers 5 minutes and is reclaimed silently, read or not; its `term://` and
@@ -417,7 +417,8 @@ terminal emulator (the official
 [`libghostty-vt`](https://github.com/ghostty-org/ghostty) WebAssembly build,
 bundled under `vendor/`) of the session's `cols`×`rows`, and each result reports what that terminal
 shows rather than the raw stream. Every read is therefore bounded by the screen
-size; the raw stream goes only to `log_path`.
+size; the session's readable log (see **Logs** under [Semantics](#semantics))
+goes only to `log_path`.
 
 - **Running history plus screen.** Lines that scrolled off the top since the
   previous call and were not already reported come first, then the whole current
@@ -486,7 +487,7 @@ wide glyphs spanning two cells. Live reads use the current host appearance and
 draw an outline cursor; frozen reads preserve the frozen appearance and omit
 the cursor. Large grids scale uniformly to the native rasterizer's pixel limit.
 Each image read creates a private PNG in the OS temporary directory; it is a
-point-in-time copy, not a cache, and relies on OS cleanup like session logs.
+point-in-time copy, not a cache, and relies on OS cleanup.
 Restart omp once when upgrading from the text-only terminal handler; subsequent
 extension reloads preserve the image handler and existing URLs.
 
@@ -518,8 +519,8 @@ and `monitor`.
    End merges an already-armed wake into the same notification.
 
 The attachment window never kills a process. Cache warming during waits is the
-host's business, not this package's. Raw logs have no size cap; see **Logs**
-under [Semantics](#semantics) for their seven-day compression.
+host's business, not this package's. Logs are capped at 8 MiB each; see **Logs**
+under [Semantics](#semantics) for their archival and retention.
 
 #### Control bytes and escapes in `chars`
 
@@ -963,6 +964,11 @@ MAX_SESSIONS                 = 64
 LRU_PROTECTED_COUNT          = 8
 DEFAULT_MAX_BYTES            = 50 KiB  (model-visible per-call cap)
 DEFAULT_MAX_LINES            = 3000
+MAX_SESSION_LOG_BYTES        = 8 MiB (per-session log cap)
+SESSION_LOG_TAIL_BYTES       = 4 MiB (newest bytes kept when the cap is reached)
+LOG_ARCHIVE_AGE_MS           = 86_400_000 (finished log to gzip archive)
+LOG_RETENTION_MS             = 604_800_000 (archive to deletion)
+MAX_LOG_DIR_BYTES            = 256 MiB (owned logs and archives in total)
 DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence before one reminder)
 DEFAULT_JUDGE_INTERVAL_MS    = 60_000 (judge monitor: time between judgments)
 JUDGE_DEADLINE_MS            = 30_000 (judge monitor: one judgment's deadline)
@@ -1018,15 +1024,28 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
   the byte count changed since the last one. Frozen terminal resources outlive
   session-store membership.
 - **Logs** live in the temp directory (`/tmp` or `%TEMP%`) as
-  `omp-actual-terminal-<omp pid>-<job id>-<random>.log`. The package never
-  deletes their content. A log last written more than seven days ago is
-  replaced by a standard gzip `<log_path>.gz` with the same modification time,
-  once its writer is provably gone: this process closed it, the omp pid in its
-  name no longer exists, or it was last written before the last boot. omp
-  checks when the extension loads and
-  daily after that. Read an archive with `zcat <file>` on Linux, or
-  `gzcat <file>` / `zcat < <file>` on macOS, whose `zcat` given a path looks
-  for `<file>.Z`. Inspect raw PTY logs with a non-executing viewer, not `cat`.
+  `omp-actual-terminal-<omp pid>-<job id>-<random>.log`. A log holds the
+  session's readable output, not the raw byte stream: control sequences are
+  stripped, `\r` progress overwrites are folded to their final text, and a
+  full-screen (alternate-screen) program's redraws are replaced by
+  `[alternate screen entered]`, an optional final screen snapshot and
+  `[alternate screen left]` (`[alternate screen left at exit]` when the
+  process ends inside it). Each log is capped at 8 MiB; past that the file
+  keeps its newest ~4 MiB from a line boundary under a first line
+  `[log truncated: earlier <N> bytes omitted]`. Setting
+  `OMP_ACTUAL_TERMINAL_RAW_LOG=1` in omp's environment writes the raw byte
+  stream instead, still capped at 8 MiB; inspect raw logs with a
+  non-executing viewer, not `cat`. A log last written more than 24 hours ago
+  is replaced by a standard gzip `<log_path>.gz` with the same modification
+  time, once its writer is provably gone: this process closed it, the omp pid
+  in its name no longer exists, or it was last written before the last boot.
+  Archives older than 7 days are deleted, and when owned logs and archives
+  exceed 256 MiB in total, the oldest archives and finished logs are deleted
+  first. The package deletes only its own `omp-actual-terminal-*.log` and
+  `.log.gz` files, never another user's, a symlink, an open log or a live
+  writer's log. omp checks when the extension loads and daily after that. Read
+  an archive with `zcat <file>` on Linux, or `gzcat <file>` / `zcat < <file>`
+  on macOS, whose `zcat` given a path looks for `<file>.Z`.
 
 ## Worked examples
 
@@ -1161,7 +1180,7 @@ src/
 ├── topics/               # packaged body-only tool documentation
 ├── monitor-subscription.ts # monitor conditions, batching, judgments and reminders as terminal notices
 ├── input-wait.ts         # input prompt detection; input-wait alerts as terminal notices
-├── log-archive.ts        # seven-day gzip compression of session logs
+├── log-archive.ts        # sanitizing 8 MiB bounded session-log writer; 24 h gzip archive, 7-day retention and 256 MiB quota scan
 ├── tern-plugin-removal.ts# removes the Tern plugin earlier versions installed
 ├── tern-plugin-install.ts# installs or updates the package's Tern plugin at factory time
 └── omomp-shared/         # copies of oh-my-omp/shared files declared in omomp-shared.json
