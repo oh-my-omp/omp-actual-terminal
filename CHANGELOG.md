@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the shared copies of `compact-handoff.ts`, `context-delta.ts` to oh-my-omp/shared@4fdd5fc.
+
 ## [0.19.7] - 2026-12-08
 
 ### Changed
