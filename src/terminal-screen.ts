@@ -1,4 +1,4 @@
-import { type VtCell, type VtColor, type VtStop, type VtStopCodes, type VtStyle, VtTerminal, type VtTracked, vtStopCodes } from "./ghostty-vt.ts";
+import { type VtCell, type VtColor, type VtLineCell, type VtStop, type VtStopCodes, type VtStyle, VtTerminal, type VtTracked, vtStopCodes } from "./ghostty-vt.ts";
 import type { InputScreen } from "./input-wait.ts";
 import type { MonitorStart } from "./monitor-subscription.ts";
 import { Osc99Assembler, type TerminalProtocolEvent } from "./terminal-protocol.ts";
@@ -623,18 +623,19 @@ class LineSubscription implements TerminalLineSubscription {
 	};
 }
 
-interface Glyph {
-	readonly chars: string;
-	readonly width: number;
+interface CachedRow extends Row {
+	readonly cells: readonly VtLineCell[];
 }
 
-interface CachedRow extends Row {
-	readonly glyphs: readonly Glyph[];
+interface CellPosition {
+	readonly row: number;
+	readonly cell: number;
 }
 
 interface PrimaryCache {
 	readonly rows: readonly CachedRow[];
 	readonly history: number;
+	readonly cursor: CellPosition;
 }
 
 type Outgoing =
@@ -643,42 +644,83 @@ type Outgoing =
 
 type StepOutput = Outgoing | { readonly kind: "desktop"; readonly title: string; readonly body: string };
 
-const PAD: Glyph = Object.freeze({ chars: "", width: 1 });
+const SPACER_HEAD: VtLineCell = Object.freeze({ kind: "spacer_head" });
+const EMPTY_CELL: VtLineCell = Object.freeze({ kind: "empty" });
 
-function cachedRow(glyphs: readonly Glyph[], wrapped: boolean): CachedRow {
-	return { text: glyphs.map((glyph) => glyph.chars === "" ? " " : glyph.chars).join(""), wrapped, glyphs };
+function cellText(cell: VtLineCell): string {
+	if (typeof cell === "string") return cell;
+	switch (cell.kind) {
+		case "wide": return cell.chars;
+		case "empty":
+		case "background":
+		case "spacer_head": return " ";
+	}
 }
 
-function reflow(rows: readonly CachedRow[], cols: number): CachedRow[] {
-	const lines: Glyph[][] = [];
+function cellWidth(cell: VtLineCell): 1 | 2 {
+	return typeof cell !== "string" && cell.kind === "wide" ? 2 : 1;
+}
+
+function isEmptyCell(cell: VtLineCell): boolean {
+	return typeof cell !== "string" && cell.kind === "empty";
+}
+
+function cachedRow(cells: readonly VtLineCell[], wrapped: boolean): CachedRow {
+	return { text: cells.map(cellText).join(""), wrapped, cells };
+}
+
+function cellAtColumn(cells: readonly VtLineCell[], column: number): number {
+	let start = 0;
+	for (let index = 0; index < cells.length; index++) {
+		start += cellWidth(cells[index]!);
+		if (start > column) return index;
+	}
+	return Math.max(0, cells.length - 1);
+}
+
+function reflow(rows: readonly CachedRow[], cursor: CellPosition, cols: number): { readonly rows: CachedRow[]; readonly cursor: CellPosition } {
+	const lines: VtLineCell[][] = [];
+	let cursorLine = -1;
+	let cursorCell = 0;
 	rows.forEach((row, index) => {
-		const last = row.glyphs.length - 1;
-		const padded = rows[index + 1]?.wrapped === true && last >= 0 && row.glyphs[last]!.chars === "";
-		const glyphs = padded ? row.glyphs.slice(0, last) : row.glyphs;
-		if (row.wrapped && lines.length > 0) lines[lines.length - 1]!.push(...glyphs);
-		else lines.push([...glyphs]);
+		const continues = row.wrapped && lines.length > 0;
+		if (!continues) lines.push([]);
+		const line = lines[lines.length - 1]!;
+		row.cells.forEach((cell, cellIndex) => {
+			if (index === cursor.row && cellIndex === cursor.cell) {
+				cursorLine = lines.length - 1;
+				cursorCell = line.length;
+			}
+			if (typeof cell === "string" || cell.kind !== "spacer_head") line.push(cell);
+		});
 	});
 	const reflowed: CachedRow[] = [];
-	for (const line of lines) {
+	let moved: CellPosition = { row: 0, cell: 0 };
+	lines.forEach((line, lineIndex) => {
 		let end = line.length;
-		while (end > 0 && line[end - 1]!.chars === "") end--;
-		let glyphs: Glyph[] = [];
+		while (end > 0 && isEmptyCell(line[end - 1]!)) end--;
+		if (lineIndex === cursorLine) end = Math.max(end, Math.min(cursorCell + 1, line.length));
+		let cells: VtLineCell[] = [];
 		let width = 0;
 		let wrapped = false;
-		for (const glyph of line.slice(0, end)) {
-			if (width + glyph.width > cols) {
-				if (width < cols) glyphs.push(PAD);
-				reflowed.push(cachedRow(glyphs, wrapped));
-				glyphs = [];
+		for (let index = 0; index < end; index++) {
+			const original = line[index]!;
+			const cell = cellWidth(original) > cols ? EMPTY_CELL : original;
+			if (width + cellWidth(cell) > cols) {
+				if (width < cols) cells.push(SPACER_HEAD);
+				reflowed.push(cachedRow(cells, wrapped));
+				cells = [];
 				width = 0;
 				wrapped = true;
 			}
-			glyphs.push(glyph);
-			width += glyph.width;
+			if (lineIndex === cursorLine && index === cursorCell) moved = { row: reflowed.length, cell: cells.length };
+			cells.push(cell);
+			width += cellWidth(cell);
 		}
-		reflowed.push(cachedRow(glyphs, wrapped));
-	}
-	return reflowed;
+		if (lineIndex === cursorLine && end <= cursorCell) moved = { row: reflowed.length, cell: cells.length };
+		reflowed.push(cachedRow(cells, wrapped));
+	});
+	return { rows: reflowed, cursor: moved };
 }
 
 function subscribe<T>(listeners: Set<T>, listener: T): () => void {
@@ -745,9 +787,10 @@ export class TerminalScreen {
 			colorScheme: () => this.colors ?? "dark",
 		});
 		try {
-			this.vt.setScrollbackLines(engineScrollback(this.history));
-			this.syncAppearance();
-			this.rethrow();
+			this.scoped(() => {
+				this.vt.setScrollbackLines(engineScrollback(this.history));
+				this.syncAppearance();
+			});
 		} catch (error) {
 			this.vt.free();
 			throw error;
@@ -774,14 +817,16 @@ export class TerminalScreen {
 
 	write(chunk: Uint8Array): void {
 		if (this.disposed || chunk.length === 0) return;
-		this.syncAppearance();
-		const cuts = this.scanner.scan(chunk, this.sampleListeners.size > 0);
-		try {
-			this.feed(chunk, cuts);
-		} catch (error) {
-			this.failures.push(error);
-		}
-		this.dispatch();
+		this.scoped(() => {
+			this.syncAppearance();
+			const cuts = this.scanner.scan(chunk, this.sampleListeners.size > 0);
+			try {
+				this.feed(chunk, cuts);
+			} catch (error) {
+				this.failures.push(error);
+			}
+			this.dispatch();
+		});
 	}
 
 	private feed(chunk: Uint8Array, cuts: readonly Cut[]): void {
@@ -821,7 +866,6 @@ export class TerminalScreen {
 			}
 		}
 		this.notifyChange();
-		this.rethrow();
 	}
 
 	private queue(event: TerminalProtocolEvent): void {
@@ -836,9 +880,16 @@ export class TerminalScreen {
 		}
 	}
 
-	private rethrow(): void {
-		const failures = this.failures;
+	private scoped(run: () => void): void {
+		const outer = this.failures;
 		this.failures = [];
+		try {
+			run();
+		} catch (error) {
+			this.failures.push(error);
+		}
+		const failures = this.failures;
+		this.failures = outer;
 		if (failures.length === 1) throw failures[0];
 		if (failures.length > 1) throw new AggregateError(failures, "terminal screen listeners failed");
 	}
@@ -863,13 +914,7 @@ export class TerminalScreen {
 		}
 		const osc = this.endedOsc;
 		this.endedOsc = undefined;
-		const protocol = osc?.number === 777 ? "osc777" : "osc9";
-		for (const entry of this.stepOutput) {
-			this.outbox.push(entry.kind === "desktop"
-				? { kind: "event", event: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined } }
-				: entry);
-		}
-		this.stepOutput = [];
+		this.takeStepOutput(osc?.number === 777 ? "osc777" : "osc9");
 		if (osc) this.handleOsc(osc);
 		if (this.resetPending) {
 			this.resetPending = false;
@@ -878,6 +923,15 @@ export class TerminalScreen {
 			for (const listener of this.resetListeners) this.guard(listener);
 		}
 		this.checkAlternate();
+	}
+
+	private takeStepOutput(protocol: "osc9" | "osc777"): void {
+		for (const entry of this.stepOutput) {
+			this.outbox.push(entry.kind === "desktop"
+				? { kind: "event", event: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined } }
+				: entry);
+		}
+		this.stepOutput = [];
 	}
 
 	private handleOsc(osc: EndedOsc): void {
@@ -927,12 +981,12 @@ export class TerminalScreen {
 		const { offset, history } = this.window();
 		const rows: CachedRow[] = [];
 		for (let line = 0; line < history + this.rows; line++) {
-			const row = this.vt.row(line + offset, this.cols);
-			rows.push(row
-				? { text: rowText(row.cells), wrapped: row.wrapped, glyphs: row.cells.filter((cell) => cell.width !== 0).map(({ chars, width }) => ({ chars, width })) }
-				: { ...EMPTY_ROW, glyphs: [] });
+			const row = this.vt.line(line + offset, this.cols);
+			rows.push(row ? cachedRow(row.cells, row.wrapped) : { ...EMPTY_ROW, cells: [] });
 		}
-		return { rows, history };
+		const cursorRow = this.vt.scrollbackRows + this.vt.cursorY - offset;
+		const cursor = { row: cursorRow, cell: cellAtColumn(rows[cursorRow]?.cells ?? [], this.vt.cursorX) };
+		return { rows, history, cursor };
 	}
 
 	private checkAlternate(): void {
@@ -972,17 +1026,24 @@ export class TerminalScreen {
 		if (this.disposed || (cols === this.cols && rows === this.rows)) return;
 		const reflows = cols !== this.cols;
 		this.vt.resize(cols, rows);
-		this.size = { cols, rows };
-		this.history = historyRows(cols, rows);
-		this.vt.setScrollbackLines(engineScrollback(this.history));
-		if (this.primary) {
-			const rowsAfter = reflows ? reflow(this.primary.rows, cols) : this.primary.rows;
-			const history = Math.max(0, rowsAfter.length - rows);
-			const dropped = Math.max(0, history - this.history);
-			this.primary = { rows: rowsAfter.slice(dropped), history: history - dropped };
-		}
-		this.notifyChange();
-		this.rethrow();
+		this.scoped(() => {
+			this.failures.push(...this.vt.takeFailures());
+			this.size = { cols, rows };
+			this.history = historyRows(cols, rows);
+			this.vt.setScrollbackLines(engineScrollback(this.history));
+			if (this.primary) {
+				const after = reflows ? reflow(this.primary.rows, this.primary.cursor, cols) : this.primary;
+				const history = Math.max(0, after.rows.length - rows);
+				const dropped = Math.max(0, history - this.history);
+				this.primary = {
+					rows: after.rows.slice(dropped),
+					history: history - dropped,
+					cursor: { row: after.cursor.row - dropped, cell: after.cursor.cell },
+				};
+			}
+			this.takeStepOutput("osc9");
+			this.dispatch();
+		});
 	}
 
 	/** Whether the program asked for application cursor keys (DECCKM); arrow keys a person types must follow it. */

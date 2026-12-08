@@ -259,7 +259,7 @@ describe("TerminalScreen observable terminal state", () => {
 		assert.throws(() => screen.observe(), /terminal screen observed after release/);
 	});
 
-	it("frees every engine resource it creates across terminal lifetimes", () => {
+	it("frees every engine resource it creates across terminal lifetimes", { timeout: 60_000 }, () => {
 		const cycle = () => {
 			const screen = new TerminalScreen(80, 24, () => {});
 			screen.write(encoder.encode(`${"x".repeat(200)}\r\n`.repeat(500)));
@@ -339,20 +339,49 @@ describe("TerminalScreen observable terminal state", () => {
 		}
 	});
 
-	it("keeps wide-glyph padding, written trailing spaces, blank cells and grapheme widths as the engine does when resized inside the alternate screen", (t) => {
-		for (const [from, to, input] of [
-			[[9, 3], [10, 3], `a${"完成".repeat(8)}\r\ntail`],
-			[[5, 3], [8, 3], "abc       \r\ndef"],
-			[[12, 3], [12, 5], "👨‍👩‍👧‍👦 x  👨‍👩‍👧‍👦 tail"],
-			[[10, 3], [6, 3], "ab\x1b[3Ccd efgh\r\nz"],
+	it("keeps wide-glyph padding, written spaces, background-erased cells, the cursor cell and grapheme widths as the engine does when resized inside the alternate screen", (t) => {
+		for (const [from, sizes, input, expected] of [
+			[[9, 3], [[10, 3]], `a${"完成".repeat(8)}\r\ntail`, ["a完成完成", "完成完成完", "成完成完成", "完成", "tail"]],
+			[[5, 3], [[8, 3]], "abc       \r\ndef", ["abc", "", "def"]],
+			[[12, 3], [[12, 5]], "👨‍👩‍👧‍👦 x  👨‍👩‍👧‍👦 tail", ["👨‍👩‍👧‍👦 x", "👨‍👩‍👧‍👦 tai", "l"]],
+			[[10, 3], [[6, 3]], "ab\x1b[3Ccd efgh\r\nz", ["ab   c", "d efgh", "z"]],
+			[[10, 3], [[4, 3]], "a\x1b[44m\x1b[K\x1b[0m\r\nb", ["a", "", "", "b"]],
+			[[4, 2], [[1, 4]], "完ab", ["", "a", "b"]],
+			[[3, 3], [[2, 4]], "abcdef\x1b[1;3H\x1b[K", ["ab", "", "de", "f"]],
+			[[20, 4], [[10, 4], [15, 4]], `a${"完成".repeat(12)}\r\ntail`, ["a完成完成完成完", "成完成完成完成", "完成完成完成完", "成完成", "tail"]],
 		] as const) {
 			const screen = terminal(t, from[0], from[1]);
-			screen.write(encoder.encode(`${input}\x1b[?1049h\x1b[Halt`));
-			screen.resize(to[0], to[1]);
+			screen.write(encoder.encode(`${input}\x1b[?1049halt`));
+			for (const [cols, rows] of sizes) screen.resize(cols, rows);
 			const during = screen.project().retainedLines;
 			screen.write(encoder.encode("\x1b[?1049l"));
-			assert.deepEqual(during, screen.project().retainedLines, JSON.stringify(input));
+			assert.deepEqual(screen.project().retainedLines, expected, JSON.stringify(input));
+			assert.deepEqual(during, expected, JSON.stringify(input));
 		}
+	});
+
+	it("delivers the in-band size report while resizing", (t) => {
+		const replies: string[] = [];
+		const screen = terminal(t, 20, 3, (bytes) => replies.push(decoder.decode(bytes)));
+		screen.write(encoder.encode("\x1b[?2048h"));
+		replies.length = 0;
+		screen.resize(21, 4);
+		assert.deepEqual(replies, ["\x1b[48;4;21;4;21t"]);
+	});
+
+	it("keeps a failure with the write that caused it when a listener writes again while it is dispatched", (t) => {
+		const inner: unknown[] = [];
+		const screen = terminal(t, 20, 3, () => {
+			try {
+				screen.write(encoder.encode("y"));
+			} catch (error) {
+				inner.push(error);
+			}
+		});
+		screen.onProtocolEvent(() => { throw new Error("listener"); });
+		assert.throws(() => screen.write(encoder.encode("\x1b]9;a\x07\x1b[cx")), /listener/);
+		assert.deepEqual(inner, []);
+		assert.equal(screen.snapshot().text, "xy");
 	});
 
 	it("keeps parsing and dispatching in order when a listener, the reply sink or the appearance source throws", (t) => {

@@ -254,6 +254,27 @@ interface VtRow {
 	readonly wrapped: boolean;
 }
 
+export type VtLineCell =
+	| string
+	| { readonly kind: "wide"; readonly chars: string }
+	| { readonly kind: "empty" }
+	| { readonly kind: "background" }
+	| { readonly kind: "spacer_head" };
+
+const EMPTY_LINE_CELL: VtLineCell = Object.freeze({ kind: "empty" });
+const BACKGROUND_LINE_CELL: VtLineCell = Object.freeze({ kind: "background" });
+const SPACER_HEAD_LINE_CELL: VtLineCell = Object.freeze({ kind: "spacer_head" });
+
+interface VtLine {
+	readonly cells: readonly VtLineCell[];
+	readonly wrapped: boolean;
+}
+
+interface Registration {
+	readonly events: VtEvents;
+	failures: unknown[];
+}
+
 export interface VtStop {
 	readonly start: number;
 	readonly consumed: number;
@@ -408,12 +429,11 @@ class Engine {
 	readonly exports: GhosttyExports;
 	readonly layout: Layout;
 	private readonly callbacks = new Map<CallbackName, number>();
-	private readonly terminals = new Map<number, VtEvents>();
+	private readonly terminals = new Map<number, Registration>();
 	private nextId = 1;
 	private input = 0;
 	private inputCapacity = 0;
 	private writing = false;
-	private failures: unknown[] = [];
 	readonly scratch: number;
 	readonly slot: number;
 	readonly stop: number;
@@ -497,7 +517,7 @@ class Engine {
 
 	register(events: VtEvents): number {
 		const id = this.nextId++;
-		this.terminals.set(id, events);
+		this.terminals.set(id, { events, failures: [] });
 		return id;
 	}
 
@@ -527,9 +547,11 @@ class Engine {
 		return { ptr: this.input, release: () => { this.writing = false; } };
 	}
 
-	takeFailures(): unknown[] {
-		const failures = this.failures;
-		this.failures = [];
+	takeFailures(id: number): unknown[] {
+		const registration = this.terminals.get(id);
+		if (!registration || registration.failures.length === 0) return [];
+		const failures = registration.failures;
+		registration.failures = [];
 		return failures;
 	}
 
@@ -537,13 +559,13 @@ class Engine {
 		try {
 			return this.dispatch(name, args);
 		} catch (error) {
-			this.failures.push(error);
+			this.terminals.get(args[1]!)?.failures.push(error);
 			return name === "colorScheme" ? 0 : undefined;
 		}
 	}
 
 	private dispatch(name: CallbackName, args: readonly number[]): number | undefined {
-		const events = this.terminals.get(args[1]!);
+		const events = this.terminals.get(args[1]!)?.events;
 		if (!events) return name === "colorScheme" ? 0 : undefined;
 		const layout = this.layout;
 		const view = this.view();
@@ -611,6 +633,11 @@ class Engine {
 			this.exports.ghostty_wasm_free(out, 8);
 		}
 	}
+}
+
+function throwFailures(failures: readonly unknown[]): void {
+	if (failures.length === 1) throw failures[0];
+	if (failures.length > 1) throw new AggregateError(failures, "libghostty-vt callbacks failed");
 }
 
 let shared: Engine | undefined;
@@ -717,7 +744,7 @@ export class VtTerminal {
 		const { exports, layout, stop } = this.engine;
 		const input = this.engine.inputBuffer(bytes);
 		let offset = 0;
-		let failures: unknown[] = [];
+		let failures: unknown[];
 		try {
 			drive((boundaries, end) => {
 				if (end <= offset || end > bytes.length) throw new Error(`libghostty-vt: empty write step ${offset}..${end}`);
@@ -737,15 +764,18 @@ export class VtTerminal {
 			});
 		} finally {
 			input.release();
-			failures = this.engine.takeFailures();
+			failures = this.engine.takeFailures(this.id);
 		}
-		if (failures.length === 1) throw failures[0];
-		if (failures.length > 1) throw new AggregateError(failures, "libghostty-vt callbacks failed");
+		throwFailures(failures);
 	}
 
 	resize(cols: number, rows: number): void {
 		const result = this.engine.exports.ghostty_terminal_resize(this.handle, cols, rows, 1, 1);
-		if (result !== SUCCESS) throw new Error(`libghostty-vt: resize failed (${result})`);
+		if (result !== SUCCESS) throwFailures([new Error(`libghostty-vt: resize failed (${result})`), ...this.engine.takeFailures(this.id)]);
+	}
+
+	takeFailures(): unknown[] {
+		return this.engine.takeFailures(this.id);
 	}
 
 	private getU32(data: number, size: 1 | 2 | 4): number {
@@ -813,6 +843,40 @@ export class VtTerminal {
 	wrapped(y: number): boolean {
 		if (!this.resolve(y, this.engine.layout.pointScreen)) return false;
 		return this.rowWrapped();
+	}
+
+	line(y: number, cols: number): VtLine | undefined {
+		if (!this.resolve(y, this.engine.layout.pointScreen)) return undefined;
+		const { exports, layout, ref, cell } = this.engine;
+		const wrapped = this.rowWrapped();
+		const cells: VtLineCell[] = [];
+		const word = { lo: 0, hi: 0 };
+		for (let x = 0; x < cols; x++) {
+			this.engine.view().setUint16(ref + layout.gridRef.x, x, true);
+			if (exports.ghostty_grid_ref_cell(ref, cell) !== SUCCESS) {
+				cells.push(EMPTY_LINE_CELL);
+				continue;
+			}
+			const view = this.engine.view();
+			word.lo = view.getUint32(cell, true);
+			word.hi = view.getUint32(cell + 4, true);
+			const wide = field(word, layout.cell.wide);
+			if (wide === layout.wide.spacerTail) continue;
+			if (wide === layout.wide.spacerHead) {
+				cells.push(SPACER_HEAD_LINE_CELL);
+				continue;
+			}
+			const tag = field(word, layout.cell.contentTag);
+			if (tag === layout.content.bgPalette || tag === layout.content.bgRgb) {
+				cells.push(BACKGROUND_LINE_CELL);
+				continue;
+			}
+			const codepoint = tag === layout.content.codepoint ? field(word, layout.cell.codepoint) : undefined;
+			const chars = tag === layout.content.grapheme ? this.graphemes() : codepoint ? String.fromCodePoint(codepoint) : "";
+			if (chars === "") cells.push(EMPTY_LINE_CELL);
+			else cells.push(wide === layout.wide.wide ? { kind: "wide", chars } : chars);
+		}
+		return { cells, wrapped };
 	}
 
 	private rowWrapped(): boolean {
