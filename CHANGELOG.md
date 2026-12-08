@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.19.6] - 2026-12-08
+
 ### Fixed
 
 - Non-PTY `bash` calls with explicit `pty: false` (and no `name`) now ignore passive terminal sizing/exit defaults (`cols`, `rows`, `yield_time_ms`, `on_exit: "none"`) emitted by strict-schema tool callers, while still rejecting omitted `pty` with terminal fields and `pty: false` with terminal-intent fields (`cwd`, `title`, `shell`, `on_exit: "wake"`); synced `src/omomp-shared/tool-entry.ts`.
