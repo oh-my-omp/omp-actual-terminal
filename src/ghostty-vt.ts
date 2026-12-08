@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import type { ProgramStatusKind, ProgramStatusReport, ProgramStatusState, ProgressState, SemanticPromptAction } from "./terminal-protocol.ts";
+import type { TerminalAppearance } from "./terminal-screen.ts";
 
 const WASM_URL = new URL("../vendor/ghostty-vt-small.wasm", import.meta.url);
 const SUCCESS = 0;
@@ -186,9 +187,7 @@ function trampolineModule(specs: readonly TrampolineSpec[]): Uint8Array {
 	]);
 }
 
-export type VtColorScheme = "dark" | "light";
-
-export interface VtEvents {
+interface VtEvents {
 	writePty(bytes: Uint8Array): void;
 	titleChanged(title: string): void;
 	pwdChanged(pwd: string): void;
@@ -198,7 +197,7 @@ export interface VtEvents {
 	programStatus(report: ProgramStatusReport): void;
 	semanticPrompt(action: SemanticPromptAction, exitCode: number | undefined): void;
 	renderHold(held: boolean): void;
-	colorScheme(): VtColorScheme;
+	colorScheme(): TerminalAppearance;
 }
 
 type CallbackName =
@@ -239,7 +238,7 @@ export interface VtStyle {
 
 const DEFAULT_COLOR: VtColor = Object.freeze({ kind: "default" });
 
-export const DEFAULT_STYLE: VtStyle = Object.freeze({
+const DEFAULT_STYLE: VtStyle = Object.freeze({
 	foreground: DEFAULT_COLOR, background: DEFAULT_COLOR, bold: false, dim: false, italic: false, underline: false,
 	blink: false, inverse: false, invisible: false, strikethrough: false, overline: false,
 });
@@ -250,7 +249,7 @@ export interface VtCell {
 	readonly style: VtStyle;
 }
 
-export interface VtRow {
+interface VtRow {
 	readonly cells: readonly VtCell[];
 	readonly wrapped: boolean;
 }
@@ -414,7 +413,7 @@ class Engine {
 	private input = 0;
 	private inputCapacity = 0;
 	private writing = false;
-	private failure: { readonly error: unknown } | undefined;
+	private failures: unknown[] = [];
 	readonly scratch: number;
 	readonly slot: number;
 	readonly stop: number;
@@ -528,17 +527,17 @@ class Engine {
 		return { ptr: this.input, release: () => { this.writing = false; } };
 	}
 
-	takeFailure(): { readonly error: unknown } | undefined {
-		const failure = this.failure;
-		this.failure = undefined;
-		return failure;
+	takeFailures(): unknown[] {
+		const failures = this.failures;
+		this.failures = [];
+		return failures;
 	}
 
 	private guarded(name: CallbackName, args: readonly number[]): number | undefined {
 		try {
 			return this.dispatch(name, args);
 		} catch (error) {
-			this.failure ??= { error };
+			this.failures.push(error);
 			return name === "colorScheme" ? 0 : undefined;
 		}
 	}
@@ -705,7 +704,7 @@ export class VtTerminal {
 		}
 	}
 
-	colorSchemeReport(scheme: VtColorScheme): Uint8Array {
+	colorSchemeReport(scheme: TerminalAppearance): Uint8Array {
 		const { exports, layout, scratch, written } = this.engine;
 		const result = exports.ghostty_color_scheme_report_encode(scheme === "dark" ? layout.scheme.dark : layout.scheme.light, scratch, SCRATCH_BYTES, written);
 		if (result !== SUCCESS) throw new Error(`libghostty-vt: color scheme report failed (${result})`);
@@ -718,7 +717,7 @@ export class VtTerminal {
 		const { exports, layout, stop } = this.engine;
 		const input = this.engine.inputBuffer(bytes);
 		let offset = 0;
-		let failure: { readonly error: unknown } | undefined;
+		let failures: unknown[] = [];
 		try {
 			drive((boundaries, end) => {
 				if (end <= offset || end > bytes.length) throw new Error(`libghostty-vt: empty write step ${offset}..${end}`);
@@ -738,9 +737,10 @@ export class VtTerminal {
 			});
 		} finally {
 			input.release();
-			failure = this.engine.takeFailure();
+			failures = this.engine.takeFailures();
 		}
-		if (failure) throw failure.error;
+		if (failures.length === 1) throw failures[0];
+		if (failures.length > 1) throw new AggregateError(failures, "libghostty-vt callbacks failed");
 	}
 
 	resize(cols: number, rows: number): void {

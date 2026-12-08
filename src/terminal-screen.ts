@@ -19,7 +19,6 @@ const encoder = new TextEncoder();
 const COLOR_RESET = encoder.encode("\x1b]110\x07\x1b]111\x07");
 const COLOR_RESET_AFTER_ESC = encoder.encode("\\\x1b]110\x07\x1b]111\x07\x1b");
 const OSC_NUMBER = /^(?:0|[1-9][0-9]*)$/;
-const graphemes = new Intl.Segmenter();
 const decoder = new TextDecoder();
 
 export const TERMINAL_HISTORY_CELLS = 240_000;
@@ -48,13 +47,11 @@ export interface TerminalSnapshot {
 	readonly text: string;
 }
 
-export type TerminalColor = VtColor;
-
 export interface TerminalCell {
 	readonly chars: string;
 	readonly width: 0 | 1 | 2;
-	readonly foreground: TerminalColor;
-	readonly background: TerminalColor;
+	readonly foreground: VtColor;
+	readonly background: VtColor;
 	readonly bold: boolean;
 	readonly dim: boolean;
 	readonly italic: boolean;
@@ -77,7 +74,7 @@ const PALETTE = 1 << 24;
 const RGB = 2 << 24;
 const COLOR_VALUE = 0xffffff;
 
-function unpackColor(word: number): TerminalColor {
+function unpackColor(word: number): VtColor {
 	switch (word & ~COLOR_VALUE) {
 		case PALETTE: return { kind: "palette", value: word & COLOR_VALUE };
 		case RGB: return { kind: "rgb", value: word & COLOR_VALUE };
@@ -345,13 +342,13 @@ class OscCapture {
 
 	append(bytes: Uint8Array): void {
 		if (this.overflow || bytes.length === 0) return;
-		const kept = bytes.filter((byte) => byte >= 0x20);
-		if (this.size + kept.length > OSC_CAPTURE_BYTES) {
+		if (this.size + bytes.length > OSC_CAPTURE_BYTES) {
 			this.overflow = true;
 			return;
 		}
-		this.parts.push(kept);
-		this.size += kept.length;
+		const kept = bytes.filter((byte) => byte >= 0x20);
+		if (kept.length > 0) this.parts.push(kept);
+		this.size += bytes.length;
 	}
 
 	finish(): EndedOsc | undefined {
@@ -625,8 +622,17 @@ class LineSubscription implements TerminalLineSubscription {
 	};
 }
 
+interface Glyph {
+	readonly chars: string;
+	readonly width: number;
+}
+
+interface CachedRow extends Row {
+	readonly glyphs: readonly Glyph[];
+}
+
 interface PrimaryCache {
-	readonly rows: readonly Row[];
+	readonly rows: readonly CachedRow[];
 	readonly history: number;
 }
 
@@ -636,29 +642,40 @@ type Outgoing =
 
 type StepOutput = Outgoing | { readonly kind: "desktop"; readonly title: string; readonly body: string };
 
-function reflow(rows: readonly Row[], cols: number): Row[] {
-	const lines: string[] = [];
-	for (const row of rows) {
-		if (row.wrapped && lines.length > 0) lines[lines.length - 1] += row.text;
-		else lines.push(row.text);
-	}
-	const reflowed: Row[] = [];
+const PAD: Glyph = Object.freeze({ chars: "", width: 1 });
+
+function cachedRow(glyphs: readonly Glyph[], wrapped: boolean): CachedRow {
+	return { text: glyphs.map((glyph) => glyph.chars === "" ? " " : glyph.chars).join(""), wrapped, glyphs };
+}
+
+function reflow(rows: readonly CachedRow[], cols: number): CachedRow[] {
+	const lines: Glyph[][] = [];
+	rows.forEach((row, index) => {
+		const last = row.glyphs.length - 1;
+		const padded = rows[index + 1]?.wrapped === true && last >= 0 && row.glyphs[last]!.chars === "";
+		const glyphs = padded ? row.glyphs.slice(0, last) : row.glyphs;
+		if (row.wrapped && lines.length > 0) lines[lines.length - 1]!.push(...glyphs);
+		else lines.push([...glyphs]);
+	});
+	const reflowed: CachedRow[] = [];
 	for (const line of lines) {
-		let text = "";
+		let end = line.length;
+		while (end > 0 && line[end - 1]!.chars === "") end--;
+		let glyphs: Glyph[] = [];
 		let width = 0;
 		let wrapped = false;
-		for (const { segment } of graphemes.segment(line.trimEnd())) {
-			const cells = Bun.stringWidth(segment);
-			if (width + cells > cols) {
-				reflowed.push({ text, wrapped });
-				text = "";
+		for (const glyph of line.slice(0, end)) {
+			if (width + glyph.width > cols) {
+				if (width < cols) glyphs.push(PAD);
+				reflowed.push(cachedRow(glyphs, wrapped));
+				glyphs = [];
 				width = 0;
 				wrapped = true;
 			}
-			text += segment;
-			width += cells;
+			glyphs.push(glyph);
+			width += glyph.width;
 		}
-		reflowed.push({ text, wrapped });
+		reflowed.push(cachedRow(glyphs, wrapped));
 	}
 	return reflowed;
 }
@@ -758,6 +775,15 @@ export class TerminalScreen {
 		if (this.disposed || chunk.length === 0) return;
 		this.syncAppearance();
 		const cuts = this.scanner.scan(chunk, this.sampleListeners.size > 0);
+		try {
+			this.feed(chunk, cuts);
+		} catch (error) {
+			this.failures.push(error);
+		}
+		this.dispatch();
+	}
+
+	private feed(chunk: Uint8Array, cuts: readonly Cut[]): void {
 		this.vt.feed(chunk, (step) => {
 			let position = 0;
 			const advance = (limit: number): void => {
@@ -778,6 +804,9 @@ export class TerminalScreen {
 			}
 			advance(chunk.length);
 		});
+	}
+
+	private dispatch(): void {
 		const outbox = this.outbox;
 		this.outbox = [];
 		for (const out of outbox) {
@@ -867,13 +896,17 @@ export class TerminalScreen {
 	}
 
 	private inject(bytes: Uint8Array): void {
-		this.vt.feed(bytes, (step) => {
-			let position = 0;
-			while (position < bytes.length) {
-				const stop = step(this.codes.oscEnd, bytes.length);
-				position = stop.start + stop.consumed;
-			}
-		});
+		try {
+			this.vt.feed(bytes, (step) => {
+				let position = 0;
+				while (position < bytes.length) {
+					const stop = step(this.codes.oscEnd, bytes.length);
+					position = stop.start + stop.consumed;
+				}
+			});
+		} catch (error) {
+			this.failures.push(error);
+		}
 	}
 
 	private applyCut(cut: Cut): void {
@@ -882,11 +915,23 @@ export class TerminalScreen {
 				for (const listener of this.sampleListeners) this.guard(listener);
 				return;
 			case "alternate_enter":
-				if (!this.alternate) this.primary = { rows: this.readRows("normal", 0, this.window().history + this.rows), history: this.window().history };
+				if (!this.alternate) this.primary = this.cachePrimary();
 				return;
 			case "mode_switched":
 				return;
 		}
+	}
+
+	private cachePrimary(): PrimaryCache {
+		const { offset, history } = this.window();
+		const rows: CachedRow[] = [];
+		for (let line = 0; line < history + this.rows; line++) {
+			const row = this.vt.row(line + offset, this.cols);
+			rows.push(row
+				? { text: rowText(row.cells), wrapped: row.wrapped, glyphs: row.cells.filter((cell) => cell.width !== 0).map(({ chars, width }) => ({ chars, width })) }
+				: { ...EMPTY_ROW, glyphs: [] });
+		}
+		return { rows, history };
 	}
 
 	private checkAlternate(): void {
@@ -924,12 +969,13 @@ export class TerminalScreen {
 
 	resize(cols: number, rows: number): void {
 		if (this.disposed || (cols === this.cols && rows === this.rows)) return;
+		const reflows = cols !== this.cols;
 		this.vt.resize(cols, rows);
 		this.size = { cols, rows };
 		this.history = historyRows(cols, rows);
 		this.vt.setScrollbackLines(engineScrollback(this.history));
 		if (this.primary) {
-			const rowsAfter = reflow(this.primary.rows, cols);
+			const rowsAfter = reflows ? reflow(this.primary.rows, cols) : this.primary.rows;
 			const history = Math.max(0, rowsAfter.length - rows);
 			const dropped = Math.max(0, history - this.history);
 			this.primary = { rows: rowsAfter.slice(dropped), history: history - dropped };

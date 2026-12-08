@@ -19,9 +19,9 @@ async function renderedDelta(cols: number, rows: number, before: string, after: 
 	try {
 		screen.write(encoder.encode(before));
 		screen.project();
-		assert.equal(await screen.subscribeLines(() => true, (batch) => lines.push(...batch), (source) => { handle = source; return true; }), "accepted");
+		assert.equal(screen.subscribeLines(() => true, (batch) => lines.push(...batch), (source) => { handle = source; return true; }), "accepted");
 		for (const chunk of typeof after === "string" ? [after] : after) screen.write(encoder.encode(chunk));
-		await handle!.finish();
+		handle!.finish();
 		return lines;
 	} finally {
 		handle?.cancel();
