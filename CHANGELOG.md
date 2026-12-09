@@ -15,6 +15,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 - Updated the shared copy of `context-delta.ts` to oh-my-omp/shared@488ca92.
 
+### Fixed
+
+- Kept terminals that return their exit inline out of the jobs page, `read proc://` and `wait` results
+
 ## [0.19.8] - 2026-12-08
 
 ### Changed

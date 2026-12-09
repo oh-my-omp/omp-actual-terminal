@@ -139,7 +139,9 @@ omp --no-extensions -e "$PWD/src/index.ts" --no-session
 Ask the model to start a long-running command through `bash` with
 `pty: true`, drive input with `write_stdin`, and terminate it with
 `kill_session`. Bash/write/kill must draw bash cards whose state matches the
-call's exit and the terminal's job in the tray (a non-zero exit fails both);
+call's exit and, once a call has returned the `job_id`, the terminal's job in
+the tray (a non-zero exit fails both); a call that returned the exit leaves no
+job in the tray or on the jobs page;
 in the ANSI TUI the card's first row is a head row with that state, `Bash` and
 the command. In Tern a `bash` call without `pty` must look exactly as without
 the plugin; monitor/set-on-exit/list use omp's default cards. Running
@@ -477,8 +479,10 @@ exit 0 must show the job
 completed, a non-zero exit failed and `kill_session` cancelled, each with the
 last screen above how it returned on the jobs page and the tray card, whose
 `progressText` takes that text too; cancelling the job from the jobs page must
-end the terminal as the Console's End does; and a running terminal alone must
-not keep the run awaiting background work.
+end the terminal as the Console's End does; a call that returned the
+terminal's exit must leave no job on the jobs page, in `read proc://` or in
+`wait`'s `Finished earlier:` list; and a running terminal alone must not keep
+the run awaiting background work.
 
 ### Notice delivery, monitors, input waits and lifecycle
 
