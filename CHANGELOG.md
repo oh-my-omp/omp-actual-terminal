@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the shared copy of `context-delta.ts` to oh-my-omp/shared@488ca92.
+
 ## [0.19.8] - 2026-12-08
 
 ### Changed
