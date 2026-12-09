@@ -1,17 +1,16 @@
-import type { TodoReadResult } from "./omomp-shared/todo-read.ts";
-import { fillTemplate, type JudgePromptField, type StopConfig } from "./stop-config.ts";
-import type { StopInput, StopVerdict } from "./terminal-notice.ts";
-import type { ModelFailure } from "./stop-reasons.ts";
-import type { BoundSession } from "./host-internals.ts";
-
+import type { Agent } from "@oh-my-pi/pi-agent-core";
+import type * as PiAi from "@oh-my-pi/pi-ai";
 import type * as AgentRoot from "@oh-my-pi/pi-coding-agent";
-import type * as PiUtils from "@oh-my-pi/pi-utils";
-import type * as Judgment from "@oh-my-pi/pi-coding-agent/judgment";
+import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import type * as ModelResolver from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import type * as ModelRoles from "@oh-my-pi/pi-coding-agent/config/model-roles";
-import type * as PiAi from "@oh-my-pi/pi-ai";
-import type { Agent } from "@oh-my-pi/pi-agent-core";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import type * as Judgment from "@oh-my-pi/pi-coding-agent/judgment";
+import type * as PiUtils from "@oh-my-pi/pi-utils";
+import type { BoundSession } from "./host-internals.ts";
+import type { TodoReadResult } from "./omomp-shared/todo-read.ts";
+import { fillTemplate, type JudgePromptField, type StopConfig } from "./stop-config.ts";
+import type { ModelFailure } from "./stop-reasons.ts";
+import type { StopInput, StopVerdict } from "./terminal-notice.ts";
 
 const DETECT_DEADLINE_MS = 30_000;
 
@@ -152,7 +151,10 @@ function isTextBlock(block: PiAi.AssistantMessage["content"][number]): block is 
 }
 
 function textOf(content: PiAi.AssistantMessage["content"]): string {
-	return content.filter(isTextBlock).map((block) => block.text).join("");
+	return content
+		.filter(isTextBlock)
+		.map((block) => block.text)
+		.join("");
 }
 
 export function parseLlmAnswer(text: string): "done" | "not_done" | undefined {
@@ -177,10 +179,15 @@ export function judgeChain(host: StopHost, session: DetectorSession, purpose: st
 }
 
 async function runJudge(chain: Judgment.ChainJudge, prompt: string, signal: AbortSignal): Promise<StopVerdict> {
-	const result = await chain.judge({
-		state: prompt,
-		questions: { finished: { type: "choice", instructions: JUDGE_INSTRUCTIONS, criteria: { done: DONE_CRITERION, not_done: NOT_DONE_CRITERION } } },
-	}, { signal });
+	const result = await chain.judge(
+		{
+			state: prompt,
+			questions: {
+				finished: { type: "choice", instructions: JUDGE_INSTRUCTIONS, criteria: { done: DONE_CRITERION, not_done: NOT_DONE_CRITERION } },
+			},
+		},
+		{ signal },
+	);
 	const finished = result.answers.finished;
 	if (finished.choice === "done" || finished.choice === "not_done") return { kind: finished.choice, detector: "judge" };
 	return { kind: "undecided", cause: "failed", reason: { kind: "judge_no_choice", payload: JSON.stringify(finished) } };
@@ -200,7 +207,13 @@ function smolModels(host: StopHost, session: DetectorSession): readonly ModelRes
 	return host.resolveRoleChain("smol", session.settings, pool).filter((candidate) => host.kindOf(candidate) === "online");
 }
 
-async function runLlm(host: StopHost, session: DetectorSession, models: readonly ModelResolver.RoleChainCandidate[], prompt: string, signal: AbortSignal): Promise<StopVerdict> {
+async function runLlm(
+	host: StopHost,
+	session: DetectorSession,
+	models: readonly ModelResolver.RoleChainCandidate[],
+	prompt: string,
+	signal: AbortSignal,
+): Promise<StopVerdict> {
 	const failures: ModelFailure[] = [];
 	for (const { model, thinkingLevel } of models) {
 		if (signal.aborted) return { kind: "undecided", cause: "failed", reason: { kind: "aborted" } };
@@ -215,7 +228,11 @@ async function runLlm(host: StopHost, session: DetectorSession, models: readonly
 			);
 			if (reply.stopReason === "aborted") return { kind: "undecided", cause: "failed", reason: { kind: "aborted" } };
 			if (reply.stopReason === "error") {
-				failures.push(reply.errorMessage === undefined ? { kind: "error", model: label } : { kind: "external_error", model: label, detail: reply.errorMessage });
+				failures.push(
+					reply.errorMessage === undefined
+						? { kind: "error", model: label }
+						: { kind: "external_error", model: label, detail: reply.errorMessage },
+				);
 				continue;
 			}
 			const answer = parseLlmAnswer(textOf(reply.content));
@@ -238,7 +255,11 @@ export interface StopDetectorDeps {
 export async function detectStop(deps: StopDetectorDeps, config: StopConfig, input: StopInput, signal: AbortSignal): Promise<StopVerdict> {
 	if (config.mode === "off") return { kind: "undecided", cause: "unavailable", reason: { kind: "off" } };
 	const todo = deps.readTodo();
-	const prompt = fillTemplate<JudgePromptField>(config.judgePrompt, { last_response: input.lastResponse, notices: input.notices, todo: todoText(todo) });
+	const prompt = fillTemplate<JudgePromptField>(config.judgePrompt, {
+		last_response: input.lastResponse,
+		notices: input.notices,
+		todo: todoText(todo),
+	});
 	if (config.mode === "todo") return todoVerdict(todo);
 	const session = detectorSession(deps.session());
 	if (session === undefined) return { kind: "undecided", cause: "unavailable", reason: { kind: "no_session" } };

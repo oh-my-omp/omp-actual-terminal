@@ -14,10 +14,7 @@ describe("Bun host admission", () => {
 	});
 
 	it("rejects a non-Bun runtime with an explicit host requirement", () => {
-		assert.throws(
-			() => requireBunRuntime(null),
-			/requires a Bun host with Bun\.Terminal; the current runtime is not Bun/,
-		);
+		assert.throws(() => requireBunRuntime(null), /requires a Bun host with Bun\.Terminal; the current runtime is not Bun/);
 	});
 
 	it("rejects Bun without Terminal support and names its version", () => {
@@ -50,9 +47,13 @@ describe("Bun PTY lifecycle", () => {
 		};
 		const child = spawnBunPty(runtime, spawnOptions);
 		let output = "";
-		child.onData((chunk) => { output += new TextDecoder().decode(chunk); });
+		child.onData((chunk) => {
+			output += new TextDecoder().decode(chunk);
+		});
 		let exit: [number | null, NodeJS.Signals | null, string?] | undefined;
-		child.onExit((...args) => { exit = args; });
+		child.onExit((...args) => {
+			exit = args;
+		});
 		assert.equal(output, "EARLY_DATA");
 		assert.deepEqual(exit, [0, null, undefined]);
 		assert.equal(child.processExited, true);
@@ -76,9 +77,13 @@ describe("Bun PTY lifecycle", () => {
 		};
 		const child = spawnBunPty(runtime, spawnOptions);
 		let output = "";
-		const unsubscribe = child.onData((chunk) => { output += new TextDecoder().decode(chunk); });
+		const unsubscribe = child.onData((chunk) => {
+			output += new TextDecoder().decode(chunk);
+		});
 		let exit: [number | null, NodeJS.Signals | null, string?] | undefined;
-		child.onExit((...args) => { exit = args; });
+		child.onExit((...args) => {
+			exit = args;
+		});
 		assert.equal(exit, undefined);
 		assert.ok(emitData);
 		emitData("FIRST");
@@ -86,7 +91,9 @@ describe("Bun PTY lifecycle", () => {
 		unsubscribe();
 		emitData("UNSUBSCRIBED");
 		let resubscribedOutput = "";
-		child.onData((chunk) => { resubscribedOutput += new TextDecoder().decode(chunk); });
+		child.onData((chunk) => {
+			resubscribedOutput += new TextDecoder().decode(chunk);
+		});
 		assert.equal(resubscribedOutput, "");
 		emitData("LATE_DATA");
 		assert.equal(resubscribedOutput, "LATE_DATA");

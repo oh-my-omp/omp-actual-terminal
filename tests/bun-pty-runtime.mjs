@@ -92,7 +92,6 @@ async function runRapidExitCase() {
 	assert.equal(result.processExited, true);
 }
 
-
 async function runKillCase() {
 	const script = `process.stdout.write("KILL_READY\\n"); setInterval(() => {}, 1000);`;
 	const child = spawnChild({

@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { registerTerminal, terminalRegistry } from "../src/terminal-resource.ts";
-import { initializeTerminalUrls, parseInternalUrlRouterHost, setTerminalUrlRuntime } from "../src/terminal-url.ts";
 import { TerminalScreen } from "../src/terminal-screen.ts";
+import { initializeTerminalUrls, parseInternalUrlRouterHost, setTerminalUrlRuntime } from "../src/terminal-url.ts";
 
 describe("term:// registration", () => {
 	beforeEach(() => {
@@ -17,9 +17,7 @@ describe("term:// registration", () => {
 
 	test("a host whose internal-urls module lacks InternalUrlRouter.instance fails with a requalify error", () => {
 		expect(() => parseInternalUrlRouterHost({})).toThrow("internal-urls lacks InternalUrlRouter.instance");
-		expect(() => parseInternalUrlRouterHost({ InternalUrlRouter: class {} })).toThrow(
-			"internal-urls lacks InternalUrlRouter.instance",
-		);
+		expect(() => parseInternalUrlRouterHost({ InternalUrlRouter: class {} })).toThrow("internal-urls lacks InternalUrlRouter.instance");
 	});
 
 	test("an in-process reload replaces the handler a version before the shared copy registered", async () => {
@@ -79,7 +77,7 @@ describe("term:// registration", () => {
 
 		const calls = [];
 		setTerminalUrlRuntime({
-			listSessions: () => "Active terminals (1 running, 0 exited):\n  job_id=bg_77 \"shell\" [running] url=term://bg_77",
+			listSessions: () => 'Active terminals (1 running, 0 exited):\n  job_id=bg_77 "shell" [running] url=term://bg_77',
 			resolveSessionKey: () => undefined,
 			writeStdin: async (target, content) => {
 				calls.push(["stdin", target, content]);

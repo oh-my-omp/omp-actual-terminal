@@ -9,8 +9,22 @@ const CELL_WIDTH = 8;
 const CELL_HEIGHT = 16;
 const MAX_PIXELS = 16 * 1024 * 1024;
 const ANSI_COLORS = [
-	"#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
-	"#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+	"#000000",
+	"#cd0000",
+	"#00cd00",
+	"#cdcd00",
+	"#0000ee",
+	"#cd00cd",
+	"#00cdcd",
+	"#e5e5e5",
+	"#7f7f7f",
+	"#ff0000",
+	"#00ff00",
+	"#ffff00",
+	"#5c5cff",
+	"#ff00ff",
+	"#00ffff",
+	"#ffffff",
 ] as const;
 
 function hex(value: number): string {
@@ -19,8 +33,10 @@ function hex(value: number): string {
 
 function color(value: VtColor, fallback: string): string {
 	switch (value.kind) {
-		case "default": return fallback;
-		case "rgb": return hex(value.value);
+		case "default":
+			return fallback;
+		case "rgb":
+			return hex(value.value);
 		case "palette": {
 			const index = value.value;
 			if (index < 16) return ANSI_COLORS[index]!;
@@ -29,16 +45,23 @@ function color(value: VtColor, fallback: string): string {
 				return hex(grey * 0x010101);
 			}
 			const cube = index - 16;
-			const level = (n: number): number => n === 0 ? 0 : 55 + 40 * n;
+			const level = (n: number): number => (n === 0 ? 0 : 55 + 40 * n);
 			return hex((level(Math.floor(cube / 36)) << 16) | (level(Math.floor(cube / 6) % 6) << 8) | level(cube % 6));
 		}
 	}
 }
 
 function xmlText(text: string): string {
-	return text.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "")
-		.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-		.replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+	return (
+		text
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: keeps only characters XML 1.0 allows.
+			.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "")
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;")
+			.replace(/'/g, "&apos;")
+	);
 }
 
 export function terminalSvg(projection: TerminalProjection, live: boolean): string {
@@ -64,13 +87,17 @@ export function terminalSvg(projection: TerminalProjection, live: boolean): stri
 			if (cell.chars && cell.chars !== " ") {
 				const weight = cell.bold ? ' font-weight="bold"' : "";
 				const italic = cell.italic ? ' font-style="italic"' : "";
-				glyphs.push(`<text x="${x}" y="${y + 13}" fill="${fg}"${opacity}${weight}${italic} textLength="${span}" lengthAdjust="spacingAndGlyphs">${xmlText(cell.chars)}</text>`);
+				glyphs.push(
+					`<text x="${x}" y="${y + 13}" fill="${fg}"${opacity}${weight}${italic} textLength="${span}" lengthAdjust="spacingAndGlyphs">${xmlText(cell.chars)}</text>`,
+				);
 			}
 			if (cell.underline) glyphs.push(`<path d="M${x} ${y + 15}h${span}" stroke="${fg}"${opacity}/>`);
 			if (cell.strikethrough) glyphs.push(`<path d="M${x} ${y + 8}h${span}" stroke="${fg}"${opacity}/>`);
 		}
 	}
-	const caret = live ? `<rect x="${(cursor.col - 1) * CELL_WIDTH + 0.5}" y="${(cursor.row - 1) * CELL_HEIGHT + 0.5}" width="7" height="15" fill="none" stroke="${foreground}"/>` : "";
+	const caret = live
+		? `<rect x="${(cursor.col - 1) * CELL_WIDTH + 0.5}" y="${(cursor.row - 1) * CELL_HEIGHT + 0.5}" width="7" height="15" fill="none" stroke="${foreground}"/>`
+		: "";
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="${background}"/><g>${backgrounds.join("")}</g><g font-family="monospace" font-size="14" xml:space="preserve">${glyphs.join("")}</g>${caret}</svg>`;
 }
 
@@ -79,7 +106,11 @@ export async function writeTerminalImage(projection: TerminalProjection, live: b
 	const width = projection.view.cols * CELL_WIDTH;
 	const height = projection.view.rows * CELL_HEIGHT;
 	const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)));
-	const png = await rasterizeSvg(new TextEncoder().encode(terminalSvg(projection, live)), Math.floor(width * scale), Math.floor(height * scale));
+	const png = await rasterizeSvg(
+		new TextEncoder().encode(terminalSvg(projection, live)),
+		Math.floor(width * scale),
+		Math.floor(height * scale),
+	);
 	const directory = await mkdtemp(join(tmpdir(), "omp-terminal-image-"));
 	const path = join(directory, "screen.png");
 	try {

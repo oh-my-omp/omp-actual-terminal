@@ -1,47 +1,36 @@
-import type { FinalScreenOutput } from "../src/collect.ts";
-import { TerminalGrid } from "../src/terminal-screen.ts";
-
-
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, it } from "node:test";
-import type {
-	AgentToolResult,
-	ExtensionAPI,
-	ToolDefinition,
-} from "@oh-my-pi/pi-coding-agent";
+import { fileURLToPath } from "node:url";
+import { Type } from "@oh-my-pi/omptype/typebox";
+import type { AgentToolResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { DEFAULT_MAX_LINES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { Type } from "@oh-my-pi/omptype/typebox";
-import { isUiNode, setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
 import type { JSXNode, UiNode } from "@oh-my-pi/pi-tui";
-
+import { isUiNode, setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
+import type { FinalScreenOutput } from "../src/collect.ts";
+import { stubExtensionApi } from "../src/omomp-shared/host-stub.ts";
 import {
+	type ActivatedExtension,
 	bashToolHooks,
 	killShellArgs,
 	parseResultView,
 	presentOnOmp,
 	toShellResult,
-	type ActivatedExtension,
 	withHostPresentation,
 	writeStdinShellArgs,
 } from "../src/omp-presentation.ts";
 import { SessionStore } from "../src/session-store.ts";
+import { TerminalGrid } from "../src/terminal-screen.ts";
 import {
+	type FinalizeKillInput,
+	type FinalizeProcessInput,
 	finalizeKillResult,
 	finalizeProcessResult,
+	type ProcessResultDetails,
 	renderKillResultText,
 	renderProcessResultText,
 	truncationMarker,
-	type FinalizeKillInput,
-	type FinalizeProcessInput,
-	type ProcessResultDetails,
 } from "../src/tool-result.ts";
-
 
 function finalScreen(text: string): FinalScreenOutput {
 	const lines = text.split("\n");
@@ -50,11 +39,14 @@ function finalScreen(text: string): FinalScreenOutput {
 		terminalUrl: "term://test",
 		projection: {
 			view: { screen: "normal", cols: 120, rows: lines.length, cursor: { row: 1, col: 1 } },
-			retainedLines: lines, screenLines: lines, grid: new TerminalGrid(0, 0, new Uint32Array(0), []), appearance: "dark", historyMayBeTruncated: false,
+			retainedLines: lines,
+			screenLines: lines,
+			grid: new TerminalGrid(0, 0, new Uint32Array(0), []),
+			appearance: "dark",
+			historyMayBeTruncated: false,
 		},
 	};
 }
-
 
 const exitedDetails: ProcessResultDetails = {
 	chunk_id: "86445f",
@@ -101,11 +93,14 @@ const killInput: FinalizeKillInput = {
 };
 
 function processView(details: ProcessResultDetails) {
-	return parseResultView({
-		details,
-		content: [{ type: "text", text: renderProcessResultText(details) }],
-		isError: false,
-	}, false);
+	return parseResultView(
+		{
+			details,
+			content: [{ type: "text", text: renderProcessResultText(details) }],
+			isError: false,
+		},
+		false,
+	);
 }
 
 const noisyOutput = Array.from({ length: DEFAULT_MAX_LINES + 1000 }, (_, index) => `line-${index + 1}`).join("\n");
@@ -190,13 +185,15 @@ describe("omp shell result presentation", () => {
 		const total = DEFAULT_MAX_LINES + 1000;
 		assert.equal(marker, `[Showing lines 1001-${total} of ${total}. Full output: ${details.log_path}]`);
 		const result = toShellResult(processView(details));
+		assert.ok(result.content[0]);
 		assert.equal(result.content[0].text, `${details.output.replace(/\n+$/, "")}\n\n${marker}`);
 		assert.equal(result.content[0].text.split("\n").at(-1), marker);
 		assert.equal(result.isError, false);
 	});
 
 	it("shows a nonexistent-workdir failure and marks it as an error", () => {
-		const failure = "process error: ENOENT: no such file or directory, posix_spawn 'bash' (check shell binary and workdir: /definitely/not/a/real/dir)";
+		const failure =
+			"process error: ENOENT: no such file or directory, posix_spawn 'bash' (check shell binary and workdir: /definitely/not/a/real/dir)";
 		const details: ProcessResultDetails = {
 			...exitedDetails,
 			output: "",
@@ -263,11 +260,14 @@ describe("omp shell result presentation", () => {
 
 	for (const isError of [false, undefined]) {
 		it(`marks no-such-session kill as an error with outer isError=${isError}`, () => {
-			const view = parseResultView({
-				details: { operation: "kill_session", status: "kill_failed", running: false, job_id: "bg_9", found: false },
-				content: [{ type: "text", text: "No such terminal: bg_9" }],
-				isError,
-			}, false);
+			const view = parseResultView(
+				{
+					details: { operation: "kill_session", status: "kill_failed", running: false, job_id: "bg_9", found: false },
+					content: [{ type: "text", text: "No such terminal: bg_9" }],
+					isError,
+				},
+				false,
+			);
 			assert.deepEqual(view, { kind: "message", text: "No such terminal: bg_9", isError: true });
 			assert.deepEqual(toShellResult(view), {
 				content: [{ type: "text", text: "No such terminal: bg_9" }],
@@ -278,11 +278,14 @@ describe("omp shell result presentation", () => {
 	}
 
 	it("preserves thrown-error text and error status without details", () => {
-		const view = parseResultView({
-			details: undefined,
-			content: [{ type: "text", text: "unknown job_id: bg_999999" }],
-			isError: true,
-		}, false);
+		const view = parseResultView(
+			{
+				details: undefined,
+				content: [{ type: "text", text: "unknown job_id: bg_999999" }],
+				isError: true,
+			},
+			false,
+		);
 		assert.deepEqual(view, { kind: "message", text: "unknown job_id: bg_999999", isError: true });
 		assert.deepEqual(toShellResult(view), {
 			content: [{ type: "text", text: "unknown job_id: bg_999999" }],
@@ -298,34 +301,38 @@ describe("omp shell result presentation", () => {
 			failure_message: "\x1b[31mbad\x1b[0m\x1b]0;unsafe title\x1b\\ workdir",
 		};
 		const result = toShellResult(processView(details));
+		assert.ok(result.content[0]);
 		assert.equal(result.content[0].text, "red\n\n[failure: bad workdir]");
-		assert.doesNotMatch(result.content[0].text, /[\u001b\u0007\u009b\u009d]/);
+		for (const control of "\u001b\u0007\u009b\u009d") assert.equal(result.content[0].text.includes(control), false);
 		assert.equal(result.isError, true);
 	});
 
 	for (const scenario of ["signal", "failure", "escalated kill", "failed kill"] as const) {
 		it(`keeps recovery marker last when truncated output also has a ${scenario} notice`, () => {
 			const collected = finalScreen(noisyOutput);
-			const details = scenario === "signal" || scenario === "failure"
-				? finalizeProcessResult({
-					...processInput,
-					collected,
-					exitCode: undefined,
-					signal: scenario === "signal" ? "SIGTERM" : null,
-					failure: scenario === "failure" ? "process error" : null,
-				})
-				: finalizeKillResult({
-					...killInput,
-					collected,
-					escalated: true,
-					killed: scenario === "escalated kill",
-					signal: scenario === "escalated kill" ? "SIGKILL" : null,
-					failure: scenario === "failed kill" ? "process still running" : null,
-				});
+			const details =
+				scenario === "signal" || scenario === "failure"
+					? finalizeProcessResult({
+							...processInput,
+							collected,
+							exitCode: undefined,
+							signal: scenario === "signal" ? "SIGTERM" : null,
+							failure: scenario === "failure" ? "process error" : null,
+						})
+					: finalizeKillResult({
+							...killInput,
+							collected,
+							escalated: true,
+							killed: scenario === "escalated kill",
+							signal: scenario === "escalated kill" ? "SIGKILL" : null,
+							failure: scenario === "failed kill" ? "process still running" : null,
+						});
 			const marker = truncationMarker(details.truncation, details.log_path);
 			assert.equal(details.truncation?.truncated, true);
 			assert.ok(marker);
-			const text = toShellResult(parseResultView({ details, content: [] }, false)).content[0].text;
+			const [first] = toShellResult(parseResultView({ details, content: [] }, false)).content;
+			assert.ok(first);
+			const { text } = first;
 			assert.equal(text.split("\n").at(-1), marker);
 			assert.ok(text.startsWith(`${details.output.replace(/\n+$/, "")}\n\n`), "notices must follow a blank line");
 		});
@@ -362,17 +369,6 @@ function childOf(node: UiNode, kind: string): UiNode {
 
 function propsOf(node: UiNode): Record<string, unknown> {
 	return { ...node.props() };
-}
-
-function textOf(node: UiNode): string {
-	const props = propsOf(node);
-	if (typeof props.text === "string") return props.text;
-	const spans: unknown = props.spans;
-	if (!Array.isArray(spans)) return "";
-	const list: readonly unknown[] = spans;
-	return list
-		.map((span) => (typeof span === "object" && span !== null && "t" in span && typeof span.t === "string" ? span.t : ""))
-		.join("");
 }
 
 function spanTokens(node: UiNode): ReadonlyArray<{ readonly t: string; readonly s?: string }> {
@@ -423,14 +419,22 @@ describe("omp shell card hooks", () => {
 	const bash = bashToolHooks(() => "Bash");
 
 	it("draws a head row in the terminal: error glyph, strong label, muted command summary, then output and footer", () => {
-		const card = cardNode(bash.renderResult(exitedPty(3, "hello-from-pty\n"), collapsed, undefined, {
-			command: "printf hello-from-pty; exit 3",
-			pty: true,
-		}));
+		const card = cardNode(
+			bash.renderResult(exitedPty(3, "hello-from-pty\n"), collapsed, undefined, {
+				command: "printf hello-from-pty; exit 3",
+				pty: true,
+			}),
+		);
 		assert.deepEqual(kinds(card), ["row", "ansi", "text"]);
 		const head = headOf(card);
 		assert.deepEqual(glyphOf(head), { kind: "icon", name: "status.error", tone: "error" });
-		assert.deepEqual(head.children().slice(1).map((child) => spanTokens(child).map((span) => span.s)), [["strong"], ["muted"]]);
+		assert.deepEqual(
+			head
+				.children()
+				.slice(1)
+				.map((child) => spanTokens(child).map((span) => span.s)),
+			[["strong"], ["muted"]],
+		);
 		assert.equal(propsOf(head.children()[2]!).truncate, "end");
 		assert.equal(propsOf(childOf(card, "ansi")).text, "hello-from-pty");
 		assert.equal(spanTokens(lastText(card))[0]?.s, "error");
@@ -445,12 +449,14 @@ describe("omp shell card hooks", () => {
 	it("spins the head glyph while the call runs and keeps the head row in the streamed card", () => {
 		const call = cardNode(bash.renderCall({ command: "sleep 9", pty: true }, collapsed));
 		assert.equal(glyphOf(headOf(call))?.kind, "spinner");
-		const streaming = cardNode(bash.renderResult(
-			{ details: { operation: "bash", job_id: "bg_1", running: true, output: "tick\n" }, content: [] },
-			{ expanded: false, isPartial: true },
-			undefined,
-			{ command: "sleep 9", pty: true },
-		));
+		const streaming = cardNode(
+			bash.renderResult(
+				{ details: { operation: "bash", job_id: "bg_1", running: true, output: "tick\n" }, content: [] },
+				{ expanded: false, isPartial: true },
+				undefined,
+				{ command: "sleep 9", pty: true },
+			),
+		);
 		assert.equal(glyphOf(headOf(streaming))?.kind, "spinner");
 		assert.deepEqual(kinds(streaming), ["row", "ansi", "text"]);
 	});
@@ -509,12 +515,19 @@ describe("host presentation activation", () => {
 		label: "Exec",
 		description: "Test registration",
 		parameters,
-		execute: async () => { throw new Error("This registration test must not execute a tool"); },
+		execute: async () => {
+			throw new Error("This registration test must not execute a tool");
+		},
 	};
 
 	it("rejects a non-omp host at factory invocation without activating or registering tools", () => {
-		const registered: Array<typeof definition> = [];
-		const api = { registerTool: (tool: typeof definition) => registered.push(tool) } as unknown as ExtensionAPI;
+		let registrations = 0;
+		const api = stubExtensionApi({
+			registerTool: () => {
+				registrations++;
+			},
+		});
+		Reflect.deleteProperty(api, "arktype");
 		let activations = 0;
 		const factory = withHostPresentation((host): ActivatedExtension => {
 			activations++;
@@ -526,99 +539,12 @@ describe("host presentation activation", () => {
 			message: /^omp-actual-terminal only supports omp \(oh-my-pi\).*current host is not omp/,
 		});
 		assert.equal(activations, 0);
-		assert.deepEqual(registered, []);
-	});
-
-	it("rejects an omp-shaped Node host before loading modules or registering tools", (t) => {
-		const temporary = mkdtempSync(join(tmpdir(), "omp-bun-admission-"));
-		t.after(() => rmSync(temporary, { recursive: true, force: true }));
-		const root = fileURLToPath(new URL("../", import.meta.url));
-		const compiled = join(temporary, "plugin.mjs");
-		const build = spawnSync(process.execPath, [
-			"build", fileURLToPath(new URL("../src/index.ts", import.meta.url)),
-			"--target=node", "--packages=external", "--outfile", compiled,
-		], { cwd: root, encoding: "utf8" });
-		assert.equal(build.status, 0, `${build.stdout}\n${build.stderr}`);
-		// --packages=external keeps the bundle's package imports external, but
-		// Node cannot load them: the @oh-my-pi packages ship TypeScript
-		// source. Stage a temporary
-		// node_modules mirroring the specifiers the bundle actually imports so
-		// Node reaches the factory's Bun guard; the guard throws before any of
-		// these exports is invoked, so a universal stub export is sufficient.
-		const writeStubModules = (modules: string): void => {
-			const bundle = readFileSync(compiled, "utf8");
-			const specifiers = new Map<string, Set<string>>();
-			for (const match of bundle.matchAll(/^(?:import|export)\s+[^"']*?from\s*["']([^"']+)["']/gm)) {
-				const specifier = match[1];
-				if (specifier.startsWith("node:")) continue;
-				const names = specifiers.get(specifier) ?? new Set<string>();
-				const clause = match[0].slice(0, match[0].lastIndexOf("from"));
-				const namespace = /\*\s+as\s+(\w+)/.exec(clause);
-				if (namespace) {
-					for (const use of bundle.matchAll(new RegExp(`\\b${namespace[1]}\\.(\\w+)`, "g"))) names.add(use[1]);
-				}
-				const named = /\{([\s\S]*)\}/.exec(clause);
-				if (named) {
-					for (const part of named[1].split(",")) {
-						const member = part.trim().replace(/^type\s+/, "");
-						if (!member) continue;
-						const name = /\bas\s+(\w+)\s*$/.exec(member)?.[1] ?? member;
-						if (name !== "default") names.add(name);
-					}
-				}
-				specifiers.set(specifier, names);
-			}
-			const stubSource = "const base = function () {};\n" +
-				"const stub = new Proxy(base, {\n" +
-				"\tget: (target, prop) => prop === Symbol.toPrimitive ? () => 0 : prop === \"then\" ? undefined : stub,\n" +
-				"\tapply: () => stub,\n" +
-				"\tconstruct: () => stub,\n" +
-				"});\nexport default stub;\n";
-			const packages = new Map<string, Map<string, string>>();
-			for (const [specifier, names] of specifiers) {
-				const segments = specifier.split("/");
-				const packageName = specifier.startsWith("@") ? segments.slice(0, 2).join("/") : (segments[0] ?? specifier);
-				const subpath = specifier.startsWith("@") ? segments.slice(2).join("/") : segments.slice(1).join("/");
-				const file = subpath === "" ? "index.mjs" : `${subpath}.mjs`;
-				const target = join(modules, packageName, file);
-				mkdirSync(dirname(target), { recursive: true });
-				writeFileSync(target, stubSource + [...names].map((name) => `export const ${name} = stub;`).join("\n") + "\n");
-				const exportsMap = packages.get(packageName) ?? new Map<string, string>();
-				exportsMap.set(subpath === "" ? "." : `./${subpath}`, `./${file}`);
-				packages.set(packageName, exportsMap);
-			}
-			for (const [packageName, exportsMap] of packages) {
-				writeFileSync(join(modules, packageName, "package.json"), JSON.stringify({
-					name: packageName,
-					type: "module",
-					exports: Object.fromEntries(exportsMap),
-				}));
-			}
-		};
-		const modules = join(dirname(compiled), "node_modules");
-		writeStubModules(modules);
-		const result = spawnSync("node", ["--input-type=module", "--eval", `
-			import assert from "node:assert/strict";
-			import factory from ${JSON.stringify(pathToFileURL(compiled).href)};
-			let registrations = 0;
-			assert.throws(
-				() => factory({ arktype: {}, registerTool() { registrations++; } }),
-				/requires a Bun host with Bun\\.Terminal; the current runtime is not Bun/,
-			);
-			assert.equal(registrations, 0);
-			console.log("NODE_HOST_REJECTED");
-		`], { encoding: "utf8" });
-		assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-		assert.match(result.stdout, /NODE_HOST_REJECTED/);
+		assert.equal(registrations, 0);
 	});
 
 	it("preserves tool definition getters during registerTool and loads extensions without Settings.init()", async () => {
-		const registered: Array<ToolDefinition<typeof parameters, ProcessResultDetails>> = [];
-		const host = {
-			registerTool: (tool: ToolDefinition<typeof parameters, ProcessResultDetails>) => {
-				registered.push(tool);
-			},
-		} as unknown as ExtensionAPI;
+		const registered: Pick<ToolDefinition, "description" | "parameters">[] = [];
+		const host = stubExtensionApi({ registerTool: (tool) => registered.push(tool) });
 		const presented = await presentOnOmp(host);
 		let descriptionGets = 0;
 		let parameterGets = 0;
@@ -639,6 +565,7 @@ describe("host presentation activation", () => {
 		};
 		presented.registerTool(lazyDefinition);
 		assert.equal(registered.length, 1);
+		assert.ok(registered[0]);
 		assert.equal(descriptionGets, 0);
 		assert.equal(parameterGets, 0);
 		assert.equal(typeof Object.getOwnPropertyDescriptor(registered[0], "description")?.get, "function");

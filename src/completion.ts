@@ -1,9 +1,19 @@
-import { type MonitorAttachment, MonitorError, MonitorSubscription, parseMonitorCondition, parseRemindAfter, type MonitorEndReason, type MonitorSession, type MonitorStatus } from "./monitor-subscription.ts";
+import {
+	type MonitorAttachment,
+	type MonitorEndReason,
+	MonitorError,
+	type MonitorSession,
+	type MonitorStatus,
+	MonitorSubscription,
+	parseMonitorCondition,
+	parseRemindAfter,
+} from "./monitor-subscription.ts";
 import type { ScreenJudge } from "./screen-judge.ts";
 import type { NoticeAlert, NoticeDispatcher, TerminalNotice } from "./terminal-notice.ts";
 
-
 export type OnExitPolicy = "none" | "wake";
+
+export type OnExitStatus = "disarmed" | "already_none" | "armed" | "already_armed" | "too_late";
 
 export interface CompletionSessionLike {
 	readonly id: string;
@@ -48,7 +58,6 @@ interface CompletionRecord {
 	unsubscribeExit: () => void;
 }
 
-
 export interface CompletionCoordinatorOptions {
 	notices: NoticeDispatcher;
 	judge?: () => ScreenJudge | undefined;
@@ -69,7 +78,7 @@ export interface MonitorOptions {
 const DEFAULT_DEBOUNCE_MS = 250;
 
 export function sanitizeMeta(raw: string): string {
-	// eslint-disable-next-line no-control-regex
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: strips C0 and C1 controls from notice metadata.
 	return raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 }
 
@@ -101,10 +110,16 @@ export class CompletionCoordinator {
 		return this.records.size;
 	}
 
-	async startMonitor(session: MonitorSession, options: MonitorOptions = {}, signal?: AbortSignal, attachment: MonitorAttachment = { kind: "live" }): Promise<MonitorStatus> {
+	async startMonitor(
+		session: MonitorSession,
+		options: MonitorOptions = {},
+		signal?: AbortSignal,
+		attachment: MonitorAttachment = { kind: "live" },
+	): Promise<MonitorStatus> {
 		const condition = parseMonitorCondition(options);
 		const maximum = options.maxReturns ?? 10;
-		if (!Number.isSafeInteger(maximum) || maximum < 1) throw new MonitorError("invalid_max_returns", "max_returns must be a positive safe integer");
+		if (!Number.isSafeInteger(maximum) || maximum < 1)
+			throw new MonitorError("invalid_max_returns", "max_returns must be a positive safe integer");
 		const remindAfterMs = parseRemindAfter(options.remindAfterMs);
 		const judge = this.opts.judge ?? (() => undefined);
 		if (condition.kind === "judge" && judge()?.available() !== true) {
@@ -113,8 +128,15 @@ export class CompletionCoordinator {
 		const notices = this.opts.notices;
 		const send = (notice: TerminalNotice, isCurrent: () => boolean) => notices.submit(notice, isCurrent);
 		const scope = this.monitors;
-		const current = (subscription: MonitorSubscription): boolean => !this.stopped && this.monitors === scope && scope.get(session.id) === subscription;
-		const subscription = new MonitorSubscription(session, condition, maximum, remindAfterMs, judge, send,
+		const current = (subscription: MonitorSubscription): boolean =>
+			!this.stopped && this.monitors === scope && scope.get(session.id) === subscription;
+		const subscription = new MonitorSubscription(
+			session,
+			condition,
+			maximum,
+			remindAfterMs,
+			judge,
+			send,
 			(sub, completed) => {
 				if (!current(sub)) return;
 				if (completed) {
@@ -126,20 +148,27 @@ export class CompletionCoordinator {
 				this.scheduleFlush();
 			},
 			current,
-			attachment);
-		const result = await session.subscribeMonitor(subscription, (handle) => {
-			if (this.stopped || this.monitors !== scope || signal?.aborted) return false;
-			subscription.attach(handle);
-			const old = scope.get(session.id);
-			scope.set(session.id, subscription);
-			old?.cancel();
-			subscription.begin();
-			return true;
-		}, signal);
+			attachment,
+		);
+		const result = await session.subscribeMonitor(
+			subscription,
+			(handle) => {
+				if (this.stopped || this.monitors !== scope || signal?.aborted) return false;
+				subscription.attach(handle);
+				const old = scope.get(session.id);
+				scope.set(session.id, subscription);
+				old?.cancel();
+				subscription.begin();
+				return true;
+			},
+			signal,
+		);
 		if (result !== "accepted") {
 			subscription.cancel();
-			throw new MonitorError(result === "not_running" ? "job_not_running" : "monitor_cancelled",
-				result === "not_running" ? "terminal is no longer running" : "monitor establishment was cancelled");
+			throw new MonitorError(
+				result === "not_running" ? "job_not_running" : "monitor_cancelled",
+				result === "not_running" ? "terminal is no longer running" : "monitor establishment was cancelled",
+			);
 		}
 		if (signal?.aborted) {
 			if (current(subscription)) {
@@ -152,7 +181,9 @@ export class CompletionCoordinator {
 		return subscription.status();
 	}
 
-	monitorStatus(jobId: string): MonitorStatus | undefined { return this.monitors.get(jobId)?.status(); }
+	monitorStatus(jobId: string): MonitorStatus | undefined {
+		return this.monitors.get(jobId)?.status();
+	}
 
 	detachMonitor(jobId: string): void {
 		this.monitors.get(jobId)?.detach();
@@ -208,11 +239,7 @@ export class CompletionCoordinator {
 	/**
 	 * Disarm cannot recall a follow-up that `send` has already handed to pi.
 	 */
-	setOnExit(
-		jobId: string,
-		policy: OnExitPolicy,
-		session?: CompletionSessionLike | null,
-	): "disarmed" | "already_none" | "armed" | "already_armed" | "too_late" {
+	setOnExit(jobId: string, policy: OnExitPolicy, session?: CompletionSessionLike | null): OnExitStatus {
 		if (this.stopped) return policy === "wake" ? "too_late" : "already_none";
 		const existing = this.records.get(jobId);
 
@@ -253,7 +280,6 @@ export class CompletionCoordinator {
 		};
 		this.scheduleFlush();
 	}
-
 
 	beginObservation(jobId: string, toolCallId: string): void {
 		this.records.get(jobId)?.observers.add(toolCallId);
@@ -302,7 +328,6 @@ export class CompletionCoordinator {
 		if (!r) return;
 		this.commitObserved(r);
 	}
-
 
 	/** Suppress the wake BEFORE signaling the process on an explicit kill. */
 	suppress(jobId: string): void {
@@ -360,7 +385,6 @@ export class CompletionCoordinator {
 		this.records.delete(record.jobId);
 	}
 
-
 	private scheduleFlush(): void {
 		if (this.stopped) return;
 		if (this.debounceHandle !== undefined) return;
@@ -393,20 +417,33 @@ export class CompletionCoordinator {
 		// Reserve BEFORE submitting so a re-entrant flush cannot double-submit.
 		record.wakeQueued = true;
 		const live = () => !this.stopped && this.records.get(record.jobId) === record && !record.observed && !record.suppressed;
-		void this.opts.notices.submit({
-			identity: { jobId: s.jobId, title: s.title, terminalUrl: s.terminalUrl, logPath: s.logPath },
-			body: { kind: "exit_wake", command: s.command, cwd: s.cwd, elapsedMs: s.elapsedMs, exitCode: s.exitCode, signal: s.signal, failure: s.failureMessage },
-		}, live).then((outcome) => {
-			if (this.records.get(record.jobId) !== record) return;
-			switch (outcome) {
-				case "delivered":
-				case "withheld":
-					this.resolveRecord(record);
-					break;
-				case "dropped":
-					record.wakeQueued = false;
-					break;
-			}
-		});
+		void this.opts.notices
+			.submit(
+				{
+					identity: { jobId: s.jobId, title: s.title, terminalUrl: s.terminalUrl, logPath: s.logPath },
+					body: {
+						kind: "exit_wake",
+						command: s.command,
+						cwd: s.cwd,
+						elapsedMs: s.elapsedMs,
+						exitCode: s.exitCode,
+						signal: s.signal,
+						failure: s.failureMessage,
+					},
+				},
+				live,
+			)
+			.then((outcome) => {
+				if (this.records.get(record.jobId) !== record) return;
+				switch (outcome) {
+					case "delivered":
+					case "withheld":
+						this.resolveRecord(record);
+						break;
+					case "dropped":
+						record.wakeQueued = false;
+						break;
+				}
+			});
 	}
 }

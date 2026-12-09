@@ -13,16 +13,18 @@ interface TerminalRegistry {
 
 const registrySymbol = Symbol.for("omp-actual-terminal.terminal-resources");
 const processGlobal = globalThis as typeof globalThis & { [registrySymbol]?: TerminalRegistry };
-export const terminalRegistry: TerminalRegistry = processGlobal[registrySymbol] ??= {
-	resources: new Map(),
-};
+processGlobal[registrySymbol] ??= { resources: new Map() };
+export const terminalRegistry: TerminalRegistry = processGlobal[registrySymbol];
 
 export function setTerminalIdResolver(resolver: ((jobId: string) => string | undefined) | undefined): void {
 	terminalRegistry.resolveKeyById = resolver;
 }
 
 export class TerminalResourceError extends Error {
-	constructor(readonly code: "unknown_terminal" | "invalid_terminal_target" | "terminal_page_out_of_range", message: string) {
+	constructor(
+		readonly code: "unknown_terminal" | "invalid_terminal_target" | "terminal_page_out_of_range",
+		message: string,
+	) {
 		super(`${code}: ${message}`);
 		this.name = "TerminalResourceError";
 	}
@@ -50,7 +52,9 @@ export function noteTerminalRead(idOrKey: string): void {
 	try {
 		const key = resolveTerminalKey(idOrKey);
 		terminalRegistry.resources.get(key)?.onRead?.();
-	} catch { /* the owner's bookkeeping must not fail a read */ }
+	} catch {
+		/* the owner's bookkeeping must not fail a read */
+	}
 }
 
 export function detachTerminalReader(key: string): void {
@@ -68,8 +72,10 @@ export function getTerminalResource(idOrKey: string): TerminalResource {
 export function readTerminal(idOrKey: string): TerminalProjection {
 	const resource = getTerminalResource(idOrKey);
 	switch (resource.kind) {
-		case "live": return resource.screen.project();
-		case "frozen": return resource.projection;
+		case "live":
+			return resource.screen.project();
+		case "frozen":
+			return resource.projection;
 	}
 }
 
@@ -106,15 +112,19 @@ export function parseTerminalTarget(path: string): TerminalReadTarget {
 
 function visibleLines(projection: TerminalProjection): readonly string[] {
 	switch (projection.view.screen) {
-		case "normal": return projection.retainedLines;
-		case "alternate": return projection.screenLines;
+		case "normal":
+			return projection.retainedLines;
+		case "alternate":
+			return projection.screenLines;
 	}
 }
 
 export function terminalText(projection: TerminalProjection, target: TerminalReadTarget): string {
 	switch (target.kind) {
-		case "retained": return visibleLines(projection).join("\n");
-		case "screen": return projection.screenLines.join("\n");
+		case "retained":
+			return visibleLines(projection).join("\n");
+		case "screen":
+			return projection.screenLines.join("\n");
 		case "page": {
 			const lines = visibleLines(projection);
 			const totalPages = Math.max(1, Math.ceil(lines.length / projection.view.rows));

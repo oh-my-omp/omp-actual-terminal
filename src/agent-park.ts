@@ -1,4 +1,10 @@
-import { type AgentLifecycleApi, type AgentRef, type AgentRegistryApi, importAgentLifecycle, importAgentRegistry } from "./host-internals.ts";
+import {
+	type AgentLifecycleApi,
+	type AgentRef,
+	type AgentRegistryApi,
+	importAgentLifecycle,
+	importAgentRegistry,
+} from "./host-internals.ts";
 
 /**
  * One agent generation, as the registry mints it. The lifecycle compares an expected ref by
@@ -130,5 +136,6 @@ const registrySymbol = Symbol.for("omp-actual-terminal.parked-runtimes");
 const processGlobal = globalThis as typeof globalThis & { [registrySymbol]?: ParkedRuntimes<ParkedRuntime> };
 
 export function parkedRuntimes<T extends ParkedRuntime>(): ParkedRuntimes<T> {
-	return (processGlobal[registrySymbol] ??= new ParkedRuntimes()) as ParkedRuntimes<T>;
+	processGlobal[registrySymbol] ??= new ParkedRuntimes();
+	return processGlobal[registrySymbol] as ParkedRuntimes<T>;
 }

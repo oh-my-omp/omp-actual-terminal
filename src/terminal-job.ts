@@ -83,31 +83,35 @@ export class TerminalJob {
 		const ended = Promise.withResolvers<JobEnd>();
 		let job: TerminalJob | undefined;
 		let report: ReportProgress | undefined;
-		const id = host.manager.register("bash", spec.label, async ({ signal, reportProgress }) => {
-			report = (text) => reportProgress(text);
-			const onAbort = (): void => {
-				// The plugin's own cancel already ends the terminal its own way.
-				if (job?.state.kind !== "running") return;
-				job.cancel();
-				spec.cancelled();
-			};
-			if (signal.aborted) onAbort();
-			else signal.addEventListener("abort", onAbort, { once: true });
-			const end = await ended.promise;
-			// Once settled, the jobs page shows this text: the last screen and how the terminal returned. The
-			// tray shows a job's progress ahead of its result, so the progress becomes the same text.
-			const screen = progressText(spec.status(), screenText(spec.screen()));
-			const text = end.kind === "completed"
-				? withScreen(screen, "returned normally")
-				: withScreen(screen, `returned abnormally (${end.reason})`);
-			await reportProgress(text);
-			if (end.kind === "failed") throw new Error(text);
-			return text;
-		}, {
-			ownerId: host.ownerId,
-			process: { command: spec.command, cwd: spec.cwd, pids: spec.pids },
-			foreground: true,
-		});
+		const id = host.manager.register(
+			"bash",
+			spec.label,
+			async ({ signal, reportProgress }) => {
+				report = (text) => reportProgress(text);
+				const onAbort = (): void => {
+					// The plugin's own cancel already ends the terminal its own way.
+					if (job?.state.kind !== "running") return;
+					job.cancel();
+					spec.cancelled();
+				};
+				if (signal.aborted) onAbort();
+				else signal.addEventListener("abort", onAbort, { once: true });
+				const end = await ended.promise;
+				// Once settled, the jobs page shows this text: the last screen and how the terminal returned. The
+				// tray shows a job's progress ahead of its result, so the progress becomes the same text.
+				const screen = progressText(spec.status(), screenText(spec.screen()));
+				const text =
+					end.kind === "completed" ? withScreen(screen, "returned normally") : withScreen(screen, `returned abnormally (${end.reason})`);
+				await reportProgress(text);
+				if (end.kind === "failed") throw new Error(text);
+				return text;
+			},
+			{
+				ownerId: host.ownerId,
+				process: { command: spec.command, cwd: spec.cwd, pids: spec.pids },
+				foreground: true,
+			},
+		);
 		job = new TerminalJob(id, host.manager, ended.resolve, report, spec.screen, spec.status);
 		return job;
 	}
@@ -169,8 +173,12 @@ export class TerminalJob {
 		if (endedByPlugin) this.manager.cancel(this.id);
 		const outcome = classifyReturn(exit, failureMessage, endedByPlugin ? { ...NATURAL_ENDING, killed: true } : NATURAL_ENDING);
 		switch (outcome.kind) {
-			case "normal": settle({ kind: "completed" }); return;
-			case "abnormal": settle({ kind: "failed", reason: outcome.reason }); return;
+			case "normal":
+				settle({ kind: "completed" });
+				return;
+			case "abnormal":
+				settle({ kind: "failed", reason: outcome.reason });
+				return;
 		}
 	}
 }

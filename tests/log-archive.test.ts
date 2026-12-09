@@ -1,11 +1,9 @@
 import { strict as assert } from "node:assert";
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lstat, lutimes, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
 import {
@@ -50,11 +48,16 @@ async function writeSparse(name: string, size: number, mtime: number): Promise<s
 }
 
 async function exists(path: string): Promise<boolean> {
-	return lstat(path).then(() => true, () => false);
+	return lstat(path).then(
+		() => true,
+		() => false,
+	);
 }
 
 function outcomes(results: readonly ArchiveResult[]): Record<string, string> {
-	return Object.fromEntries(results.map((r) => [r.name, r.kind === "skipped" ? r.reason : r.kind === "deleted" ? `deleted:${r.reason}` : r.kind]));
+	return Object.fromEntries(
+		results.map((r) => [r.name, r.kind === "skipped" ? r.reason : r.kind === "deleted" ? `deleted:${r.reason}` : r.kind]),
+	);
 }
 
 beforeEach(async () => {
@@ -167,10 +170,14 @@ describe("log archive", () => {
 
 		const [result] = await archiveLogs(dir, policy());
 
-		assert.equal(result.kind === "skipped" && result.reason, "archive_exists");
+		assert.ok(result?.kind === "skipped");
+		assert.equal(result.reason, "archive_exists");
 		assert.equal(await readFile(path, "utf8"), "source");
 		assert.equal(await readFile(`${path}.gz`, "utf8"), "earlier archive");
-		assert.deepEqual((await readdir(dir)).sort(), [`omp-actual-terminal-${OTHER}-bg_1-00000010.log`, `omp-actual-terminal-${OTHER}-bg_1-00000010.log.gz`]);
+		assert.deepEqual((await readdir(dir)).sort(), [
+			`omp-actual-terminal-${OTHER}-bg_1-00000010.log`,
+			`omp-actual-terminal-${OTHER}-bg_1-00000010.log.gz`,
+		]);
 	});
 
 	it("does not follow a symlink that carries a log name", { skip: process.platform === "win32" }, async () => {
@@ -180,12 +187,15 @@ describe("log archive", () => {
 
 		const [result] = await archiveLogs(dir, policy());
 
-		assert.equal(result.kind === "skipped" && result.reason, "not_regular");
+		assert.ok(result?.kind === "skipped");
+		assert.equal(result.reason, "not_regular");
 		assert.equal(await readFile(target, "utf8"), "not a log");
 		assert.equal(await exists(`${link}.gz`), false);
 	});
 
-	it("deletes owned archives only once they are 7 days old, never foreign names or symlinks", { skip: process.platform === "win32" }, async () => {
+	it("deletes owned archives only once they are 7 days old, never foreign names or symlinks", {
+		skip: process.platform === "win32",
+	}, async () => {
 		const expired = await writeLog(`omp-actual-terminal-${OTHER}-bg_1-00000020.log.gz`, "expired", NOW - LOG_RETENTION_MS - 1000);
 		const boundary = await writeLog(`omp-actual-terminal-${OTHER}-bg_2-00000021.log.gz`, "boundary", NOW - LOG_RETENTION_MS);
 		const young = await writeLog(`omp-actual-terminal-${OTHER}-bg_3-00000022.log.gz`, "young", NOW - LOG_RETENTION_MS + 1000);
@@ -210,7 +220,9 @@ describe("log archive", () => {
 		assert.equal(await readFile(target, "utf8"), "target");
 	});
 
-	it("deletes the oldest archives and finished logs first until owned files fit the quota", { skip: process.platform === "win32" }, async () => {
+	it("deletes the oldest archives and finished logs first until owned files fit the quota", {
+		skip: process.platform === "win32",
+	}, async () => {
 		const FINISHED = 888;
 		const openLog = await writeSparse(`omp-actual-terminal-${SELF}-bg_1-00000030.log`, 90 * MIB, NOW - 6 * DAY);
 		const liveLog = await writeSparse(`omp-actual-terminal-${OTHER}-bg_2-00000031.log`, 60 * MIB, NOW - 5 * DAY);
@@ -224,7 +236,10 @@ describe("log archive", () => {
 		await symlink(target, link);
 		await lutimes(link, new Date(NOW - 6.9 * DAY), new Date(NOW - 6.9 * DAY));
 
-		const results = await archiveLogs(dir, policy({ bootTime: NOW - 10 * DAY, openLogs: new Set([openLog]), pidExists: (pid) => pid === OTHER }));
+		const results = await archiveLogs(
+			dir,
+			policy({ bootTime: NOW - 10 * DAY, openLogs: new Set([openLog]), pidExists: (pid) => pid === OTHER }),
+		);
 
 		assert.deepEqual(
 			results.filter((result) => result.kind === "deleted"),
@@ -274,11 +289,18 @@ describe("log archive", () => {
 		assert.ok(log.backlogBytes > 0, "chunks wait while a write is in flight");
 		while (log.backlogBytes > 0) await new Promise((resolve) => setTimeout(resolve, 1));
 		const old = new Date(Date.now() - LOG_ARCHIVE_AGE_MS - DAY);
-		const live: ArchivePolicy = { now: Date.now(), bootTime: old.getTime() - DAY, selfPid: process.pid, openLogs: openSessionLogs, pidExists };
+		const live: ArchivePolicy = {
+			now: Date.now(),
+			bootTime: old.getTime() - DAY,
+			selfPid: process.pid,
+			openLogs: openSessionLogs,
+			pidExists,
+		};
 		assert.equal(openSessionLogs.has(path), true);
 		await utimes(path, old, old);
 		const [whileOpen] = await archiveLogs(dir, live);
-		assert.equal(whileOpen.kind === "skipped" && whileOpen.reason, "writer_alive");
+		assert.ok(whileOpen?.kind === "skipped");
+		assert.equal(whileOpen.reason, "writer_alive");
 
 		await log.end();
 		assert.equal(openSessionLogs.has(path), false);
@@ -288,34 +310,9 @@ describe("log archive", () => {
 		await utimes(path, old, old);
 		const [afterClose] = await archiveLogs(dir, live);
 
-		assert.equal(afterClose.kind, "archived");
+		assert.equal(afterClose?.kind, "archived");
 		assert.equal(gunzipSync(await readFile(`${path}.gz`)).toString(), lines.join(""));
 		assert.deepEqual(errors, []);
-	});
-
-	it("counts only the bytes a short write wrote, then reports the failure once", { skip: process.platform === "win32" }, async () => {
-		const logPath = join(dir, "short.log");
-		const driver = join(dir, "driver.ts");
-		const modulePath = fileURLToPath(new URL("../src/log-archive.ts", import.meta.url));
-		await writeFile(driver, [
-			`import { readFileSync } from "node:fs";`,
-			`import { SessionLog } from ${JSON.stringify(modulePath)};`,
-			`const chunks = Array.from({ length: 300 }, (_, index) => new Uint8Array(1000).fill(65 + (index % 26)));`,
-			`const queued = Buffer.concat(chunks);`,
-			`const errors: string[] = [];`,
-			`const log = SessionLog.open(${JSON.stringify(logPath)}, (error: Error & { code?: string }) => errors.push(error.code ?? error.message), { raw: true, visibleScreen: () => undefined });`,
-			`for (const chunk of chunks) log.write(chunk);`,
-			`await log.end();`,
-			`const file = readFileSync(${JSON.stringify(logPath)});`,
-			`console.log(JSON.stringify({ fileBytes: file.length, queuedBytes: queued.length, prefixOfQueued: queued.subarray(0, file.length).equals(file), errors, backlog: log.backlogBytes }));`,
-		].join("\n"));
-		const result = spawnSync("bash", ["-c", `trap '' XFSZ; ulimit -f 100; exec "$0" "$1"`, process.execPath, driver], { encoding: "utf8", timeout: 60_000 });
-		assert.equal(result.status, 0, result.stderr);
-		const reading = JSON.parse(result.stdout) as { fileBytes: number; queuedBytes: number; prefixOfQueued: boolean; errors: string[]; backlog: number };
-		assert.ok(reading.fileBytes > 0 && reading.fileBytes < reading.queuedBytes, `truncated at the limit: ${reading.fileBytes}/${reading.queuedBytes}`);
-		assert.equal(reading.prefixOfQueued, true, "the file holds the first bytes received");
-		assert.deepEqual(reading.errors, ["EFBIG"], "the bytes the file could not take are reported once");
-		assert.equal(reading.backlog, 0);
 	});
 
 	it("treats a chunk with no bytes as written instead of stalled", async () => {

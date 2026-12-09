@@ -41,11 +41,7 @@ export interface FindOnPathOptions {
 	exclude?: RegExp;
 }
 
-export function findOnPath(
-	bin: string,
-	env: NodeJS.ProcessEnv = process.env,
-	opts: FindOnPathOptions = {},
-): string | undefined {
+export function findOnPath(bin: string, env: NodeJS.ProcessEnv = process.env, opts: FindOnPathOptions = {}): string | undefined {
 	const pathVar = env.PATH ?? env.Path ?? "";
 	const exts = opts.exts ?? (IS_WINDOWS ? WINDOWS_EXEC_EXTS : [""]);
 	for (const dir of pathVar.split(delimiter)) {
@@ -65,13 +61,9 @@ export function findOnPath(
  * The shell a terminal runs: the session's own shell (omp's shell process, started from the
  * session shell's state), or the shell the call names.
  */
-export type TerminalShell =
-	| { readonly kind: "session" }
-	| { readonly kind: "explicit"; readonly shell: string };
+export type TerminalShell = { readonly kind: "session" } | { readonly kind: "explicit"; readonly shell: string };
 
-export type ShellChoice =
-	| TerminalShell
-	| { readonly kind: "refused"; readonly shell: string; readonly reason: "cmd" };
+export type ShellChoice = TerminalShell | { readonly kind: "refused"; readonly shell: string; readonly reason: "cmd" };
 
 /** A blank `shell` argument is no choice; cmd is never launched. */
 export function chooseShell(requested: string | undefined, isCmdShell: (shell: string) => boolean): ShellChoice {
@@ -117,10 +109,11 @@ export function resolveWindowsShell(bin: string, env?: NodeJS.ProcessEnv): strin
 	const effectiveEnv = env ?? process.env;
 	const bash = bin.replace(/\.(exe|com)$/i, "").toLowerCase() === "bash";
 	const override = bash ? effectiveEnv.OMP_ACTUAL_TERMINAL_BASH?.trim() : undefined;
-	const found = override && isFile(override)
-		? override
-		// A bash name must not land on System32's WSL stub (a different OS view).
-		: findOnPath(bin, effectiveEnv, { exts: WINDOWS_SHELL_EXTS, exclude: bash ? SYSTEM32_RE : undefined });
+	const found =
+		override && isFile(override)
+			? override
+			: // A bash name must not land on System32's WSL stub (a different OS view).
+				findOnPath(bin, effectiveEnv, { exts: WINDOWS_SHELL_EXTS, exclude: bash ? SYSTEM32_RE : undefined });
 	if (!found) {
 		throw new Error(
 			bash

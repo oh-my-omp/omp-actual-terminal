@@ -1,21 +1,21 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BashTool, ImageAttachmentEntry, Settings, ToolSession, ToolTier } from "@oh-my-pi/pi-coding-agent";
-import type * as BashModule from "@oh-my-pi/pi-coding-agent/tools/bash";
+import type * as ConfigRegistry from "@oh-my-pi/pi-coding-agent/config/registry";
 import type * as SettingsModule from "@oh-my-pi/pi-coding-agent/config/settings";
 import type * as BashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import type * as ExecSettings from "@oh-my-pi/pi-coding-agent/exec/settings";
 import type * as NonInteractiveEnv from "@oh-my-pi/pi-coding-agent/exec/non-interactive-env";
+import type * as ExecSettings from "@oh-my-pi/pi-coding-agent/exec/settings";
 import type * as ShellProcess from "@oh-my-pi/pi-coding-agent/exec/shell-process";
 import type { ShellProcessSpec } from "@oh-my-pi/pi-coding-agent/exec/shell-process-protocol";
 import type * as Router from "@oh-my-pi/pi-coding-agent/internal-urls/router";
 import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
-import type * as ConfigRegistry from "@oh-my-pi/pi-coding-agent/config/registry";
 import type * as UrlFilesystem from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
 import type * as TaskSettings from "@oh-my-pi/pi-coding-agent/task/settings";
+import type * as BashModule from "@oh-my-pi/pi-coding-agent/tools/bash";
 import type * as ToolSettings from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { type AgentRegistryModule, importAgentRegistry } from "./host-internals.ts";
+import { type AgentRegistryModule, importAgentRegistry, isBoundSession } from "./host-internals.ts";
 import type { SessionRegistry } from "./session-binding.ts";
 
 /** omp's own bash as a session without a terminal UI sees it: the plugin reuses its approval and description. */
@@ -118,9 +118,32 @@ function missing(what: string): never {
 }
 
 export async function loadTerminalHost(): Promise<TerminalHost> {
-	const [bashModule, settingsModule, registryModule, executor, execSettings, nonInteractive, shellProcess, router, urlFilesystem, taskSettings, toolSettings, configRegistry]: [
-		BashToolModule, HostSettingsModule, RegistryModule, ExecutorModule, ExecSettingsModule, NonInteractiveModule, ShellProcessModule, RouterModule,
-		UrlFilesystemModule, TaskSettingsModule, ToolSettingsModule, ConfigRegistryModule,
+	const [
+		bashModule,
+		settingsModule,
+		registryModule,
+		executor,
+		execSettings,
+		nonInteractive,
+		shellProcess,
+		router,
+		urlFilesystem,
+		taskSettings,
+		toolSettings,
+		configRegistry,
+	]: [
+		BashToolModule,
+		HostSettingsModule,
+		RegistryModule,
+		ExecutorModule,
+		ExecSettingsModule,
+		NonInteractiveModule,
+		ShellProcessModule,
+		RouterModule,
+		UrlFilesystemModule,
+		TaskSettingsModule,
+		ToolSettingsModule,
+		ConfigRegistryModule,
 	] = await Promise.all([
 		import("@oh-my-pi/pi-coding-agent/tools/bash"),
 		import("@oh-my-pi/pi-coding-agent/config/settings"),
@@ -149,13 +172,17 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 	const { lookup } = configRegistry;
 	if (typeof Bash !== "function") missing("tools/bash lacks BashTool");
 	if (settings === undefined) missing("config/settings lacks settings");
-	if (AgentRegistry === undefined || typeof AgentRegistry.global !== "function") missing("registry/agent-registry lacks AgentRegistry.global()");
+	if (AgentRegistry === undefined || typeof AgentRegistry.global !== "function")
+		missing("registry/agent-registry lacks AgentRegistry.global()");
 	if (typeof executeBash !== "function") missing("exec/bash-executor lacks executeBash()");
 	if (cfgBashGitGuard === undefined || typeof cfgBashGitGuard.get !== "function") missing("exec/settings lacks cfgBashGitGuard");
 	if (typeof buildNonInteractiveEnv !== "function") missing("exec/non-interactive-env lacks buildNonInteractiveEnv()");
-	if (typeof shellProcessCommand !== "function" || typeof shellMounts !== "function") missing("exec/shell-process lacks shellProcessCommand()/shellMounts()");
-	if (InternalUrlRouter === undefined || typeof InternalUrlRouter.instance !== "function") missing("internal-urls/router lacks InternalUrlRouter.instance()");
-	if (typeof InternalUrlFilesystem !== "function" || typeof UrlFsError !== "function") missing("internal-urls/url-filesystem lacks InternalUrlFilesystem/UrlFsError");
+	if (typeof shellProcessCommand !== "function" || typeof shellMounts !== "function")
+		missing("exec/shell-process lacks shellProcessCommand()/shellMounts()");
+	if (InternalUrlRouter === undefined || typeof InternalUrlRouter.instance !== "function")
+		missing("internal-urls/router lacks InternalUrlRouter.instance()");
+	if (typeof InternalUrlFilesystem !== "function" || typeof UrlFsError !== "function")
+		missing("internal-urls/url-filesystem lacks InternalUrlFilesystem/UrlFsError");
 	if (typeof ovnfsCommand !== "function") missing("task/settings lacks ovnfsCommand()");
 	if (cfgLaunchEnabled === undefined || typeof cfgLaunchEnabled.get !== "function") missing("tools/settings lacks cfgLaunchEnabled");
 	if (typeof lookup !== "function") missing("config/registry lacks lookup()");
@@ -165,7 +192,10 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 	const registry = AgentRegistry.global();
 
 	return {
-		get: (agentId) => registry.get(agentId),
+		lookup: (agentId) => {
+			const ref = registry.get(agentId);
+			return ref && { parentId: ref.parentId, session: isBoundSession(ref.session) ? ref.session : undefined };
+		},
 		settings,
 		bash: (sessionSettings) => {
 			// A session without a UI: omp then describes bash without its own pty and judges
@@ -215,8 +245,8 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		// omp mounts attachments from `context.session`, a tool session the plugin is not given; the
 		// same `urlmap` lines are written here from the bound session's attachments instead.
 		mounts: async (context, tier, attachments) =>
-			(await shellMounts(context, tier))
-			+ attachments.map((attachment) => `urlmap -r -e ${posixQuote(attachment.uri)} ${posixQuote(attachment.sourcePath)}\n`).join(""),
+			(await shellMounts(context, tier)) +
+			attachments.map((attachment) => `urlmap -r -e ${posixQuote(attachment.uri)} ${posixQuote(attachment.sourcePath)}\n`).join(""),
 		shellProcess: (spec) => {
 			const { application, args } = shellProcessCommand(spec);
 			return [application, ...args];

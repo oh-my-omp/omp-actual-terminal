@@ -1,5 +1,5 @@
 import type { ExtensionContext, Settings } from "@oh-my-pi/pi-coding-agent";
-import { type AgentRef, type AgentRegistryApi, type BoundSession, isBoundSession, jobManagerOf } from "./host-internals.ts";
+import { type AgentRef, type BoundSession, jobManagerOf } from "./host-internals.ts";
 import type { JobHost } from "./terminal-job.ts";
 
 /** Settings scope of a bound session; the host's own class, so `Setting.get(scope)` accepts it by identity. */
@@ -7,19 +7,25 @@ export type HostSettings = Settings;
 
 export type SessionManager = ExtensionContext["sessionManager"];
 
-/** Registry lookup the plugin needs: the ref of the agent's current generation. */
-export type SessionRegistry = Pick<AgentRegistryApi, "get">;
+export interface RegisteredAgent {
+	readonly parentId: AgentRef["parentId"];
+	readonly session: BoundSession | undefined;
+}
+
+export interface SessionRegistry {
+	readonly lookup: (agentId: string) => RegisteredAgent | undefined;
+}
 
 export type HostBindingState =
 	| { readonly kind: "pending" }
 	| { readonly kind: "unbound"; readonly reason: "no-registry-entry" | "identity-mismatch" }
 	| {
-		readonly kind: "bound";
-		readonly session: BoundSession;
-		readonly agentId: string;
-		/** The root agent of the session's agent tree: it owns the session's terminal jobs. */
-		readonly rootAgentId: string;
-	};
+			readonly kind: "bound";
+			readonly session: BoundSession;
+			readonly agentId: string;
+			/** The root agent of the session's agent tree: it owns the session's terminal jobs. */
+			readonly rootAgentId: string;
+	  };
 
 /** The part of the extension context the binding reads. */
 export type BindingContext = {
@@ -33,7 +39,7 @@ export type BindingContext = {
  */
 function rootAgentOf(host: SessionRegistry, agentId: string): string {
 	let id = agentId;
-	for (let parent = host.get(id)?.parentId; parent !== undefined; parent = host.get(id)?.parentId) id = parent;
+	for (let parent = host.lookup(id)?.parentId; parent !== undefined; parent = host.lookup(id)?.parentId) id = parent;
 	return id;
 }
 
@@ -47,8 +53,8 @@ export function bindingContext(ctx: Pick<ExtensionContext, "agent" | "sessionMan
 export function bindSession(host: SessionRegistry, ctx: BindingContext): HostBindingState {
 	const { agentId } = ctx;
 	if (agentId === undefined) return { kind: "unbound", reason: "no-registry-entry" };
-	const session = host.get(agentId)?.session ?? null;
-	if (!isBoundSession(session)) return { kind: "unbound", reason: "no-registry-entry" };
+	const session = host.lookup(agentId)?.session;
+	if (session === undefined) return { kind: "unbound", reason: "no-registry-entry" };
 	if (session.sessionManager !== ctx.sessionManager) return { kind: "unbound", reason: "identity-mismatch" };
 	return { kind: "bound", session, agentId, rootAgentId: rootAgentOf(host, agentId) };
 }
@@ -59,8 +65,7 @@ export function recheckBinding(binding: HostBindingState, ctx: BindingContext): 
 		case "unbound":
 			return binding;
 		case "bound":
-			return binding.session.sessionManager === ctx.sessionManager
-				? binding : { kind: "unbound", reason: "identity-mismatch" };
+			return binding.session.sessionManager === ctx.sessionManager ? binding : { kind: "unbound", reason: "identity-mismatch" };
 	}
 }
 

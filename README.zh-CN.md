@@ -717,13 +717,12 @@ docs/
 
 ```bash
 bun install
-bun run check                              # 严格类型检查
-OMOMP_LANG=en bun run test                 # Bun 单元/集成测试（断言的是英文界面文字）
-bun test ./tests/tern-terminal-hud.test.ts ./tests/omp-presentation.test.ts \
-         ./tests/tern-plugin-install.test.ts
+bun run check                              # Biome 检查与严格类型检查
+OMOMP_LANG=en bun run test                 # 默认套件（断言的是英文界面文字）
+OMOMP_LANG=en bun test ./scripts/manual-e2e/   # 真实进程的端到端套件，手动运行
 ```
 
-完整套件使用 Bun 原生的 `bun test` 运行器，包括真实 PTY 会话和 Console 测试；PTY 是必备条件，不是跳过条件。Node 仍是测试前提，因为独立的 `tests/bun-pty-runtime.mjs` fixture 把 `node` 作为普通子程序启动，而不是插件宿主。CI 在 Linux、macOS、Windows 上运行完整套件和源码/编译版 fixture。Tern 上的行为在真实的 Tern 窗口里验证，做法见 [docs/DEV.md](docs/DEV.md)。
+默认套件使用 Bun 原生的 `bun test` 运行器，包括纯单元测试、对插件用到的 omp 内部成员的探针，以及在真实 PTY 终端上跑的不变量 trace；PTY 是必备条件，不是跳过条件。`scripts/manual-e2e/` 里的套件在真实的 bash、Python 和 Node 进程上走完整的工具链路，不进 CI。Node 仍是测试前提，因为独立的 `tests/bun-pty-runtime.mjs` fixture 把 `node` 作为普通子程序启动，而不是插件宿主。CI 在 Linux、macOS、Windows 上运行类型检查、lint、默认套件和源码/编译版 fixture。Tern 上的行为在真实的 Tern 窗口里验证，做法见 [docs/DEV.md](docs/DEV.md)。
 
 ## 开发
 

@@ -1,45 +1,72 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+import type { ExtensionRuntime as RuntimeActions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { activate } from "../src/index.ts";
-import { stubTerminalHost } from "./stub-shell.ts";
-
+import { stubExtensionApi, stubExtensionContext } from "../src/omomp-shared/host-stub.ts";
+import { MAIN_AGENT, uiContext } from "./harness.ts";
+import { stubBoundSession, stubTerminalHost } from "./stub-shell.ts";
 
 test("session startup preserves builtin bash without a keep-builtin-bash flag", async () => {
-	type Handler = (event: unknown, ctx: ExtensionContext) => Promise<void>;
-	const registered = new Map<string, Handler[]>();
-	const handlers = { has: (name: string) => registered.has(name), get: (name: string) => {
-		const list = registered.get(name);
-		return list && (async (event: unknown, ctx: ExtensionContext) => { for (const handler of list) await handler(event, ctx); });
-	} };
-	const flags: string[] = [];
+	const cwd = process.cwd();
+	const sessionManager = SessionManager.inMemory(cwd);
+	const host = stubTerminalHost({}, stubBoundSession(sessionManager));
 	let active = ["bash", "read", "write_stdin"];
-	activate({
-		registerTool: () => {}, registerCommand: () => {}, registerFlag: (name: string) => { flags.push(name); }, registerMessageRenderer: () => {},
-		on: (name: string, handler: Handler) => { registered.set(name, [...(registered.get(name) ?? []), handler]); },
-		getFlag: () => { throw new Error("startup must not require a builtin-bash flag"); },
-		getActiveTools: () => active,
-		setActiveTools: (names: string[]) => { active = names; },
-	} as unknown as ExtensionAPI, undefined, stubTerminalHost());
+	const runtime: RuntimeActions = new ExtensionRuntime();
+	runtime.getActiveTools = () => active;
+	runtime.setActiveTools = async (names) => {
+		active = names;
+	};
+	const { handlers, flags } = await loadExtensionFromFactory(
+		(pi) => {
+			pi.getFlag = () => assert.fail("startup must not require a builtin-bash flag");
+			activate(pi, undefined, host);
+		},
+		cwd,
+		new EventBus(),
+		runtime,
+		"omp-actual-terminal",
+	);
 	let widgetReads = 0;
-	const ctx = { mode: "print", hasUI: false, ui: {
-		setStatus: () => {},
-		get setWidget() { widgetReads++; return () => {}; },
-	} } as unknown as ExtensionContext;
-	await handlers.get("session_start")?.({}, ctx);
-	assert.equal(flags.includes("keep-builtin-bash"), false);
-	assert.equal(widgetReads, 0, "no widget work or legacy capability probes with no sessions");
-	assert.deepEqual(active, ["bash", "read", "write_stdin"]);
-	assert.ok(handlers.has("agent_start"));
-	assert.ok(handlers.has("agent_end"));
-	assert.ok(handlers.has("session_stop"));
-	assert.equal(handlers.has("agent_settled"), false);
-	await handlers.get("session_shutdown")?.({}, ctx);
+	const ui = uiContext();
+	const setWidget = ui.setWidget;
+	Object.defineProperty(ui, "setWidget", {
+		get() {
+			widgetReads++;
+			return setWidget;
+		},
+	});
+	const ctx = stubExtensionContext({ mode: "print", hasUI: false, agent: MAIN_AGENT, cwd, sessionManager, ui });
+	const start = handlers.get("session_start");
+	const shutdown = handlers.get("session_shutdown");
+	assert.ok(start?.length);
+	assert.ok(shutdown?.length);
+	try {
+		for (const handler of start) await handler({ type: "session_start" }, ctx);
+		assert.equal(flags.has("keep-builtin-bash"), false);
+		assert.equal(widgetReads, 0, "no widget work or legacy capability probes with no sessions");
+		assert.deepEqual(active, ["bash", "read", "write_stdin"]);
+		assert.ok(handlers.has("agent_start"));
+		assert.ok(handlers.has("agent_end"));
+		assert.ok(handlers.has("session_stop"));
+		assert.equal(handlers.has("agent_settled"), false);
+	} finally {
+		for (const handler of shutdown) await handler({ type: "session_shutdown" }, ctx);
+	}
 });
 
 test("a rejected run-event registration fails activation rather than selecting a legacy fallback", () => {
-	assert.throws(() => activate({
-		registerTool: () => {}, registerCommand: () => {}, registerFlag: () => {}, registerMessageRenderer: () => {},
-		on: (event: string) => { if (event === "agent_end") throw new Error("registration rejected"); },
-	} as unknown as ExtensionAPI, undefined, stubTerminalHost()), /registration rejected/);
+	const pi = stubExtensionApi({
+		events: new EventBus(),
+		registerTool: () => {},
+		registerCommand: () => {},
+		registerFlag: () => {},
+		registerMessageRenderer: () => {},
+		on: (event) => {
+			if (event === "agent_end") throw new Error("registration rejected");
+		},
+	});
+	assert.throws(() => activate(pi, undefined, stubTerminalHost()), /registration rejected/);
 });

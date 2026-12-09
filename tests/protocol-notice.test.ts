@@ -6,12 +6,12 @@ import {
 	buildNoticeMessage,
 	isLifecycleNotice,
 	isTerminalProblem,
-	NoticeDispatcher,
-	renderNoticeMessage,
 	type NoticeBody,
+	NoticeDispatcher,
 	type NoticeMessage,
 	type NoticeOutcome,
 	type ProgramStatusBody,
+	renderNoticeMessage,
 	type TerminalNotice,
 	type TerminalNotificationBody,
 } from "../src/terminal-notice.ts";
@@ -20,13 +20,28 @@ const identity = { jobId: "bg_7", title: "claude session", terminalUrl: "term://
 
 function programStatus(state: ProgramStatusBody["state"], overrides: Partial<ProgramStatusBody> = {}): ProgramStatusBody {
 	return {
-		kind: "program_status", state, statusKind: state === "blocked" ? "permission" : null,
-		statusId: "s1", app: "claude", title: "Run", message: "Allow?", progress: null, ...overrides,
+		kind: "program_status",
+		state,
+		statusKind: state === "blocked" ? "permission" : null,
+		statusId: "s1",
+		app: "claude",
+		title: "Run",
+		message: "Allow?",
+		progress: null,
+		...overrides,
 	};
 }
 
 function terminalNotification(overrides: Partial<TerminalNotificationBody> = {}): TerminalNotificationBody {
-	return { kind: "terminal_notification", protocol: "osc777", title: "Build done", body: "all green", urgency: "critical", folded: 0, ...overrides };
+	return {
+		kind: "terminal_notification",
+		protocol: "osc777",
+		title: "Build done",
+		body: "all green",
+		urgency: "critical",
+		folded: 0,
+		...overrides,
+	};
 }
 
 const notice = (body: NoticeBody, id = identity): TerminalNotice => ({ identity: id, body });
@@ -112,7 +127,9 @@ describe("protocol notice merging", () => {
 		const sent: NoticeMessage[] = [];
 		const timers: Array<() => void> = [];
 		const dispatcher = new NoticeDispatcher({
-			send: (message) => { sent.push(message); },
+			send: (message) => {
+				sent.push(message);
+			},
 			setTimeoutFn: (cb) => timers.push(cb),
 			clearTimeoutFn: () => {},
 		});
@@ -149,7 +166,13 @@ describe("protocol notice merging", () => {
 		assert.deepEqual([await done, await doneAgain, await otherJob], ["delivered", "dropped", "delivered"] satisfies NoticeOutcome[]);
 		assert.deepEqual(
 			sent.map((message) => message.details.notices.map((n) => [n.job_id, n.body.kind === "program_status" ? n.body.state : undefined])),
-			[[["bg_7", "blocked"]], [["bg_7", "done"], ["bg_8", "done"]]],
+			[
+				[["bg_7", "blocked"]],
+				[
+					["bg_7", "done"],
+					["bg_8", "done"],
+				],
+			],
 		);
 	});
 
@@ -173,7 +196,7 @@ describe("protocol notice merging", () => {
 		timers[0]!();
 		assert.deepEqual([await a, await b], ["delivered", "delivered"] satisfies NoticeOutcome[]);
 		assert.deepEqual(
-			sent[0]!.details.notices.map((n) => n.body.kind === "program_status" ? n.body.statusId : undefined),
+			sent[0]!.details.notices.map((n) => (n.body.kind === "program_status" ? n.body.statusId : undefined)),
 			["a", "b"],
 		);
 	});

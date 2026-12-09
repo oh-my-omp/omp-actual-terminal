@@ -1,37 +1,30 @@
-import type {
-	ExtensionAPI,
-	ExtensionTheme,
-	ToolDefinition,
-	ToolRenderResultOptions,
-	TruncationResult,
-} from "@oh-my-pi/pi-coding-agent";
+import { z } from "@oh-my-pi/omptype/zod";
+import type { ExtensionAPI, ExtensionTheme, ToolDefinition, ToolRenderResultOptions, TruncationResult } from "@oh-my-pi/pi-coding-agent";
 import type { BashToolDetails } from "@oh-my-pi/pi-coding-agent/tools";
 import type * as GhCache from "@oh-my-pi/pi-coding-agent/tools/gh-cache-invalidation";
-import { z } from "@oh-my-pi/omptype/zod";
-import { nativeRendering } from "@oh-my-pi/pi-tui";
 import type { JSXNode } from "@oh-my-pi/pi-tui";
+import { nativeRendering } from "@oh-my-pi/pi-tui";
 import type * as ThemeRuntime from "@oh-my-pi/pi-tui/theme/runtime";
+import { type AgentHost, loadAgentHost } from "./agent-park.ts";
 import { formatWallTime } from "./format-time.ts";
+import { scheduleLogArchive } from "./log-archive.ts";
 import { element, nodeText } from "./nodes.ts";
-
-import { sanitizeOutputText } from "./output-safety.ts";
 import { tr } from "./omomp-shared/i18n.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
+import { sanitizeOutputText } from "./output-safety.ts";
+import { loadPluginSettingsReader, type PluginSettingsReader } from "./plugin-settings.ts";
 import { requireBunRuntime } from "./pty.ts";
 import type { SessionStore } from "./session-store.ts";
-import type { TerminalAppearance } from "./terminal-screen.ts";
-import { returnedAbnormally, truncationMarker } from "./tool-result.ts";
-import { type AgentHost, loadAgentHost } from "./agent-park.ts";
 import { loadShellHost, type ShellHost } from "./shell-host.ts";
-import { loadTerminalHost, type TerminalHost } from "./terminal-host.ts";
-import { loadPluginSettingsReader, type PluginSettingsReader } from "./plugin-settings.ts";
 import { loadStopHost, type StopHost } from "./stop-gate.ts";
+import { loadTerminalHost, type TerminalHost } from "./terminal-host.ts";
 import type { LifecycleClock } from "./terminal-lifecycle.ts";
-import { scheduleLogArchive } from "./log-archive.ts";
-import { mountTerminalHud } from "./tern-terminal-hud.ts";
+import type { TerminalAppearance } from "./terminal-screen.ts";
 import { initializeTerminalUrls } from "./terminal-url.ts";
 import type * as TernPluginInstall from "./tern-plugin-install.ts";
 import type * as TernPluginRemoval from "./tern-plugin-removal.ts";
+import { mountTerminalHud } from "./tern-terminal-hud.ts";
+import { returnedAbnormally, truncationMarker } from "./tool-result.ts";
 
 const TERN_PLUGIN_INSTALL_MODULE = "./tern-plugin-install.ts";
 const TERN_PLUGIN_REMOVAL_MODULE = "./tern-plugin-removal.ts";
@@ -65,11 +58,7 @@ export interface ShellTool {
 }
 
 interface ShellToolHooks {
-	readonly renderCall: (
-		args: unknown,
-		options: ToolRenderResultOptions,
-		theme?: ExtensionTheme,
-	) => JSXNode | undefined;
+	readonly renderCall: (args: unknown, options: ToolRenderResultOptions, theme?: ExtensionTheme) => JSXNode | undefined;
 	readonly renderResult: (
 		result: ToolRenderResult,
 		options: ToolRenderResultOptions,
@@ -255,10 +244,7 @@ export function toShellResult(view: ResultView): ShellResult {
 		case "kill_failed":
 			return shellResult(
 				withNotices(view.output, [
-					tr(
-						`[kill failed: ${view.failure ?? "process still running"}]`,
-						`[结束失败：${view.failure ?? "进程仍在运行"}]`,
-					),
+					tr(`[kill failed: ${view.failure ?? "process still running"}]`, `[结束失败：${view.failure ?? "进程仍在运行"}]`),
 					view.marker,
 				]),
 				{ wallTimeMs: view.wallTimeMs },
@@ -277,8 +263,11 @@ function base64ByteLength(b64: string): number {
 
 function stringifyChars(chars: string): string {
 	const escaped = chars
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: shows ETX as caret notation.
 		.replace(/\x03/g, "^C")
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: shows EOT as caret notation.
 		.replace(/\x04/g, "^D")
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: shows ESC as caret notation.
 		.replace(/\x1b/g, "^[")
 		.replace(/\n/g, "\\n")
 		.replace(/\r/g, "\\r")
@@ -290,10 +279,7 @@ function stringifyChars(chars: string): string {
 export function writeStdinShellArgs(args: StreamedArgs<"job_id" | "chars" | "chars_b64">): ShellArgs {
 	const target = optionalString(args?.job_id) ?? "?";
 	if (typeof args?.chars === "string" && args.chars.length > 0) {
-		return { command: tr(
-			`# stdin → ${target}: "${stringifyChars(args.chars)}"`,
-			`# 输入 → ${target}：“${stringifyChars(args.chars)}”`,
-		) };
+		return { command: tr(`# stdin → ${target}: "${stringifyChars(args.chars)}"`, `# 输入 → ${target}：“${stringifyChars(args.chars)}”`) };
 	}
 	if (typeof args?.chars_b64 === "string" && args.chars_b64.length > 0) {
 		const bytes = base64ByteLength(args.chars_b64);
@@ -375,7 +361,11 @@ function statusGlyph(outcome: CardOutcome): JSXNode | undefined {
 }
 
 function summaryText(command: string | undefined): string {
-	return command === undefined ? "…" : nodeText(command).replace(/\s*\n\s*/g, " ").trim();
+	return command === undefined
+		? "…"
+		: nodeText(command)
+				.replace(/\s*\n\s*/g, " ")
+				.trim();
 }
 
 function headRow(tool: ShellTool, args: ShellArgs, outcome: CardOutcome): JSXNode {
@@ -402,12 +392,7 @@ function footerNode(outcome: CardOutcome, wallTimeMs: number | undefined): JSXNo
 	return element("text", { spans });
 }
 
-export function shellCard(
-	tool: ShellTool,
-	args: ShellArgs,
-	result: ShellResult | undefined,
-	options: ToolRenderResultOptions,
-): JSXNode {
+export function shellCard(tool: ShellTool, args: ShellArgs, result: ShellResult | undefined, options: ToolRenderResultOptions): JSXNode {
 	const outcome = cardOutcome(result, options);
 	const output = result === undefined ? "" : collapsedOutput(contentText(result), options.expanded);
 	const body: JSXNode[] = [];
@@ -463,9 +448,7 @@ function ompShellResult(result: ToolRenderResult): ShellResult {
 	const job = details.async?.state === "running" ? details.async : undefined;
 	return shellResult(
 		sanitizeOutputText(contentText(result)),
-		job === undefined
-			? { exitCode, wallTimeMs: details.wallTimeMs }
-			: { exitCode, wallTimeMs: details.wallTimeMs, async: job },
+		job === undefined ? { exitCode, wallTimeMs: details.wallTimeMs } : { exitCode, wallTimeMs: details.wallTimeMs, async: job },
 		isError,
 	);
 }
@@ -498,10 +481,8 @@ function isShellPresented(name: string): name is ShellPresentedTool {
 export async function presentOnOmp(pi: ExtensionAPI): Promise<ExtensionAPI> {
 	const presenters: Record<ShellPresentedTool, (label: () => string) => ShellToolHooks> = {
 		bash: bashToolHooks,
-		write_stdin: (label) =>
-			shellToolHooks({ label, headline: "description" }, (args) => writeStdinShellArgs(streamedArgs(args))),
-		kill_session: (label) =>
-			shellToolHooks({ label, headline: "description" }, (args) => killShellArgs(streamedArgs(args))),
+		write_stdin: (label) => shellToolHooks({ label, headline: "description" }, (args) => writeStdinShellArgs(streamedArgs(args))),
+		kill_session: (label) => shellToolHooks({ label, headline: "description" }, (args) => killShellArgs(streamedArgs(args))),
 	};
 	const registerTool: ExtensionAPI["registerTool"] = (definition) => {
 		const overrides = isShellPresented(definition.name)
@@ -533,9 +514,9 @@ async function loadOmpAppearance(): Promise<() => TerminalAppearance> {
 }
 
 async function loadGithubCacheInvalidation(): Promise<(command: string) => void> {
-	const { invalidateGithubCacheForBashCommand }: Partial<
-		Pick<typeof GhCache, "invalidateGithubCacheForBashCommand">
-	> = await import("@oh-my-pi/pi-coding-agent/tools/gh-cache-invalidation");
+	const { invalidateGithubCacheForBashCommand }: Partial<Pick<typeof GhCache, "invalidateGithubCacheForBashCommand">> = await import(
+		"@oh-my-pi/pi-coding-agent/tools/gh-cache-invalidation"
+	);
 	if (typeof invalidateGithubCacheForBashCommand !== "function") {
 		throw new Error("omp-actual-terminal: tools/gh-cache-invalidation lacks invalidateGithubCacheForBashCommand");
 	}
@@ -561,8 +542,14 @@ export function withHostPresentation(
 		}
 		requireBunRuntime();
 		return Promise.all([
-			presentOnOmp(host), loadOmpAppearance(), loadTerminalHost(),
-			loadGithubCacheInvalidation(), loadStopHost(), loadPluginSettingsReader(), loadAgentHost(), loadShellHost(),
+			presentOnOmp(host),
+			loadOmpAppearance(),
+			loadTerminalHost(),
+			loadGithubCacheInvalidation(),
+			loadStopHost(),
+			loadPluginSettingsReader(),
+			loadAgentHost(),
+			loadShellHost(),
 		]).then(async ([pi, appearance, terminalHost, invalidateGithubCache, stopHost, pluginSettings, agentHost, shellHost]) => {
 			// The specifier
 			// is non-literal so bundlers leave it deferred: inlining it would hoist

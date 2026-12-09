@@ -54,11 +54,18 @@ function logicalLines(rows: readonly InputScreenRow[], end: number): string[] {
 export function detectInputPrompt(screen: InputScreen): InputPrompt | undefined {
 	const { rows, cursorRow, cursorCol } = screen;
 	if (rows.some((row) => DIALOG_BUTTON.test(row.text))) {
-		const lines = logicalLines(rows, rows.length).map((line) => line.replace(BOX_DRAWING, " ").replace(/\s{3,}/g, "  ").trim()).filter((line) => line !== "");
+		const lines = logicalLines(rows, rows.length)
+			.map((line) =>
+				line
+					.replace(BOX_DRAWING, " ")
+					.replace(/\s{3,}/g, "  ")
+					.trim(),
+			)
+			.filter((line) => line !== "");
 		return { kind: "dialog", lines: lines.slice(0, MAX_DIALOG_LINES) };
 	}
 	const cursorLine = rows[cursorRow];
-	if (!cursorLine || cursorLine.text.slice(cursorCol).trim() !== "") return undefined;
+	if (cursorLine?.text.slice(cursorCol).trim() !== "") return undefined;
 	let start = cursorRow;
 	while (start > 0 && rows[start]!.wrapped) start--;
 	let beforeCursor = "";
@@ -83,6 +90,13 @@ export function inputWaitNotice(input: {
 }): TerminalNotice {
 	return {
 		identity: { jobId: input.jobId, title: input.title, terminalUrl: input.terminalUrl, logPath: input.logPath },
-		body: { kind: "input_wait", command: input.command, prompt: input.prompt.kind, screen: input.screen, quietMs: input.quietMs, lines: input.prompt.lines },
+		body: {
+			kind: "input_wait",
+			command: input.command,
+			prompt: input.prompt.kind,
+			screen: input.screen,
+			quietMs: input.quietMs,
+			lines: input.prompt.lines,
+		},
 	};
 }

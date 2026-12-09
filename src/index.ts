@@ -1,70 +1,99 @@
 import { randomUUID } from "node:crypto";
-import { constants as osConstants, tmpdir } from "node:os";
 import { statSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
+import { constants as osConstants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type AgentToolResult, type AgentToolUpdateCallback, type CustomTool, type ExtensionAPI, type ExtensionContext, type ImageAttachmentEntry, type SessionStopEvent, type SessionSwitchEvent, type Settings, type Skill, type ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import { type Static, Type } from "@oh-my-pi/omptype/typebox";
+import type {
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	CustomTool,
+	ExtensionAPI,
+	ExtensionContext,
+	ImageAttachmentEntry,
+	SessionStopEvent,
+	SessionSwitchEvent,
+	Settings,
+	Skill,
+	ToolDefinition,
+} from "@oh-my-pi/pi-coding-agent";
 import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
-import { Type } from "@oh-my-pi/omptype/typebox";
 
 import { type AgentHost, type AgentIdentity, type ParkedRuntime, parkedRuntimes } from "./agent-park.ts";
-import { createCompactNoticeSender, registerActualTerminalCompactHandoff } from "./compact-handoff-wiring.ts";
-import { type ActivatedExtension, withHostPresentation } from "./omp-presentation.ts";
 import {
-	BASH_PARAMETERS, bashParameters, type BashSchema, DEFAULT_TERMINAL_YIELD_MS, MAX_PTY_COLS, MAX_PTY_ROWS, MAX_YIELD_TIME_MS, MIN_PTY_COLS, MIN_PTY_ROWS, MIN_YIELD_TIME_MS,
-	parseBashCall, type TerminalRequest,
+	BASH_PARAMETERS,
+	type BashSchema,
+	bashParameters,
+	DEFAULT_TERMINAL_YIELD_MS,
+	MAX_PTY_COLS,
+	MAX_PTY_ROWS,
+	MAX_YIELD_TIME_MS,
+	MIN_PTY_COLS,
+	MIN_PTY_ROWS,
+	MIN_YIELD_TIME_MS,
+	parseBashCall,
+	type TerminalRequest,
 } from "./bash-tool.ts";
-import type { NativeBash, SessionSeed, TerminalHost } from "./terminal-host.ts";
-import {
-	bashDocumentation, bashTerminalSection, bashTopicPointers,
-	writeStdinDocumentation, writeStdinTopicPointers,
-	setOnExitDocumentation, setOnExitTopicPointers,
-	monitorDocumentation, monitorTopicPointers,
-	killSessionDocumentation, killSessionTopicPointers,
-	listSessionsDocumentation, listSessionsTopicPointers,
-} from "./tool-docs.ts";
-import { bindingContext, bindSession, type HostBindingState, jobHostOf, recheckBinding } from "./session-binding.ts";
-import { MonitorError, type MonitorWatchStatus } from "./monitor-subscription.ts";
-import { loadInitFile, shellScript } from "./exec-init.ts";
-import { noShellHost, type ShellHost } from "./shell-host.ts";
-import { parseGraceReclaim, type PluginSettingsReader } from "./plugin-settings.ts";
-import { DEFAULT_STOP_CONFIG, loadStopConfig, type StopConfig } from "./stop-config.ts";
-import { detectStop, type StopHost } from "./stop-gate.ts";
-import { screenJudge, type ScreenJudge } from "./screen-judge.ts";
-import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
-import { type LifecycleClock, type ReclaimResult, type ShellExit, TerminalLifecycle } from "./terminal-lifecycle.ts";
-import { NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText, renderNoticeMessage } from "./terminal-notice.ts";
-import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
 import { type CollectResult, NO_OUTPUT } from "./collect.ts";
-import { CompletionCoordinator, type OnExitPolicy, sanitizeMeta } from "./completion.ts";
+import { createCompactNoticeSender, registerActualTerminalCompactHandoff } from "./compact-handoff-wiring.ts";
+import { CompletionCoordinator, type OnExitPolicy, type OnExitStatus, sanitizeMeta } from "./completion.ts";
+import { loadInitFile, shellScript } from "./exec-init.ts";
 import { formatElapsed, nowUtcIso } from "./format-time.ts";
+import { waitForExitOrDeadline } from "./long-wait.ts";
+import { MonitorError, type MonitorStatus, type MonitorWatchStatus } from "./monitor-subscription.ts";
+import { sleep } from "./notify.ts";
 import { language, tr } from "./omomp-shared/i18n.ts";
 import { readTodos } from "./omomp-shared/todo-read.ts";
 import { omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
-import { waitForExitOrDeadline } from "./long-wait.ts";
-import { sleep } from "./notify.ts";
+import { type ActivatedExtension, withHostPresentation } from "./omp-presentation.ts";
 import { oneLine, sanitizeOutputText } from "./output-safety.ts";
+import { type PluginSettingsReader, parseGraceReclaim } from "./plugin-settings.ts";
+import { type ScreenJudge, screenJudge } from "./screen-judge.ts";
 import type { MonitorScriptResult } from "./script-result.ts";
 import { ExecSession } from "./session.ts";
+import { bindingContext, bindSession, type HostBindingState, jobHostOf, recheckBinding } from "./session-binding.ts";
 import { SessionStore } from "./session-store.ts";
-import { type JobHost, TerminalJob } from "./terminal-job.ts";
-import { protocolSummaryLines } from "./terminal-protocol-state.ts";
 import { buildShellCommand, chooseShell, IS_WINDOWS, resolveBinary, resolveWindowsShell, type TerminalShell } from "./shell.ts";
+import { noShellHost, type ShellHost } from "./shell-host.ts";
+import { DEFAULT_STOP_CONFIG, loadStopConfig, type StopConfig } from "./stop-config.ts";
+import { detectStop, type StopHost } from "./stop-gate.ts";
+import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
+import type { NativeBash, SessionSeed, TerminalHost } from "./terminal-host.ts";
+import { type JobHost, TerminalJob } from "./terminal-job.ts";
+import { type LifecycleClock, type LifecycleStatus, type ReclaimResult, type ShellExit, TerminalLifecycle } from "./terminal-lifecycle.ts";
+import { NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText, renderNoticeMessage } from "./terminal-notice.ts";
+import { type ProtocolSummary, protocolSummaryLines } from "./terminal-protocol-state.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
+import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
+import {
+	bashDocumentation,
+	bashTerminalSection,
+	bashTopicPointers,
+	killSessionDocumentation,
+	killSessionTopicPointers,
+	listSessionsDocumentation,
+	listSessionsTopicPointers,
+	monitorDocumentation,
+	monitorTopicPointers,
+	setOnExitDocumentation,
+	setOnExitTopicPointers,
+	writeStdinDocumentation,
+	writeStdinTopicPointers,
+} from "./tool-docs.ts";
 import {
 	deliveredReturn,
+	type FinalizeProcessInput,
 	finalizeKillResult,
 	finalizeProcessResult,
+	type KillResultDetails,
+	type ProcessOperation,
+	type ProcessResultDetails,
 	renderKillResultText,
 	renderProcessResultText,
 	returnedAbnormally,
 	terminalViewDetails,
-	type FinalizeProcessInput,
-	type ProcessOperation,
-	type ProcessResultDetails,
 } from "./tool-result.ts";
 import { unescapeChars } from "./unescape.ts";
-
 
 const DEFAULT_WRITE_STDIN_YIELD_MS = 250;
 const JOB_ID_DESCRIPTION = "Job id (named from the command, e.g. `npm-test`) from a `bash` call with `pty: true`.";
@@ -82,7 +111,6 @@ const DEADLINE_KILL_GRACE_MS = 2000;
 const SESSION_UI_KEY = "omp-actual-terminal.sessions";
 /** How results name the session's own shell (omp's shell process, bash 5.3 syntax). */
 const SESSION_SHELL_LABEL = "pi-shell (session)";
-
 
 function clamp(n: number, lo: number, hi: number): number {
 	return Math.min(hi, Math.max(lo, n));
@@ -106,22 +134,21 @@ function normalizeSignal(raw: string | undefined): NodeJS.Signals {
 const textEncoder = new TextEncoder();
 
 type ResponseShape = ProcessResultDetails;
-type ProcessUpdateDetails = Partial<ProcessResultDetails> & { pid?: number; total_bytes?: number };
+export type ProcessUpdateDetails = Partial<ProcessResultDetails> & { pid?: number; total_bytes?: number };
 type FinalizeInput = Omit<FinalizeProcessInput, "operation">;
 
 function encode(str: string): Uint8Array {
 	return textEncoder.encode(str);
 }
 
-
 type RuntimeHost =
 	| {
-		readonly kind: "attached";
-		readonly send: (message: NoticeMessage) => void;
-		readonly gate: NoticeGate | undefined;
-		readonly judge: ScreenJudge | undefined;
-		readonly graceReclaimNotice: () => Promise<boolean>;
-	}
+			readonly kind: "attached";
+			readonly send: (message: NoticeMessage) => void;
+			readonly gate: NoticeGate | undefined;
+			readonly judge: ScreenJudge | undefined;
+			readonly graceReclaimNotice: () => Promise<boolean>;
+	  }
 	| { readonly kind: "parked" }
 	| { readonly kind: "ended" };
 
@@ -150,18 +177,149 @@ interface ExtensionCtx extends ParkedRuntime {
 	agent: AgentIdentity | undefined;
 }
 
-type WriteStdinArgs = {
-	job_id: string;
-	chars?: string;
-	chars_b64?: string;
-	yield_time_ms?: number;
-};
+const writeStdinParameters = Type.Object(
+	{
+		job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
+		chars: verbatim(
+			Type.Optional(
+				Type.String({
+					description:
+						'Text with C-style escapes: \\xHH, \\uHHHH, \\u{H\u2026}, \\n \\r \\t \\0 \\a \\e \\b \\f \\v \\\\ \\". Unknown \\X preserved literally. Mutually exclusive with chars_b64.',
+				}),
+			),
+		),
+		chars_b64: Type.Optional(
+			Type.String({
+				description: "Raw bytes (base64) to write. Mutually exclusive with chars.",
+			}),
+		),
+		yield_time_ms: Type.Optional(
+			Type.Number({
+				description: `Attachment window in ms, not a process timeout. Default ${DEFAULT_WRITE_STDIN_YIELD_MS}, clamped to [${MIN_YIELD_TIME_MS}, ${MAX_YIELD_TIME_MS}].`,
+			}),
+		),
+	},
+	{ additionalProperties: false },
+);
+export type WriteStdinParams = Static<typeof writeStdinParameters>;
+
+const setOnExitParameters = Type.Object({
+	job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
+	on_exit: Type.Enum(["none", "wake"], {
+		description:
+			'"none": disarm (also after eviction) as soon as auto-resume is unwanted. "wake": arm auto-resume while running, only when the human explicitly asked.',
+	}),
+});
+export type SetOnExitParams = Static<typeof setOnExitParameters>;
+
+const monitorParameters = Type.Object({
+	job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
+	action: Type.Optional(
+		Type.Enum(["start", "cancel"], { description: "start (default) establishes or replaces; cancel removes silently." }),
+	),
+	condition: Type.Optional(
+		Type.String({ description: "JavaScript regex source without / delimiters. Omit both condition and judge to await completion only." }),
+	),
+	judge: Type.Optional(
+		Type.String({
+			description:
+				'Intent the judge checks each new screen against, e.g. "the server is ready to accept requests"; each screen judged met wakes you. Excludes condition.',
+		}),
+	),
+	judge_interval_ms: Type.Optional(
+		Type.Number({
+			description: "With judge: time between judgments; default 60000, integer 1–2147483647. An unchanged screen is not judged again.",
+		}),
+	),
+	max_returns: Type.Optional(
+		Type.Number({
+			description:
+				"Positive safe integer; default 10 returns (matched batches or met screens). End does not count; the last return ends the monitor, not the process.",
+		}),
+	),
+	remind_after_ms: Type.Optional(
+		Type.Number({
+			description:
+				"Silence before one reminder quoting the current screen; default 1200000 (20 minutes), integer 1–2147483647. A return restarts it; the reminder neither counts toward max_returns nor ends the monitor.",
+		}),
+	),
+});
+export type MonitorParams = Static<typeof monitorParameters>;
+
+const killSessionParameters = Type.Object({
+	job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
+	signal: Type.Optional(
+		Type.String({
+			description: 'Initial signal (default "SIGTERM"). Examples: SIGINT, SIGHUP, SIGKILL.',
+		}),
+	),
+});
+export type KillSessionParams = Static<typeof killSessionParameters>;
+
+const listSessionsParameters = Type.Object({});
+export type ListSessionsParams = Static<typeof listSessionsParameters>;
+
+export type SetOnExitDetails =
+	| { readonly job_id: string; readonly found: false }
+	| {
+			readonly job_id: string;
+			readonly found: true;
+			readonly on_exit: OnExitPolicy;
+			readonly status: OnExitStatus;
+			readonly running: boolean;
+			readonly wake_armed: boolean;
+			readonly command: string | undefined;
+			readonly log_path: string | undefined;
+			readonly tool_time_utc: string;
+	  };
+
+export interface ListedSession {
+	readonly job_id: string;
+	readonly title: string;
+	readonly command: string;
+	readonly cwd: string;
+	readonly shell: string;
+	readonly pid: number | undefined;
+	readonly started_at_ms: number;
+	readonly elapsed_ms: number;
+	readonly running: boolean;
+	readonly wake_armed: boolean;
+	readonly monitor: MonitorStatus | undefined;
+	readonly lifecycle: { readonly returned: string; readonly read: boolean; readonly phase: LifecycleStatus["phase"] } | undefined;
+	readonly exit_code: number | null | undefined;
+	readonly signal: NodeJS.Signals | undefined;
+	readonly failure_message: string | undefined;
+	readonly output_bytes_total: number;
+	readonly log_path: string;
+	readonly terminal_url: string | undefined;
+	readonly protocol: ProtocolSummary;
+}
+
+export interface ListSessionsDetails {
+	readonly sessions: readonly ListedSession[];
+	readonly running_count: number;
+	readonly returned_count: number;
+	readonly tool_time_utc: string;
+}
+
+export type KillSessionDetails =
+	| KillResultDetails
+	| {
+			readonly operation: "kill_session";
+			readonly status: "kill_failed";
+			readonly running: false;
+			readonly job_id: string;
+			readonly found: false;
+	  };
 
 function watchLabel(watch: MonitorWatchStatus): string {
 	switch (watch.kind) {
-		case "end": return "completion";
-		case "regex": return `condition=${JSON.stringify(watch.condition)}`;
-		case "judge": return `judge=${JSON.stringify(watch.intent)} every=${formatElapsed(watch.interval_ms)}`;
+		case "end":
+			return "completion";
+		case "regex":
+			return `condition=${JSON.stringify(watch.condition)}`;
+		case "judge":
+			return `judge=${JSON.stringify(watch.intent)} every=${formatElapsed(watch.interval_ms)}`;
 	}
 }
 
@@ -169,12 +327,14 @@ export class EmptyPollRemovedError extends Error {
 	readonly code = "empty_poll_removed";
 
 	constructor(terminalUrl: string | undefined) {
-		super(`empty_poll_removed: write_stdin requires input bytes. Read state and content with read ${terminalUrl ?? "term://<key>"}; wait for output events or completion with monitor.`);
+		super(
+			`empty_poll_removed: write_stdin requires input bytes. Read state and content with read ${terminalUrl ?? "term://<key>"}; wait for output events or completion with monitor.`,
+		);
 		this.name = "EmptyPollRemovedError";
 	}
 }
 
-function resolveWriteInput(args: WriteStdinArgs): Uint8Array | undefined {
+function resolveWriteInput(args: WriteStdinParams): Uint8Array | undefined {
 	const hasChars = args.chars !== undefined;
 	const hasB64 = args.chars_b64 !== undefined;
 	if (hasChars && hasB64) {
@@ -231,9 +391,7 @@ interface CallingSession {
 }
 
 /** A located working directory: a host directory, or a URL directory only the session's shell can enter. */
-type TerminalCwd =
-	| { readonly kind: "host"; readonly path: string }
-	| { readonly kind: "url"; readonly url: string };
+type TerminalCwd = { readonly kind: "host"; readonly path: string } | { readonly kind: "url"; readonly url: string };
 
 async function expireSession(ctx: ExtensionCtx, session: ExecSession, seconds: number): Promise<void> {
 	if (session.hasExited) return;
@@ -252,34 +410,35 @@ async function runTerminal(
 	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
 	toolCallId: string,
 ): Promise<ResponseShape> {
-	const finalizeResponse = (input: FinalizeInput): ResponseShape =>
-		finalizeProcessResult({ ...input, operation: "bash" });
+	const finalizeResponse = (input: FinalizeInput): ResponseShape => finalizeProcessResult({ ...input, operation: "bash" });
 	if (ctx.shuttingDown) {
 		throw new Error("omp-actual-terminal: session is shutting down; not starting new commands.");
 	}
 	const host = ctx.terminalHost;
 	const urlCwd = request.cwd === undefined ? undefined : host.urlPath(request.cwd);
-	const cwd: TerminalCwd = urlCwd !== undefined
-		? { kind: "url", url: urlCwd }
-		: { kind: "host", path: request.cwd === undefined ? caller.cwd : resolve(caller.cwd, request.cwd) };
+	const cwd: TerminalCwd =
+		urlCwd !== undefined
+			? { kind: "url", url: urlCwd }
+			: { kind: "host", path: request.cwd === undefined ? caller.cwd : resolve(caller.cwd, request.cwd) };
 	// A URL directory has no host path: the process starts in the session cwd and enters it.
 	const hostCwd = cwd.kind === "host" ? cwd.path : caller.cwd;
 	const shownCwd = cwd.kind === "host" ? cwd.path : cwd.url;
 	const yieldTimeMs = request.detached ? 0 : clampYield(request.yieldTimeMs, DEFAULT_TERMINAL_YIELD_MS);
 	const wantsWake = request.onExit === "wake";
-	const setupFailure = (shell: string, failure: string): ResponseShape => finalizeResponse({
-		wallTimeSec: 0,
-		collected: NO_OUTPUT,
-		jobId: undefined,
-		exitCode: -1,
-		signal: null,
-		failure,
-		logPath: undefined,
-		cwd: shownCwd,
-		shell,
-		command: request.command,
-		yieldTimeMs,
-	});
+	const setupFailure = (shell: string, failure: string): ResponseShape =>
+		finalizeResponse({
+			wallTimeSec: 0,
+			collected: NO_OUTPUT,
+			jobId: undefined,
+			exitCode: -1,
+			signal: null,
+			failure,
+			logPath: undefined,
+			cwd: shownCwd,
+			shell,
+			command: request.command,
+			yieldTimeMs,
+		});
 
 	const chosen = chooseShell(request.shell, ctx.shellHost.isCmdShell);
 	if (chosen.kind === "refused") {
@@ -295,18 +454,24 @@ async function runTerminal(
 			`shell "${chosen.shell}" is not supported: omp-actual-terminal never launches cmd. Omit shell to run in the session's shell, or pass a bash executable path.`,
 		);
 	}
-	const shell: TerminalShell = chosen.kind === "session"
-		? chosen
-		: {
-			kind: "explicit",
-			shell: /[\\/]/.test(chosen.shell)
-				? resolve(hostCwd, chosen.shell)
-				: IS_WINDOWS ? resolveWindowsShell(chosen.shell) : resolveBinary(chosen.shell),
-		};
+	const shell: TerminalShell =
+		chosen.kind === "session"
+			? chosen
+			: {
+					kind: "explicit",
+					shell: /[\\/]/.test(chosen.shell)
+						? resolve(hostCwd, chosen.shell)
+						: IS_WINDOWS
+							? resolveWindowsShell(chosen.shell)
+							: resolveBinary(chosen.shell),
+				};
 	const shellLabel = shell.kind === "session" ? SESSION_SHELL_LABEL : shell.shell;
 	const jobHost = caller.jobs;
 	if (jobHost === undefined) {
-		return setupFailure(shellLabel, "every terminal is an omp job, and this session has no omp job manager (omp's agent registry does not resolve it, or omp gave it none); no terminal opened.");
+		return setupFailure(
+			shellLabel,
+			"every terminal is an omp job, and this session has no omp job manager (omp's agent registry does not resolve it, or omp gave it none); no terminal opened.",
+		);
 	}
 
 	const approval = caller.bash.approval({ command: request.command });
@@ -328,7 +493,10 @@ async function runTerminal(
 		}
 		case "url": {
 			if (shell.kind === "explicit") {
-				return setupFailure(shellLabel, `Working directory ${cwd.url} is a URL directory, which only the session's shell can enter. Omit shell, or pass a host directory.`);
+				return setupFailure(
+					shellLabel,
+					`Working directory ${cwd.url} is a URL directory, which only the session's shell can enter. Omit shell, or pass a host directory.`,
+				);
 			}
 			const directory = await host.urlDirectory(cwd.url, resolveContext, tier);
 			switch (directory.kind) {
@@ -382,7 +550,7 @@ async function runTerminal(
 			label: request.title,
 			command: request.command,
 			cwd: shownCwd,
-			pids: () => spawned !== undefined && !spawned.hasExited && spawned.pid !== undefined ? [spawned.pid] : [],
+			pids: () => (spawned !== undefined && !spawned.hasExited && spawned.pid !== undefined ? [spawned.pid] : []),
 			cancelled: () => {
 				const target = spawned;
 				if (target === undefined) return;
@@ -393,7 +561,7 @@ async function runTerminal(
 				void terminateSessionById(ctx, target.id, "SIGTERM", { kind: "human" }).then(() => updateRunningSessionsUi(ctx));
 			},
 			screen: () => spawned?.liveSnapshot(),
-			status: () => spawned ? protocolSummaryLines(spawned.protocolSummary()) : [],
+			status: () => (spawned ? protocolSummaryLines(spawned.protocolSummary()) : []),
 		});
 	} catch (error) {
 		if (source !== undefined) await rm(source, { force: true });
@@ -460,13 +628,14 @@ async function runTerminal(
 	try {
 		const start = Date.now();
 		const earlyDeadline = start + EARLY_EXIT_GRACE_PERIOD_MS;
-		if (!request.detached) await Promise.race([
-			new Promise<void>((resolve) => {
-				if (session.hasExited) return resolve();
-				session.exited.addEventListener("abort", () => resolve(), { once: true });
-			}),
-			sleep(EARLY_EXIT_GRACE_PERIOD_MS, signal),
-		]);
+		if (!request.detached)
+			await Promise.race([
+				new Promise<void>((resolve) => {
+					if (session.hasExited) return resolve();
+					session.exited.addEventListener("abort", () => resolve(), { once: true });
+				}),
+				sleep(EARLY_EXIT_GRACE_PERIOD_MS, signal),
+			]);
 
 		if (session.hasExited && Date.now() <= earlyDeadline + 20) {
 			const collected = await session.collect({ deadlineMs: Date.now() + 500, externalAbort: signal });
@@ -538,7 +707,8 @@ async function runTerminal(
 		}
 
 		const notifyMatched = new AbortController();
-		const monitor = request.notify === undefined ? undefined : await startNotifyMonitor(ctx, session, request.notify, signal, notifyMatched);
+		const monitor =
+			request.notify === undefined ? undefined : await startNotifyMonitor(ctx, session, request.notify, signal, notifyMatched);
 		const deadlineMs = start + yieldTimeMs;
 		const pollStream = startStreaming(session, "bash", onUpdate, deadlineMs, signal);
 		const collected = await session.collect({
@@ -611,7 +781,13 @@ async function runTerminal(
 }
 
 /** `notify` on a terminal call: a monitor with its regex as `condition` and every other option at its default. */
-async function startNotifyMonitor(ctx: ExtensionCtx, session: ExecSession, condition: string, signal: AbortSignal | undefined, matched: AbortController): Promise<string> {
+async function startNotifyMonitor(
+	ctx: ExtensionCtx,
+	session: ExecSession,
+	condition: string,
+	signal: AbortSignal | undefined,
+	matched: AbortController,
+): Promise<string> {
 	try {
 		const status = await ctx.coordinator.startMonitor(session, { condition }, signal, { kind: "attached", matched: () => matched.abort() });
 		return `started ${watchLabel(status.watch)}`;
@@ -625,19 +801,20 @@ function missingTerminalText(ctx: ExtensionCtx, jobId: string, text: string): st
 	const gone = ctx.lifecycle.reclaimed(jobId);
 	if (!gone) return text;
 	const returned = gone.outcome ? `returned ${outcomeText(gone.outcome)} and ` : "";
-	const where = gone.identity.terminalUrl ? `read ${gone.identity.terminalUrl} or log_path ${gone.identity.logPath}` : `read log_path ${gone.identity.logPath}`;
+	const where = gone.identity.terminalUrl
+		? `read ${gone.identity.terminalUrl} or log_path ${gone.identity.logPath}`
+		: `read log_path ${gone.identity.logPath}`;
 	return `${text}; it ${returned}was reclaimed: ${where}`;
 }
 
 async function runWriteStdin(
 	ctx: ExtensionCtx,
-	args: WriteStdinArgs,
+	args: WriteStdinParams,
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
 	toolCallId: string,
 ): Promise<ResponseShape> {
-	const finalizeResponse = (input: FinalizeInput): ResponseShape =>
-		finalizeProcessResult({ ...input, operation: "write_stdin" });
+	const finalizeResponse = (input: FinalizeInput): ResponseShape => finalizeProcessResult({ ...input, operation: "write_stdin" });
 	const writeBytes = resolveWriteInput(args);
 	const session = ctx.store.get(args.job_id);
 	if (!writeBytes?.length) throw new EmptyPollRemovedError(session?.terminalUrl);
@@ -747,7 +924,6 @@ function terminalWriteExtra(wakeWasArmed: boolean): Partial<ResponseShape> {
 	};
 }
 
-
 interface TerminateOutcome {
 	session: ExecSession;
 	escalated: boolean;
@@ -755,10 +931,7 @@ interface TerminateOutcome {
 	killed: boolean;
 }
 
-type TerminateOrigin =
-	| { readonly kind: "model"; readonly toolCallId: string }
-	| { readonly kind: "human" }
-	| { readonly kind: "reclaim" };
+type TerminateOrigin = { readonly kind: "model"; readonly toolCallId: string } | { readonly kind: "human" } | { readonly kind: "reclaim" };
 
 async function terminateSessionById(
 	ctx: ExtensionCtx,
@@ -835,9 +1008,9 @@ function updateRunningSessionsUi(ctx: ExtensionCtx, opts: { notifyTree?: boolean
 	const sessions = runningSessions(ctx);
 	const status = sessions.length
 		? tr(
-			`omp-actual-terminal: ${sessions.length} ${sessionWord(sessions.length)} running`,
-			`omp-actual-terminal：${sessions.length} 个会话正在运行`,
-		)
+				`omp-actual-terminal: ${sessions.length} ${sessionWord(sessions.length)} running`,
+				`omp-actual-terminal：${sessions.length} 个会话正在运行`,
+			)
 		: undefined;
 	ui.setStatus(SESSION_UI_KEY, status);
 
@@ -918,8 +1091,7 @@ function startStreaming(
 			sent = { revision, running, bytes };
 			try {
 				onUpdate(buildStreamUpdate(session, operation));
-			} catch {
-			}
+			} catch {}
 		}
 		if (stopped) return;
 		if (Date.now() >= deadlineMs) return;
@@ -957,7 +1129,10 @@ interface RuntimeOptions {
 
 function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 	const { agentHost } = opts;
+	const { setTimeoutFn, clearTimeoutFn } = opts.lifecycleClock;
 	const notices = new NoticeDispatcher({
+		setTimeoutFn,
+		clearTimeoutFn,
 		send: (message) => deliverNotice(ctx, agentHost, message),
 		gate: () => (ctx.host.kind === "attached" ? ctx.host.gate : undefined),
 		finished: () => agentHost !== undefined && ctx.agent !== undefined && agentHost.isAdopted(ctx.agent),
@@ -971,7 +1146,12 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 			);
 		},
 	});
-	const coordinator = new CompletionCoordinator({ notices, judge: () => (ctx.host.kind === "attached" ? ctx.host.judge : undefined) });
+	const coordinator = new CompletionCoordinator({
+		notices,
+		setTimeoutFn,
+		clearTimeoutFn,
+		judge: () => (ctx.host.kind === "attached" ? ctx.host.judge : undefined),
+	});
 	const lifecycle = new TerminalLifecycle({
 		...opts.lifecycleClock,
 		notices,
@@ -993,7 +1173,8 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 		notices,
 		lifecycle,
 		store: new SessionStore({
-			maxSessions: MAX_SESSIONS, lruProtectedCount: LRU_PROTECTED_COUNT,
+			maxSessions: MAX_SESSIONS,
+			lruProtectedCount: LRU_PROTECTED_COUNT,
 			onEvict: (session, reason) => {
 				if (reason !== "lru") return;
 				const job = ctx.jobs.get(session.id);
@@ -1181,8 +1362,8 @@ function createTerminalUrlRuntime(getCtx: () => ExtensionCtx): TerminalUrlRuntim
 							`the terminal remains registered — retry write term://${jobId}/kill or check permissions`,
 						session.failureMessage,
 					]
-					.filter((value): value is string => Boolean(value))
-					.join("; ");
+						.filter((value): value is string => Boolean(value))
+						.join("; ");
 			const details = finalizeKillResult({
 				wallTimeSec: (Date.now() - startedAt) / 1000,
 				collected,
@@ -1264,11 +1445,17 @@ export function activate(
 	};
 	const gate: NoticeGate | undefined = stopHost && {
 		config: () => cachedStopConfig,
-		detect: (config, input, signal) => detectStop({
-			host: stopHost,
-			session: () => (binding.kind === "bound" ? binding.session : undefined),
-			readTodo: () => (agentId === undefined ? { kind: "no_reply" } : readTodos(pi.events, agentId)),
-		}, config, input, signal),
+		detect: (config, input, signal) =>
+			detectStop(
+				{
+					host: stopHost,
+					session: () => (binding.kind === "bound" ? binding.session : undefined),
+					readTodo: () => (agentId === undefined ? { kind: "no_reply" } : readTodos(pi.events, agentId)),
+				},
+				config,
+				input,
+				signal,
+			),
 		collect: async () => {
 			await ctx.lifecycle.collectReturned();
 			updateRunningSessionsUi(ctx);
@@ -1290,7 +1477,10 @@ export function activate(
 				case "undecided":
 					if (verdict.cause === "failed") {
 						const reason = renderStopReason(verdict.reason, language());
-						ctx.ui?.notify(tr(`omp-actual-terminal: stop decision failed: ${reason}`, `omp-actual-terminal：完成判定失败：${reason}`), "warning");
+						ctx.ui?.notify(
+							tr(`omp-actual-terminal: stop decision failed: ${reason}`, `omp-actual-terminal：完成判定失败：${reason}`),
+							"warning",
+						);
 					}
 					return;
 			}
@@ -1317,28 +1507,41 @@ export function activate(
 					stored = await pluginSettings(hostCwd ?? "/");
 				} catch (error) {
 					const reason = error instanceof Error ? error.message : String(error);
-					warnOnce(`plugin-settings\n${reason}`, tr(
-						`omp-actual-terminal: could not read plugin settings, using defaults: ${reason}`,
-						`omp-actual-terminal：无法读取插件设置，改用默认值：${reason}`,
-					));
+					warnOnce(
+						`plugin-settings\n${reason}`,
+						tr(
+							`omp-actual-terminal: could not read plugin settings, using defaults: ${reason}`,
+							`omp-actual-terminal：无法读取插件设置，改用默认值：${reason}`,
+						),
+					);
 				}
 			}
 			const read = parseGraceReclaim(stored);
 			if (read.kind === "ok") return read.value;
-			warnOnce(`plugin-setting\n${read.key}`, tr(
-				`omp-actual-terminal: plugin setting ${read.key} must be true or false; using ${read.fallback}`,
-				`omp-actual-terminal：插件设置 ${read.key} 必须为 true 或 false；改用 ${read.fallback}`,
-			));
+			warnOnce(
+				`plugin-setting\n${read.key}`,
+				tr(
+					`omp-actual-terminal: plugin setting ${read.key} must be true or false; using ${read.fallback}`,
+					`omp-actual-terminal：插件设置 ${read.key} 必须为 true 或 false；改用 ${read.fallback}`,
+				),
+			);
 			return read.fallback;
 		},
 	};
 	const parked = parkedRuntimes<ExtensionCtx>();
 	const runtimeOptions: RuntimeOptions = {
-		attachment, agentHost, lifecycleClock, appearance, terminalHost, shellHost, invalidateGithubCache, pluginSettings,
+		attachment,
+		agentHost,
+		lifecycleClock,
+		appearance,
+		terminalHost,
+		shellHost,
+		invalidateGithubCache,
+		pluginSettings,
 	};
 	let ctx = createRuntime(runtimeOptions);
 	const currentRuntime = (): ExtensionCtx => ctx;
-	registerActualTerminalCompactHandoff(pi, () => ctx.store);
+	registerActualTerminalCompactHandoff(pi, () => ctx.store.values());
 	const urlRuntime = createTerminalUrlRuntime(currentRuntime);
 	setTerminalUrlRuntime(urlRuntime);
 	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => renderNoticeMessage(message.details));
@@ -1474,17 +1677,24 @@ export function activate(
 				case "terminal": {
 					const settings = sessionSettings();
 					const bound = binding.kind === "bound" ? binding.session : undefined;
-					const shape = await runTerminal(ctx, call.request, {
-						cwd: eventCtx.cwd,
-						sessionId: eventCtx.sessionManager.getSessionId(),
-						sessionFile: eventCtx.sessionManager.getSessionFile(),
-						settings,
-						localProtocolOptions: eventCtx.localProtocolOptions,
-						skills: bound?.skills,
-						attachments: bound?.getImageAttachments() ?? [],
-						bash: terminalHost.bash(settings),
-						jobs: jobHostOf(binding),
-					}, signal, onUpdate, toolCallId);
+					const shape = await runTerminal(
+						ctx,
+						call.request,
+						{
+							cwd: eventCtx.cwd,
+							sessionId: eventCtx.sessionManager.getSessionId(),
+							sessionFile: eventCtx.sessionManager.getSessionFile(),
+							settings,
+							localProtocolOptions: eventCtx.localProtocolOptions,
+							skills: bound?.skills,
+							attachments: bound?.getImageAttachments() ?? [],
+							bash: terminalHost.bash(settings),
+							jobs: jobHostOf(binding),
+						},
+						signal,
+						onUpdate,
+						toolCallId,
+					);
 					updateRunningSessionsUi(ctx);
 					return {
 						content: [{ type: "text", text: renderProcessResultText(shape) }],
@@ -1497,261 +1707,252 @@ export function activate(
 	} satisfies ToolDefinition<BashSchema> & Pick<CustomTool, "formatApprovalDetails"> & { docTopics(): Readonly<Record<string, string>> };
 	pi.registerTool(omompTool(bashTool));
 
-	const writeStdinParameters = Type.Object({
-		job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
-		chars: verbatim(Type.Optional(Type.String({
-			description: "Text with C-style escapes: \\xHH, \\uHHHH, \\u{H\u2026}, \\n \\r \\t \\0 \\a \\e \\b \\f \\v \\\\ \\\". Unknown \\X preserved literally. Mutually exclusive with chars_b64.",
-		}))),
-		chars_b64: Type.Optional(Type.String({
-			description: "Raw bytes (base64) to write. Mutually exclusive with chars.",
-		})),
-		yield_time_ms: Type.Optional(Type.Number({
-			description: `Attachment window in ms, not a process timeout. Default ${DEFAULT_WRITE_STDIN_YIELD_MS}, clamped to [${MIN_YIELD_TIME_MS}, ${MAX_YIELD_TIME_MS}].`,
-		})),
-	}, { additionalProperties: false });
-	pi.registerTool(omompTool({
-		name: "write_stdin",
-		...writeStdinDocumentation,
-		label: tr("Send input", "发送输入"),
-		description:
-			"Send input to a running terminal; returns output like a bash pty call." +
-			writeStdinTopicPointers,
-		parameters: writeStdinParameters,
-		async execute(toolCallId, params, signal, onUpdate, eventCtx) {
-			ctx.ui ??= eventCtx.ui;
-			const shape = await runWriteStdin(ctx, params, signal, onUpdate, toolCallId);
-			updateRunningSessionsUi(ctx);
-			return {
-				content: [{ type: "text", text: renderProcessResultText(shape) }],
-				details: shape,
-				...(returnedAbnormally(shape) ? { isError: true } : {}),
-			};
-		},
-	} satisfies ToolDefinition<typeof writeStdinParameters> & { docTopics(): Readonly<Record<string, string>> }));
-
-	const setOnExitParameters = Type.Object({
-		job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
-		on_exit: Type.Enum(["none", "wake"], {
-			description: '"none": disarm (also after eviction) as soon as auto-resume is unwanted. "wake": arm auto-resume while running, only when the human explicitly asked.',
-		}),
-	});
-	pi.registerTool(omompTool({
-		name: "set_on_exit",
-		...setOnExitDocumentation,
-		label: tr("Set exit wake", "设置退出唤醒"),
-		description:
-			"Change a terminal's on_exit policy without stopping the process." + setOnExitTopicPointers,
-		parameters: setOnExitParameters,
-		async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
-			ctx.ui ??= eventCtx.ui;
-			const { job_id: jobId, on_exit: policy } = params;
-			const session = ctx.store.get(jobId);
-			if (policy === "wake" && !session) {
+	pi.registerTool(
+		omompTool({
+			name: "write_stdin",
+			...writeStdinDocumentation,
+			label: tr("Send input", "发送输入"),
+			description: `Send input to a running terminal; returns output like a bash pty call.${writeStdinTopicPointers}`,
+			parameters: writeStdinParameters,
+			async execute(toolCallId, params, signal, onUpdate, eventCtx) {
+				ctx.ui ??= eventCtx.ui;
+				const shape = await runWriteStdin(ctx, params, signal, onUpdate, toolCallId);
+				updateRunningSessionsUi(ctx);
 				return {
-					content: [{ type: "text", text: missingTerminalText(ctx, jobId, `No such terminal: ${jobId}`) }],
-					details: { job_id: jobId, found: false },
+					content: [{ type: "text", text: renderProcessResultText(shape) }],
+					details: shape,
+					...(returnedAbnormally(shape) ? { isError: true } : {}),
 				};
-			}
-			const status = ctx.coordinator.setOnExit(jobId, policy, session);
-			if (!session && status === "already_none") {
-				return {
-					content: [{ type: "text", text: missingTerminalText(ctx, jobId, `No such terminal: ${jobId}`) }],
-					details: { job_id: jobId, found: false },
-				};
-			}
-			const running = session ? !session.hasExited : false;
-			const armed = ctx.coordinator.isArmed(jobId);
-			const text =
-				`set_on_exit job_id=${jobId} on_exit=${policy} → ${status}` +
-				(session ? (running ? " (process still running)" : " (process already exited)") : " (no stored terminal; coordinator only)") +
-				(armed ? "; wake armed" : "; wake not armed");
-			return {
-				content: [{ type: "text", text }],
-				details: {
-					job_id: jobId,
-					found: true,
-					on_exit: policy,
-					status,
-					running,
-					wake_armed: armed,
-					command: session?.displayCommand,
-					log_path: session?.logPath,
-					tool_time_utc: nowUtcIso(),
-				},
-			};
-		},
-	} satisfies ToolDefinition<typeof setOnExitParameters> & { docTopics(): Readonly<Record<string, string>> }));
+			},
+		} satisfies ToolDefinition<typeof writeStdinParameters> & { docTopics(): Readonly<Record<string, string>> }),
+	);
 
-	const monitorParameters = Type.Object({
-		job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
-		action: Type.Optional(Type.Enum(["start", "cancel"], { description: "start (default) establishes or replaces; cancel removes silently." })),
-		condition: Type.Optional(Type.String({ description: "JavaScript regex source without / delimiters. Omit both condition and judge to await completion only." })),
-		judge: Type.Optional(Type.String({ description: "Intent the judge checks each new screen against, e.g. \"the server is ready to accept requests\"; each screen judged met wakes you. Excludes condition." })),
-		judge_interval_ms: Type.Optional(Type.Number({ description: "With judge: time between judgments; default 60000, integer 1–2147483647. An unchanged screen is not judged again." })),
-		max_returns: Type.Optional(Type.Number({ description: "Positive safe integer; default 10 returns (matched batches or met screens). End does not count; the last return ends the monitor, not the process." })),
-		remind_after_ms: Type.Optional(Type.Number({ description: "Silence before one reminder quoting the current screen; default 1200000 (20 minutes), integer 1–2147483647. A return restarts it; the reminder neither counts toward max_returns nor ends the monitor." })),
-	});
-	pi.registerTool(omompTool({
-		name: "monitor",
-		...monitorDocumentation,
-		label: tr("Monitor", "监视"),
-		description:
-			"Wait for a running terminal's future output: each batch matching condition or each new screen the judge finds meets your intent wakes you; with neither, its end wakes you once." +
-			monitorTopicPointers,
-		parameters: monitorParameters,
-		async execute(_toolCallId, params, signal) {
-			let details: MonitorScriptResult;
-			try {
-				if (params.action === "cancel") {
-					details = { job_id: params.job_id, status: ctx.coordinator.cancelMonitor(params.job_id) ? "cancelled" : "not_monitored" };
-				} else {
-					const session = ctx.store.get(params.job_id);
-					if (!session) throw new MonitorError("unknown_job", missingTerminalText(ctx, params.job_id, `No such terminal: ${params.job_id}`));
-					const monitor = await ctx.coordinator.startMonitor(session, {
-						condition: params.condition, judge: params.judge, judgeIntervalMs: params.judge_interval_ms,
-						maxReturns: params.max_returns, remindAfterMs: params.remind_after_ms,
-					}, signal);
-					details = { job_id: params.job_id, status: "started", monitor };
-				}
-			} catch (error) {
-				if (!(error instanceof MonitorError)) throw error;
-				details = { job_id: params.job_id, status: "error", code: error.code, message: error.message };
-			}
-			return {
-				content: [{ type: "text", text: JSON.stringify(details) }],
-				details,
-				...(details.status === "error" ? { isError: true } : {}),
-			};
-		},
-	} satisfies ToolDefinition<typeof monitorParameters> & { docTopics(): Readonly<Record<string, string>> }));
-
-	const killSessionParameters = Type.Object({
-		job_id: Type.String({ description: JOB_ID_DESCRIPTION }),
-		signal: Type.Optional(Type.String({
-			description: 'Initial signal (default "SIGTERM"). Examples: SIGINT, SIGHUP, SIGKILL.',
-		})),
-	});
-	pi.registerTool(omompTool({
-		name: "kill_session",
-		...killSessionDocumentation,
-		label: tr("Terminate session", "结束会话"),
-		description:
-			"Terminate a terminal: SIGTERM, then SIGKILL after 2 s; on Windows any signal force-kills the process tree." +
-			killSessionTopicPointers,
-		parameters: killSessionParameters,
-		async execute(toolCallId, params, _signal, _onUpdate, eventCtx) {
-			ctx.ui ??= eventCtx.ui;
-			const sid = params.job_id;
-			const initial = normalizeSignal(params.signal);
-			const startedAt = Date.now();
-			const outcome = await terminateSessionById(ctx, sid, initial, { kind: "model", toolCallId });
-			if (!outcome) {
-				return {
-					content: [{ type: "text", text: missingTerminalText(ctx, sid, `No such terminal: ${sid}`) }],
-					details: {
-						operation: "kill_session",
-						status: "kill_failed",
-						running: false,
-						job_id: sid,
-						found: false,
-					} as const,
-				};
-			}
-			const { session, escalated, collected, killed } = outcome;
-			updateRunningSessionsUi(ctx);
-			const killFailure = killed
-				? session.failureMessage
-				: [
-						`process still running after ${initial}${escalated ? " and SIGKILL escalation" : ""}; ` +
-							"the terminal remains registered — retry kill_session or check permissions",
-						session.failureMessage,
-					]
-					.filter((value): value is string => Boolean(value))
-					.join("; ");
-			const details = finalizeKillResult({
-				wallTimeSec: (Date.now() - startedAt) / 1000,
-				collected,
-				totalBytes: session.totalBytesSeen,
-				jobId: sid,
-				pid: session.pid,
-				requestedSignal: initial,
-				exitCode: session.exitCode,
-				signal: session.signal,
-				failure: killFailure || null,
-				logPath: session.logPath,
-				cwd: session.cwd,
-				shell: session.shell,
-				command: session.displayCommand,
-				escalated,
-				killed,
-			});
-			return {
-				content: [{ type: "text", text: renderKillResultText(details) }],
-				details,
-			};
-		},
-	} satisfies ToolDefinition<typeof killSessionParameters> & { docTopics(): Readonly<Record<string, string>> }));
-
-	const listSessionsParameters = Type.Object({});
-	pi.registerTool(omompTool({
-		name: "list_sessions",
-		...listSessionsDocumentation,
-		label: tr("List sessions", "列出会话"),
-		description: "List this omp run's omp-actual-terminal terminals: running ones, and returned ones not yet reclaimed, with their titles and lifecycle state." + listSessionsTopicPointers,
-		parameters: listSessionsParameters,
-		async execute(_toolCallId, _params, _signal, _onUpdate, eventCtx) {
-			ctx.ui ??= eventCtx.ui;
-			for (const s of ctx.store.values()) if (s.hasExited) ctx.coordinator.observeViaListing(s.id);
-			updateRunningSessionsUi(ctx);
-			const now = Date.now();
-			const stored = ctx.store.values();
-			const sessions = stored
-				.sort((a, b) => a.startedAt - b.startedAt)
-				.map((s) => {
-					const life = ctx.lifecycle.status(s.id);
+	pi.registerTool(
+		omompTool({
+			name: "set_on_exit",
+			...setOnExitDocumentation,
+			label: tr("Set exit wake", "设置退出唤醒"),
+			description: `Change a terminal's on_exit policy without stopping the process.${setOnExitTopicPointers}`,
+			parameters: setOnExitParameters,
+			async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
+				ctx.ui ??= eventCtx.ui;
+				const { job_id: jobId, on_exit: policy } = params;
+				const session = ctx.store.get(jobId);
+				if (policy === "wake" && !session) {
 					return {
-						job_id: s.id,
-						title: s.title,
-						command: s.displayCommand,
-						cwd: s.cwd,
-						shell: s.shell,
-						pid: s.pid,
-						started_at_ms: s.startedAt,
-						elapsed_ms: now - s.startedAt,
-						running: !s.hasExited,
-						wake_armed: ctx.coordinator.isArmed(s.id),
-						monitor: ctx.coordinator.monitorStatus(s.id),
-						lifecycle: life ? { returned: outcomeText(life.outcome), read: life.read, phase: life.phase } : undefined,
-						exit_code: s.hasExited ? s.exitCode : undefined,
-						signal: s.hasExited ? (s.signal ?? undefined) : undefined,
-						failure_message: s.failureMessage ?? undefined,
-						output_bytes_total: s.totalBytesSeen,
-						log_path: s.logPath,
-						terminal_url: s.terminalUrl,
-						protocol: s.protocolSummary(),
+						content: [{ type: "text", text: missingTerminalText(ctx, jobId, `No such terminal: ${jobId}`) }],
+						details: { job_id: jobId, found: false },
 					};
+				}
+				const status = ctx.coordinator.setOnExit(jobId, policy, session);
+				if (!session && status === "already_none") {
+					return {
+						content: [{ type: "text", text: missingTerminalText(ctx, jobId, `No such terminal: ${jobId}`) }],
+						details: { job_id: jobId, found: false },
+					};
+				}
+				const running = session ? !session.hasExited : false;
+				const armed = ctx.coordinator.isArmed(jobId);
+				const text =
+					`set_on_exit job_id=${jobId} on_exit=${policy} → ${status}` +
+					(session ? (running ? " (process still running)" : " (process already exited)") : " (no stored terminal; coordinator only)") +
+					(armed ? "; wake armed" : "; wake not armed");
+				return {
+					content: [{ type: "text", text }],
+					details: {
+						job_id: jobId,
+						found: true,
+						on_exit: policy,
+						status,
+						running,
+						wake_armed: armed,
+						command: session?.displayCommand,
+						log_path: session?.logPath,
+						tool_time_utc: nowUtcIso(),
+					},
+				};
+			},
+		} satisfies ToolDefinition<typeof setOnExitParameters, SetOnExitDetails> & { docTopics(): Readonly<Record<string, string>> }),
+	);
+
+	pi.registerTool(
+		omompTool({
+			name: "monitor",
+			...monitorDocumentation,
+			label: tr("Monitor", "监视"),
+			description:
+				"Wait for a running terminal's future output: each batch matching condition or each new screen the judge finds meets your intent wakes you; with neither, its end wakes you once." +
+				monitorTopicPointers,
+			parameters: monitorParameters,
+			async execute(_toolCallId, params, signal) {
+				let details: MonitorScriptResult;
+				try {
+					if (params.action === "cancel") {
+						details = { job_id: params.job_id, status: ctx.coordinator.cancelMonitor(params.job_id) ? "cancelled" : "not_monitored" };
+					} else {
+						const session = ctx.store.get(params.job_id);
+						if (!session)
+							throw new MonitorError("unknown_job", missingTerminalText(ctx, params.job_id, `No such terminal: ${params.job_id}`));
+						const monitor = await ctx.coordinator.startMonitor(
+							session,
+							{
+								condition: params.condition,
+								judge: params.judge,
+								judgeIntervalMs: params.judge_interval_ms,
+								maxReturns: params.max_returns,
+								remindAfterMs: params.remind_after_ms,
+							},
+							signal,
+						);
+						details = { job_id: params.job_id, status: "started", monitor };
+					}
+				} catch (error) {
+					if (!(error instanceof MonitorError)) throw error;
+					details = { job_id: params.job_id, status: "error", code: error.code, message: error.message };
+				}
+				return {
+					content: [{ type: "text", text: JSON.stringify(details) }],
+					details,
+					...(details.status === "error" ? { isError: true } : {}),
+				};
+			},
+		} satisfies ToolDefinition<typeof monitorParameters, MonitorScriptResult> & { docTopics(): Readonly<Record<string, string>> }),
+	);
+
+	pi.registerTool(
+		omompTool({
+			name: "kill_session",
+			...killSessionDocumentation,
+			label: tr("Terminate session", "结束会话"),
+			description:
+				"Terminate a terminal: SIGTERM, then SIGKILL after 2 s; on Windows any signal force-kills the process tree." +
+				killSessionTopicPointers,
+			parameters: killSessionParameters,
+			async execute(toolCallId, params, _signal, _onUpdate, eventCtx) {
+				ctx.ui ??= eventCtx.ui;
+				const sid = params.job_id;
+				const initial = normalizeSignal(params.signal);
+				const startedAt = Date.now();
+				const outcome = await terminateSessionById(ctx, sid, initial, { kind: "model", toolCallId });
+				if (!outcome) {
+					return {
+						content: [{ type: "text", text: missingTerminalText(ctx, sid, `No such terminal: ${sid}`) }],
+						details: {
+							operation: "kill_session",
+							status: "kill_failed",
+							running: false,
+							job_id: sid,
+							found: false,
+						},
+					};
+				}
+				const { session, escalated, collected, killed } = outcome;
+				updateRunningSessionsUi(ctx);
+				const killFailure = killed
+					? session.failureMessage
+					: [
+							`process still running after ${initial}${escalated ? " and SIGKILL escalation" : ""}; ` +
+								"the terminal remains registered — retry kill_session or check permissions",
+							session.failureMessage,
+						]
+							.filter((value): value is string => Boolean(value))
+							.join("; ");
+				const details = finalizeKillResult({
+					wallTimeSec: (Date.now() - startedAt) / 1000,
+					collected,
+					totalBytes: session.totalBytesSeen,
+					jobId: sid,
+					pid: session.pid,
+					requestedSignal: initial,
+					exitCode: session.exitCode,
+					signal: session.signal,
+					failure: killFailure || null,
+					logPath: session.logPath,
+					cwd: session.cwd,
+					shell: session.shell,
+					command: session.displayCommand,
+					escalated,
+					killed,
 				});
-			const runningCount = sessions.filter((s) => s.running).length;
-			const returnedCount = sessions.filter((s) => s.lifecycle !== undefined).length;
-			const toolTimeUtc = nowUtcIso();
-			const lines = sessions.length
-				? sessions.map((s) => {
-						const exited = s.running
-							? ""
-							: `  [exited${s.exit_code !== undefined && s.exit_code !== null ? ` exit_code=${s.exit_code}` : ""}${s.signal ? ` signal=${s.signal}` : ""}]`;
-						const life = s.lifecycle ? `  [returned ${s.lifecycle.returned}; ${s.lifecycle.read ? "read" : "unread"}; ${s.lifecycle.phase}]` : "";
-						const wake = s.wake_armed ? " [wake]" : "";
-						const monitor = s.monitor ? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]` : "";
-						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(s.protocol).map((line) => `\n        ${line}`).join("")}`;
-					})
-				: ["  (no terminals)"];
-			const header = `omp-actual-terminal terminals (${runningCount} running, ${returnedCount} returned):`;
-			return {
-				content: [{ type: "text", text: `${header}\n${lines.join("\n")}\ntool_time_utc: ${toolTimeUtc}` }],
-				details: { sessions, running_count: runningCount, returned_count: returnedCount, tool_time_utc: toolTimeUtc },
-			};
-		},
-	} satisfies ToolDefinition<typeof listSessionsParameters> & { docTopics(): Readonly<Record<string, string>> }));
+				return {
+					content: [{ type: "text", text: renderKillResultText(details) }],
+					details,
+				};
+			},
+		} satisfies ToolDefinition<typeof killSessionParameters, KillSessionDetails> & { docTopics(): Readonly<Record<string, string>> }),
+	);
+
+	pi.registerTool(
+		omompTool({
+			name: "list_sessions",
+			...listSessionsDocumentation,
+			label: tr("List sessions", "列出会话"),
+			description:
+				"List this omp run's omp-actual-terminal terminals: running ones, and returned ones not yet reclaimed, with their titles and lifecycle state." +
+				listSessionsTopicPointers,
+			parameters: listSessionsParameters,
+			async execute(_toolCallId, _params, _signal, _onUpdate, eventCtx) {
+				ctx.ui ??= eventCtx.ui;
+				for (const s of ctx.store.values()) if (s.hasExited) ctx.coordinator.observeViaListing(s.id);
+				updateRunningSessionsUi(ctx);
+				const now = Date.now();
+				const stored = ctx.store.values();
+				const sessions = stored
+					.sort((a, b) => a.startedAt - b.startedAt)
+					.map((s): ListedSession => {
+						const life = ctx.lifecycle.status(s.id);
+						return {
+							job_id: s.id,
+							title: s.title,
+							command: s.displayCommand,
+							cwd: s.cwd,
+							shell: s.shell,
+							pid: s.pid,
+							started_at_ms: s.startedAt,
+							elapsed_ms: now - s.startedAt,
+							running: !s.hasExited,
+							wake_armed: ctx.coordinator.isArmed(s.id),
+							monitor: ctx.coordinator.monitorStatus(s.id),
+							lifecycle: life ? { returned: outcomeText(life.outcome), read: life.read, phase: life.phase } : undefined,
+							exit_code: s.hasExited ? s.exitCode : undefined,
+							signal: s.hasExited ? (s.signal ?? undefined) : undefined,
+							failure_message: s.failureMessage ?? undefined,
+							output_bytes_total: s.totalBytesSeen,
+							log_path: s.logPath,
+							terminal_url: s.terminalUrl,
+							protocol: s.protocolSummary(),
+						};
+					});
+				const runningCount = sessions.filter((s) => s.running).length;
+				const returnedCount = sessions.filter((s) => s.lifecycle !== undefined).length;
+				const toolTimeUtc = nowUtcIso();
+				const lines = sessions.length
+					? sessions.map((s) => {
+							const exited = s.running
+								? ""
+								: `  [exited${s.exit_code !== undefined && s.exit_code !== null ? ` exit_code=${s.exit_code}` : ""}${s.signal ? ` signal=${s.signal}` : ""}]`;
+							const life = s.lifecycle
+								? `  [returned ${s.lifecycle.returned}; ${s.lifecycle.read ? "read" : "unread"}; ${s.lifecycle.phase}]`
+								: "";
+							const wake = s.wake_armed ? " [wake]" : "";
+							const monitor = s.monitor
+								? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]`
+								: "";
+							return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${(`${(s.elapsed_ms / 1000).toFixed(1)}s`).padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(
+								s.protocol,
+							)
+								.map((line) => `\n        ${line}`)
+								.join("")}`;
+						})
+					: ["  (no terminals)"];
+				const header = `omp-actual-terminal terminals (${runningCount} running, ${returnedCount} returned):`;
+				return {
+					content: [{ type: "text", text: `${header}\n${lines.join("\n")}\ntool_time_utc: ${toolTimeUtc}` }],
+					details: { sessions, running_count: runningCount, returned_count: returnedCount, tool_time_utc: toolTimeUtc },
+				};
+			},
+		} satisfies ToolDefinition<typeof listSessionsParameters, ListSessionsDetails> & { docTopics(): Readonly<Record<string, string>> }),
+	);
 
 	return {
 		store: () => ctx.store,

@@ -33,9 +33,11 @@ requalification are in [docs/DEV.md](docs/DEV.md).
 
 ## Verification
 
-- `bun run check` (`tsc --noEmit`) and `OMOMP_LANG=en bun run test` must pass
-  before a commit; the tests assert English UI text. While iterating, run
-  `bun test ./tests/<file>.test.ts`.
+- `bun run check` (Biome and `tsc --noEmit`) and `OMOMP_LANG=en bun run test`
+  must pass before a commit; the tests assert English UI text. While iterating,
+  run `bun test ./tests/<file>.test.ts`. A change to process, wake, lifecycle
+  or presentation behaviour also needs
+  `OMOMP_LANG=en bun test ./scripts/manual-e2e/`.
 - Stub-host tests do not prove host behaviour. A change to tools, results,
   presentation or omp seams also needs a run in real omp:
   `omp --no-extensions -e "$PWD/src/index.ts" --no-session`, or add

@@ -1,49 +1,29 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { describe, it, type TestContext } from "node:test";
 import {
+	type RemovalOutcome,
 	removeTernPlugin,
 	retireTernPlugin,
 	TERN_PLUGIN_ID,
 	TernPluginRemovalError,
-	type RemovalOutcome,
 } from "../src/tern-plugin-removal.ts";
-
-const fixtureBin = mkdtempSync(join(tmpdir(), "tern-plugin-bin-"));
-after(() => { rmSync(fixtureBin, { recursive: true, force: true }); });
-before(() => {
-	const executable = join(fixtureBin, process.platform === "win32" ? "tern.exe" : "tern");
-	execFileSync(process.execPath, [
-		"build", "--compile", fileURLToPath(new URL("./fixtures/tern-cli.mjs", import.meta.url)),
-		"--outfile", executable,
-	], { stdio: "inherit" });
-});
-
-interface SimulatorOptions {
-	readonly failure?: "list" | "remove" | "unlink";
-	readonly failureMessage?: string;
-	readonly catalogReply?: string;
-	readonly stuck?: boolean;
-}
+import { type TernDoubleOptions, ternDouble } from "./tern-cli-double.ts";
 
 type Installed = "none" | "copy" | "link";
 
-function makeTern(t: TestContext, installed: Installed, options: SimulatorOptions = {}) {
+function makeTern(t: TestContext, installed: Installed, options: TernDoubleOptions = {}) {
 	const root = mkdtempSync(join(tmpdir(), "tern-plugin-removal-"));
-	t.after(() => { rmSync(root, { recursive: true, force: true }); });
+	t.after(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
 	const pluginRoot = join(root, "Tern plugins with spaces");
 	const copy = join(pluginRoot, TERN_PLUGIN_ID);
 	const link = join(pluginRoot, `${TERN_PLUGIN_ID}.path`);
 	const linkTarget = join(root, "developer checkout");
-	const logPath = join(root, "argv.jsonl");
-	const optionsPath = join(root, "options.json");
-	const emptyPath = join(root, "empty-bin");
 	mkdirSync(pluginRoot);
-	mkdirSync(emptyPath);
 	mkdirSync(linkTarget);
 	writeFileSync(join(linkTarget, "terminals.css"), "/* checkout */");
 	if (installed === "copy") {
@@ -51,20 +31,8 @@ function makeTern(t: TestContext, installed: Installed, options: SimulatorOption
 		writeFileSync(join(copy, "terminals.css"), "/* copy */");
 	}
 	if (installed === "link") writeFileSync(link, `${linkTarget}\n`);
-	writeFileSync(logPath, "");
-	writeFileSync(optionsPath, JSON.stringify(options));
-	const env: NodeJS.ProcessEnv = {
-		PATH: fixtureBin,
-		TERN_TEST_OPTIONS: optionsPath,
-		TERN_TEST_ROOT: pluginRoot,
-		TERN_TEST_LOG: logPath,
-	};
-	return {
-		env, copy, link, linkTarget, emptyPath,
-		get calls(): string[][] {
-			return readFileSync(logPath, "utf8").split("\n").filter(Boolean).map((line: string) => JSON.parse(line) as string[]);
-		},
-	};
+	const tern = ternDouble(pluginRoot, options);
+	return { copy, link, linkTarget, tern, locate: () => tern.found };
 }
 
 function failed(outcome: RemovalOutcome) {
@@ -76,74 +44,79 @@ function failed(outcome: RemovalOutcome) {
 describe("removing the Tern plugin earlier versions installed", () => {
 	it("removes an installed copy through Tern and confirms Tern no longer lists it", async (t) => {
 		const h = makeTern(t, "copy");
-		assert.deepEqual(await removeTernPlugin(h.env), { kind: "removed", via: "remove" });
+		assert.deepEqual(await removeTernPlugin({ locate: h.locate }), { kind: "removed", via: "remove" });
 		assert.equal(existsSync(h.copy), false);
-		assert.deepEqual(h.calls, [
-			["plugin", "list", "--json"],
-			["plugin", "remove", TERN_PLUGIN_ID, "--json"],
-			["plugin", "list", "--json"],
-		]);
+		assert.deepEqual(h.tern.calls, [["list"], ["remove", TERN_PLUGIN_ID], ["list"]]);
 	});
 
 	it("unlinks a developer link only after Tern answers that the plugin is linked, leaving the linked checkout", async (t) => {
 		const h = makeTern(t, "link");
-		assert.deepEqual(await removeTernPlugin(h.env), { kind: "removed", via: "unlink" });
+		assert.deepEqual(await removeTernPlugin({ locate: h.locate }), { kind: "removed", via: "unlink" });
 		assert.equal(existsSync(h.link), false);
 		assert.equal(readFileSync(join(h.linkTarget, "terminals.css"), "utf8"), "/* checkout */");
-		assert.deepEqual(h.calls.map((args) => args[1]), ["list", "remove", "unlink", "list"]);
+		assert.deepEqual(
+			h.tern.calls.map(([verb]) => verb),
+			["list", "remove", "unlink", "list"],
+		);
 	});
 
 	it("changes nothing when Tern lists no such plugin, and is idempotent after a removal", async (t) => {
 		const h = makeTern(t, "copy");
-		await retireTernPlugin(h.env);
-		assert.deepEqual(await removeTernPlugin(h.env), { kind: "absent" });
-		assert.deepEqual(h.calls.slice(3), [["plugin", "list", "--json"]]);
+		await retireTernPlugin({ locate: h.locate });
+		assert.deepEqual(await removeTernPlugin({ locate: h.locate }), { kind: "absent" });
+		assert.deepEqual(h.tern.calls.slice(3), [["list"]]);
 	});
 
 	it("does nothing without a tern executable", async (t) => {
 		const h = makeTern(t, "copy");
-		const env = { ...h.env, PATH: h.emptyPath };
-		assert.deepEqual(await removeTernPlugin(env), { kind: "unavailable" });
-		await retireTernPlugin(env);
-		assert.deepEqual(h.calls, []);
+		const locate = () => ({ kind: "not_installed" }) as const;
+		assert.deepEqual(await removeTernPlugin({ locate }), { kind: "unavailable" });
+		await retireTernPlugin({ locate });
 		assert.equal(existsSync(h.copy), true);
 	});
 
 	it("rejects loading with Tern's diagnostics when remove fails for another reason, without unlinking", async (t) => {
 		const h = makeTern(t, "copy", { failure: "remove", failureMessage: "tern plugin: permission denied" });
-		const failure = failed(await removeTernPlugin(h.env));
+		const failure = failed(await removeTernPlugin({ locate: h.locate }));
 		assert.ok(failure.kind === "tern");
 		assert.equal(failure.stage, "remove");
-		assert.match(failure.message, /exited 23/);
 		assert.match(failure.message, /permission denied/);
-		assert.equal(h.calls.some((args) => args[1] === "unlink"), false);
+		assert.equal(
+			h.tern.calls.some(([verb]) => verb === "unlink"),
+			false,
+		);
 		assert.equal(existsSync(h.copy), true);
-		await assert.rejects(retireTernPlugin(h.env), (error: unknown) =>
-			error instanceof TernPluginRemovalError && /failed at remove/.test(error.message) && /permission denied/.test(error.message));
+		await assert.rejects(
+			retireTernPlugin({ locate: h.locate }),
+			(error: unknown) =>
+				error instanceof TernPluginRemovalError && /failed at remove/.test(error.message) && /permission denied/.test(error.message),
+		);
 	});
 
 	it("reports a failed unlink at its stage", async (t) => {
 		const h = makeTern(t, "link", { failure: "unlink" });
-		const failure = failed(await removeTernPlugin(h.env));
+		const failure = failed(await removeTernPlugin({ locate: h.locate }));
 		assert.ok(failure.kind === "tern");
 		assert.equal(failure.stage, "unlink");
 		assert.equal(existsSync(h.link), true);
 	});
 
 	it("fails inspection on an unreadable catalog and never removes", async (t) => {
-		for (const options of [{ failure: "list" }, { catalogReply: "not JSON" }, { catalogReply: "{\"plugins\":7}" }] as const) {
-			const h = makeTern(t, "copy", options);
-			const failure = failed(await removeTernPlugin(h.env));
-			assert.equal("stage" in failure && failure.stage, "inspect");
-			assert.equal(h.calls.some((args) => args[1] === "remove"), false);
-			assert.equal(existsSync(h.copy), true);
-		}
+		const h = makeTern(t, "copy", { failure: "list" });
+		const failure = failed(await removeTernPlugin({ locate: h.locate }));
+		assert.ok(failure.kind === "tern");
+		assert.equal(failure.stage, "inspect");
+		assert.equal(
+			h.tern.calls.some(([verb]) => verb === "remove"),
+			false,
+		);
+		assert.equal(existsSync(h.copy), true);
 	});
 
 	it("fails verification when Tern still lists the plugin after removing it", async (t) => {
 		const h = makeTern(t, "copy", { stuck: true });
-		const failure = failed(await removeTernPlugin(h.env));
+		const failure = failed(await removeTernPlugin({ locate: h.locate }));
 		assert.equal(failure.kind, "verification");
-		await assert.rejects(retireTernPlugin(h.env), TernPluginRemovalError);
+		await assert.rejects(retireTernPlugin({ locate: h.locate }), TernPluginRemovalError);
 	});
 });

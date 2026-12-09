@@ -48,7 +48,13 @@ interface CappedLog {
 	readonly errors: readonly Error[];
 }
 
-async function writeCapped(path: string, raw: boolean, targetBytes: number, linesPerWrite: number, decorate: (line: string, index: number) => string): Promise<CappedLog> {
+async function writeCapped(
+	path: string,
+	raw: boolean,
+	targetBytes: number,
+	linesPerWrite: number,
+	decorate: (line: string, index: number) => string,
+): Promise<CappedLog> {
 	const errors: Error[] = [];
 	const log = SessionLog.open(path, (error) => errors.push(error), logOptions(raw));
 	let totalBytes = 0;
@@ -93,6 +99,7 @@ describe("session log cap", () => {
 		const omitted = Number(notice[1]);
 		assert.equal(omitted + (result.size - (firstNewline + 1)), result.totalBytes, "omitted + kept equals every byte handed to the writer");
 		const lines = result.text.split("\n");
+		assert.ok(lines[1] !== undefined, "a tail line follows the truncation notice");
 		assert.match(lines[1], NUMBERED_LINE, "the tail starts at a line boundary");
 		assert.equal(lines[lines.length - 1], "", "the file ends with a newline");
 		assert.equal(`${lines[lines.length - 2]}\n`, result.lastLine, "the last written line is the last line");
@@ -118,6 +125,7 @@ describe("session log cap", () => {
 		assert.ok(notice, "first line is the truncation notice");
 		assert.equal(Number(notice[1]) + (size - (firstNewline + 1)), bytes.length);
 		const lines = file.split("\n");
+		assert.ok(lines[1] !== undefined, "a tail line follows the truncation notice");
 		assert.match(lines[1], NUMBERED_LINE);
 		assert.equal(`${lines[lines.length - 2]}\n`, numberedLine(index - 1));
 	});
@@ -215,7 +223,11 @@ function irregularChunks(bytes: Uint8Array, maxSize: number): Uint8Array[] {
 	return chunks;
 }
 
-async function sanitizedOutput(path: string, writes: readonly Uint8Array[], visibleScreen: () => string | undefined = () => undefined): Promise<string> {
+async function sanitizedOutput(
+	path: string,
+	writes: readonly Uint8Array[],
+	visibleScreen: () => string | undefined = () => undefined,
+): Promise<string> {
 	const errors: Error[] = [];
 	const log = SessionLog.open(path, (error) => errors.push(error), { raw: false, visibleScreen });
 	for (const write of writes) log.write(write);
@@ -279,10 +291,20 @@ describe("session log sanitizing", () => {
 		const lines = text.split("\n");
 		assert.ok(lines.includes("[spinner 1999/2000] downloading packages..."));
 		assert.ok(!text.includes("[spinner 1998/2000]"));
-		const order = ["build done", "[alternate screen entered]", "[alternate screen left]", "all finished"].map((line) => lines.indexOf(line));
-		assert.ok(order.every((position) => position >= 0), `lines present: ${order}`);
-		assert.deepEqual(order, [...order].sort((a, b) => a - b));
-		assert.ok(lines.includes(frameText.split("\n")[0]), "the final screen snapshot is kept");
+		const order = ["build done", "[alternate screen entered]", "[alternate screen left]", "all finished"].map((line) =>
+			lines.indexOf(line),
+		);
+		assert.ok(
+			order.every((position) => position >= 0),
+			`lines present: ${order}`,
+		);
+		assert.deepEqual(
+			order,
+			[...order].sort((a, b) => a - b),
+		);
+		const [firstRow] = frameText.split("\n");
+		assert.ok(firstRow, "the sample frame has a nonempty first row");
+		assert.ok(lines.includes(firstRow), "the final screen snapshot is kept");
 	});
 
 	it("produces one exact output for every two-way split and for byte-by-byte writes", async () => {
@@ -330,7 +352,10 @@ describe("session log sanitizing", () => {
 
 	it("closes a pending line before entering the alternate screen", async () => {
 		const input = encoder.encode("prompt$ \u001b[?1049hdropped\r\ntext\u001b[?1049l");
-		assert.equal(await sanitizedOutput(join(dir, "pending-enter.log"), [input]), "prompt$ \n[alternate screen entered]\n[alternate screen left]\n");
+		assert.equal(
+			await sanitizedOutput(join(dir, "pending-enter.log"), [input]),
+			"prompt$ \n[alternate screen entered]\n[alternate screen left]\n",
+		);
 	});
 
 	it("writes the snapshot and a left-at-exit line when the log ends inside the alternate screen", async () => {
@@ -428,12 +453,12 @@ describe("session log sanitizing", () => {
 
 const SAMPLE_CHILD_SCRIPT = [
 	'let text = "";',
-	'for (let index = 0; index < 2000; index++) text += `\\r\\x1b[36m[spinner ${index}/2000]\\x1b[0m downloading packages...`;',
+	'for (let index = 0; index < 2000; index++) text += "\\r\\x1b[36m[spinner " + index + "/2000]\\x1b[0m downloading packages...";',
 	'text += "\\nbuild done\\n\\x1b[?1049h";',
 	"for (let frame = 0; frame < 150; frame++) {",
 	'\ttext += "\\x1b[H";',
 	"\tfor (let row = 0; row < 40; row++) {",
-	"\t\ttext += `\\x1b[38;5;${(row + frame) % 256}m${String.fromCharCode(65 + ((row + frame) % 26)).repeat(120)}\\x1b[0m`;",
+	'\t\ttext += "\\x1b[38;5;" + ((row + frame) % 256) + "m" + String.fromCharCode(65 + ((row + frame) % 26)).repeat(120) + "\\x1b[0m";',
 	'\t\tif (row < 39) text += "\\r\\n";',
 	"\t}",
 	"}",
@@ -479,27 +504,47 @@ describe("session log through a real terminal", { skip: IS_WINDOWS }, () => {
 		const bytes = await runSampleChild(false);
 		assert.ok(bytes.length < 16384, `size ${bytes.length}`);
 		assert.ok(!bytes.includes(0x1b), "no escape byte");
-		const lines = bytes.toString("utf8").split("\n").map((line) => line.replace(/\r$/, ""));
+		const lines = bytes
+			.toString("utf8")
+			.split("\n")
+			.map((line) => line.replace(/\r$/, ""));
 		assert.ok(lines.includes("[spinner 1999/2000] downloading packages..."));
-		const order = ["build done", "[alternate screen entered]", "[alternate screen left]", "all finished"].map((line) => lines.indexOf(line));
-		assert.ok(order.every((position) => position >= 0), `lines present: ${order}`);
-		assert.deepEqual(order, [...order].sort((a, b) => a - b));
+		const order = ["build done", "[alternate screen entered]", "[alternate screen left]", "all finished"].map((line) =>
+			lines.indexOf(line),
+		);
+		assert.ok(
+			order.every((position) => position >= 0),
+			`lines present: ${order}`,
+		);
+		assert.deepEqual(
+			order,
+			[...order].sort((a, b) => a - b),
+		);
 		const finalFrame = Array.from({ length: 40 }, (_, row) => String.fromCharCode(65 + ((row + 149) % 26)).repeat(120));
 		assert.deepEqual(lines.slice(order[1]! + 1, order[2]), finalFrame, "the snapshot is the last frame drawn before leaving");
 	});
 
 	it("stores each alternate screen as it was just before its leave, also for two within one write", async () => {
-		const bytes = await runSampleChild(false, 'process.stdout.write("\\x1b[?1049h\\x1b[HFIRST\\x1b[?1049l\\x1b[?1049h\\x1b[2J\\x1b[HSECOND\\x1b[?1049lend\\n");');
-		const lines = bytes.toString("utf8").split("\n").map((line) => line.replace(/\r$/, ""));
-		assert.deepEqual(lines.filter((line) => line !== ""), [
-			"[alternate screen entered]",
-			"FIRST",
-			"[alternate screen left]",
-			"[alternate screen entered]",
-			"SECOND",
-			"[alternate screen left]",
-			"end",
-		]);
+		const bytes = await runSampleChild(
+			false,
+			'process.stdout.write("\\x1b[?1049h\\x1b[HFIRST\\x1b[?1049l\\x1b[?1049h\\x1b[2J\\x1b[HSECOND\\x1b[?1049lend\\n");',
+		);
+		const lines = bytes
+			.toString("utf8")
+			.split("\n")
+			.map((line) => line.replace(/\r$/, ""));
+		assert.deepEqual(
+			lines.filter((line) => line !== ""),
+			[
+				"[alternate screen entered]",
+				"FIRST",
+				"[alternate screen left]",
+				"[alternate screen entered]",
+				"SECOND",
+				"[alternate screen left]",
+				"end",
+			],
+		);
 	});
 
 	it("stores the raw byte stream when OMP_ACTUAL_TERMINAL_RAW_LOG is 1", async () => {

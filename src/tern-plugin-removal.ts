@@ -1,5 +1,5 @@
+import { findTern, type TernFindResult, type TernPluginCli } from "./omomp-shared/tern-plugin.ts";
 import { sanitizeOutputText } from "./output-safety.ts";
-import { findTern, type TernPluginCli } from "./omomp-shared/tern-plugin.ts";
 
 export const TERN_PLUGIN_ID = "omp-unified-exec";
 const CLI_TIMEOUT_MS = 75_000;
@@ -18,14 +18,19 @@ export type RemovalOutcome =
 	| { readonly kind: "removed"; readonly via: "remove" | "unlink" }
 	| { readonly kind: "failed"; readonly failure: RemovalFailure };
 
+export interface RemovalOptions {
+	readonly env?: NodeJS.ProcessEnv;
+	readonly locate?: () => TernFindResult;
+}
+
 async function listed(cli: TernPluginCli, stage: "inspect" | "verify"): Promise<boolean | RemovalOutcome> {
 	const catalog = await cli.list();
 	if (!catalog.ok) return { kind: "failed", failure: { kind: "tern", stage, message: catalog.error.message } };
 	return catalog.value.some((plugin) => plugin.id === TERN_PLUGIN_ID);
 }
 
-export async function removeTernPlugin(env: NodeJS.ProcessEnv): Promise<RemovalOutcome> {
-	const found = findTern({ env, timeoutMs: CLI_TIMEOUT_MS });
+export async function removeTernPlugin(options: RemovalOptions = {}): Promise<RemovalOutcome> {
+	const found = options.locate === undefined ? findTern({ env: options.env ?? process.env, timeoutMs: CLI_TIMEOUT_MS }) : options.locate();
 	if (found.kind === "not_installed") return { kind: "unavailable" };
 	const cli = found.cli;
 	const before = await listed(cli, "inspect");
@@ -70,8 +75,8 @@ export class TernPluginRemovalError extends Error {
 	}
 }
 
-export async function retireTernPlugin(env: NodeJS.ProcessEnv = process.env): Promise<void> {
-	const outcome = await removeTernPlugin(env);
+export async function retireTernPlugin(options: RemovalOptions = {}): Promise<void> {
+	const outcome = await removeTernPlugin(options);
 	switch (outcome.kind) {
 		case "unavailable":
 		case "absent":

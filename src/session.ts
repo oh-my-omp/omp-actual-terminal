@@ -1,17 +1,20 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { SessionLog, sessionLogName } from "./log-archive.ts";
-import { detachTerminalReader, discardLiveTerminal, freezeTerminal, readTerminal, registerTerminal } from "./terminal-resource.ts";
-import { detectInputPrompt, inputWaitNotice } from "./input-wait.ts";
-import type { NoticeAlert } from "./terminal-notice.ts";
-import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
-import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monitor-subscription.ts";
 import { type CollectResult, type FinalScreenOutput, NO_OUTPUT, type NoOutput } from "./collect.ts";
+import { detectInputPrompt, inputWaitNotice } from "./input-wait.ts";
+import { SessionLog, sessionLogName } from "./log-archive.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
+import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monitor-subscription.ts";
 import { Gate, Notify } from "./notify.ts";
 import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type ProcessExit, type SpawnedChild, spawnChild } from "./pty.ts";
+import type { NoticeAlert } from "./terminal-notice.ts";
+import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
+import { detachTerminalReader, discardLiveTerminal, freezeTerminal, readTerminal, registerTerminal } from "./terminal-resource.ts";
 import { type StyledScreen, type TerminalAppearance, TerminalScreen, type TerminalSnapshot } from "./terminal-screen.ts";
+
+function errorText(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
 
 export interface SessionSpawnOptions {
 	command: readonly string[];
@@ -120,29 +123,33 @@ export class ExecSession {
 		const self = new ExecSession(id, opts);
 
 		try {
-			self.log = SessionLog.open(self.logPath, (err) => {
-				// The child is
-				// still running: record the failure and stop mirroring writes, but
-				// do NOT mark the session exited — that would make it unkillable
-				// (kill() no-ops once hasExited) and orphan the process.
-				self.recordFailure(`log stream error: ${err?.message ?? err}`);
-				self.log = undefined;
-			}, {
-				raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
-				visibleScreen: (point) => {
-					switch (point.kind) {
-						case "leave":
-							self.feedScreenTo(point.offset);
-							break;
-						case "exit":
-							break;
-					}
-					const snapshot = self.screen?.snapshot();
-					return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
+			self.log = SessionLog.open(
+				self.logPath,
+				(err) => {
+					// The child is
+					// still running: record the failure and stop mirroring writes, but
+					// do NOT mark the session exited — that would make it unkillable
+					// (kill() no-ops once hasExited) and orphan the process.
+					self.recordFailure(`log stream error: ${err?.message ?? err}`);
+					self.log = undefined;
 				},
-			});
-		} catch (err: any) {
-			self.markFailure(`failed to open log file ${self.logPath}: ${err?.message ?? err}`);
+				{
+					raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
+					visibleScreen: (point) => {
+						switch (point.kind) {
+							case "leave":
+								self.feedScreenTo(point.offset);
+								break;
+							case "exit":
+								break;
+						}
+						const snapshot = self.screen?.snapshot();
+						return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
+					},
+				},
+			);
+		} catch (err) {
+			self.markFailure(`failed to open log file ${self.logPath}: ${errorText(err)}`);
 			self.exitedAc.abort();
 			self.outputClosed.close();
 			return self;
@@ -157,8 +164,8 @@ export class ExecSession {
 				cols,
 				rows,
 			});
-		} catch (err: any) {
-			self.markFailure(err?.message ?? String(err));
+		} catch (err) {
+			self.markFailure(errorText(err));
 			void self.log?.end();
 			self.log = undefined;
 			self.exitedAc.abort();
@@ -252,8 +259,14 @@ export class ExecSession {
 			alerted = fingerprint;
 			onAlert({
 				notice: inputWaitNotice({
-					jobId: this.id, title: this.title, command: this.displayCommand, prompt, screen: probe.kind, quietMs,
-					terminalUrl: this.terminalUrl, logPath: this.logPath,
+					jobId: this.id,
+					title: this.title,
+					command: this.displayCommand,
+					prompt,
+					screen: probe.kind,
+					quietMs,
+					terminalUrl: this.terminalUrl,
+					logPath: this.logPath,
 				}),
 				current: () => !this.hasExited && this.screen === screen && screen.unseen(probe.revision),
 			});
@@ -301,8 +314,7 @@ export class ExecSession {
 		for (const listener of this.exitListeners) {
 			try {
 				listener(this);
-			} catch {
-			}
+			} catch {}
 		}
 	}
 
@@ -358,22 +370,33 @@ export class ExecSession {
 		const screen = this.screen;
 		if (this.hasExited || !screen) return "not_running";
 		if (listener.watchesLines) {
-			return screen.subscribeLines(() => !this.hasExited, (lines) => listener.lines(lines), (handle) => {
-				const unsubscribeClose = this.outputClosed.subscribe(() => {
-					if (handle.finish()) listener.end();
-				});
-				const source: MonitorSourceHandle = {
-					cancel: () => { unsubscribeClose(); handle.cancel(); },
-					drain: () => handle.drain(),
-				};
-				try {
-					if (!accept(source)) { source.cancel(); return false; }
-					return true;
-				} catch (error) {
-					source.cancel();
-					throw error;
-				}
-			}, signal);
+			return screen.subscribeLines(
+				() => !this.hasExited,
+				(lines) => listener.lines(lines),
+				(handle) => {
+					const unsubscribeClose = this.outputClosed.subscribe(() => {
+						if (handle.finish()) listener.end();
+					});
+					const source: MonitorSourceHandle = {
+						cancel: () => {
+							unsubscribeClose();
+							handle.cancel();
+						},
+						drain: () => handle.drain(),
+					};
+					try {
+						if (!accept(source)) {
+							source.cancel();
+							return false;
+						}
+						return true;
+					} catch (error) {
+						source.cancel();
+						throw error;
+					}
+				},
+				signal,
+			);
 		}
 		let active = true;
 		const handle: MonitorSourceHandle = {
@@ -390,7 +413,10 @@ export class ExecSession {
 			listener.end();
 		});
 		try {
-			if (!accept(handle)) { handle.cancel(); return "cancelled"; }
+			if (!accept(handle)) {
+				handle.cancel();
+				return "cancelled";
+			}
 		} catch (error) {
 			handle.cancel();
 			throw error;

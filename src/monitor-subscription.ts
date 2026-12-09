@@ -1,7 +1,7 @@
 import { sanitizeOutputText } from "./output-safety.ts";
-import type { TerminalSnapshot } from "./terminal-screen.ts";
 import type { ScreenJudge } from "./screen-judge.ts";
 import type { MonitorEndReason, MonitorReturns, MonitorWatch, NoticeBody, NoticeOutcome, TerminalNotice } from "./terminal-notice.ts";
+import type { TerminalSnapshot } from "./terminal-screen.ts";
 
 export type { MonitorEndReason } from "./terminal-notice.ts";
 
@@ -25,7 +25,11 @@ export interface MonitorSession {
 	readonly logPath: string;
 	readonly lastOutputAt: number;
 	liveSnapshot(): TerminalSnapshot | undefined;
-	subscribeMonitor(listener: MonitorListener, accept: (handle: MonitorSourceHandle) => boolean, signal?: AbortSignal): Promise<MonitorStart>;
+	subscribeMonitor(
+		listener: MonitorListener,
+		accept: (handle: MonitorSourceHandle) => boolean,
+		signal?: AbortSignal,
+	): Promise<MonitorStart>;
 }
 
 export type MonitorCondition =
@@ -81,11 +85,15 @@ export interface MonitorConditionInput {
 
 export function parseMonitorCondition(input: MonitorConditionInput): MonitorCondition {
 	if (input.judge === undefined) {
-		if (input.judgeIntervalMs !== undefined) throw new MonitorError("invalid_judge_interval_ms", "judge_interval_ms is valid only with judge");
+		if (input.judgeIntervalMs !== undefined)
+			throw new MonitorError("invalid_judge_interval_ms", "judge_interval_ms is valid only with judge");
 		if (input.condition === undefined) return { kind: "end" };
 		const source = input.condition;
-		try { return { kind: "regex", source, regex: new RegExp(source) }; }
-		catch { throw new MonitorError("invalid_condition", "condition must be a JavaScript regular expression source"); }
+		try {
+			return { kind: "regex", source, regex: new RegExp(source) };
+		} catch {
+			throw new MonitorError("invalid_condition", "condition must be a JavaScript regular expression source");
+		}
 	}
 	if (input.condition !== undefined) throw new MonitorError("invalid_judge", "judge and condition exclude each other");
 	const intent = input.judge.trim();
@@ -107,16 +115,23 @@ export function parseRemindAfter(value: number | undefined): number {
 
 export type MonitorSend = (notice: TerminalNotice, current: () => boolean) => Promise<NoticeOutcome>;
 
-export type MonitorAttachment =
-	| { readonly kind: "attached"; readonly matched: () => void }
-	| { readonly kind: "live" };
+export type MonitorAttachment = { readonly kind: "attached"; readonly matched: () => void } | { readonly kind: "live" };
 
-type MonitorBody = Extract<NoticeBody, { kind: "monitor_end" | "monitor_match" | "monitor_judge_match" | "monitor_judge_failed" | "monitor_silent" }>;
+type MonitorBody = Extract<
+	NoticeBody,
+	{ kind: "monitor_end" | "monitor_match" | "monitor_judge_match" | "monitor_judge_failed" | "monitor_silent" }
+>;
 
-interface Batch { lines: string[]; omitted: number }
+interface Batch {
+	lines: string[];
+	omitted: number;
+}
 
 function screenLines(snapshot: TerminalSnapshot): string[] {
-	return snapshot.text.split("\n").map((line) => sanitizeOutputText(line).trimEnd().slice(0, MAX_LINE_CHARS)).filter((line) => line !== "");
+	return snapshot.text
+		.split("\n")
+		.map((line) => sanitizeOutputText(line).trimEnd().slice(0, MAX_LINE_CHARS))
+		.filter((line) => line !== "");
 }
 
 export class MonitorSubscription implements MonitorListener {
@@ -155,20 +170,29 @@ export class MonitorSubscription implements MonitorListener {
 	) {
 		this.watchesLines = condition.kind === "regex";
 		switch (condition.kind) {
-			case "end": this.watch = { kind: "end" }; break;
-			case "regex": this.watch = { kind: "regex", condition: condition.source }; break;
-			case "judge": this.watch = { kind: "judge", intent: condition.intent, intervalMs: condition.intervalMs }; break;
+			case "end":
+				this.watch = { kind: "end" };
+				break;
+			case "regex":
+				this.watch = { kind: "regex", condition: condition.source };
+				break;
+			case "judge":
+				this.watch = { kind: "judge", intent: condition.intent, intervalMs: condition.intervalMs };
+				break;
 		}
 	}
 
-	attach(handle: MonitorSourceHandle): void { this.handle = handle; }
+	attach(handle: MonitorSourceHandle): void {
+		this.handle = handle;
+	}
 	status(): MonitorStatus {
-		const watch: MonitorWatchStatus = this.watch.kind === "judge"
-			? { kind: "judge", intent: this.watch.intent, interval_ms: this.watch.intervalMs }
-			: this.watch;
+		const watch: MonitorWatchStatus =
+			this.watch.kind === "judge" ? { kind: "judge", intent: this.watch.intent, interval_ms: this.watch.intervalMs } : this.watch;
 		return { watch, returns: this.used, max_returns: this.maximum, remind_after_ms: this.remindAfterMs };
 	}
-	setEndReason(reason: MonitorEndReason): void { this.reason = reason; }
+	setEndReason(reason: MonitorEndReason): void {
+		this.reason = reason;
+	}
 
 	begin(): void {
 		this.startReminder();
@@ -264,7 +288,10 @@ export class MonitorSubscription implements MonitorListener {
 			else this.pending.omitted++;
 		}
 		if (this.pending.lines.length && this.timer === undefined && !this.ended) {
-			this.timer = setTimeout(() => { this.timer = undefined; this.flush(); }, BATCH_MS);
+			this.timer = setTimeout(() => {
+				this.timer = undefined;
+				this.flush();
+			}, BATCH_MS);
 		}
 	}
 
@@ -315,7 +342,15 @@ export class MonitorSubscription implements MonitorListener {
 			this.pending = { lines: [], omitted: 0 };
 			this.pruneRecent(now);
 			body = this.ended
-				? { kind: "monitor_end", monitor, reason: this.reason, exitCode: this.session.exitCode, signal: this.session.signal, lines: batch.lines, omitted: batch.omitted }
+				? {
+						kind: "monitor_end",
+						monitor,
+						reason: this.reason,
+						exitCode: this.session.exitCode,
+						signal: this.session.signal,
+						lines: batch.lines,
+						omitted: batch.omitted,
+					}
 				: { kind: "monitor_match", monitor, lines: batch.lines, omitted: batch.omitted, recentMatches: this.recentCount };
 		} else if (this.failure !== undefined) {
 			body = { kind: "monitor_judge_failed", monitor, detail: this.failure };
@@ -327,19 +362,34 @@ export class MonitorSubscription implements MonitorListener {
 		} else {
 			return;
 		}
-		const identity = { jobId: this.session.id, title: this.session.title, terminalUrl: this.session.terminalUrl, logPath: this.session.logPath };
+		const identity = {
+			jobId: this.session.id,
+			title: this.session.title,
+			terminalUrl: this.session.terminalUrl,
+			logPath: this.session.logPath,
+		};
 		this.sending = true;
 		void this.send({ identity, body }, () => this.active && this.isCurrent(this)).then((outcome) => {
 			this.sending = false;
 			if (outcome === "dropped" || !this.active || !this.isCurrent(this)) return;
-			if (outcome === "withheld") { this.finish(this, true); return; }
+			if (outcome === "withheld") {
+				this.finish(this, true);
+				return;
+			}
 			switch (body.kind) {
-				case "monitor_end": this.finish(this, true); return;
-				case "monitor_judge_failed": this.finish(this, false); return;
+				case "monitor_end":
+					this.finish(this, true);
+					return;
+				case "monitor_judge_failed":
+					this.finish(this, false);
+					return;
 				case "monitor_match":
 				case "monitor_judge_match":
 					this.used++;
-					if (this.used === this.maximum) { this.finish(this, false); return; }
+					if (this.used === this.maximum) {
+						this.finish(this, false);
+						return;
+					}
 					this.startReminder();
 					break;
 				case "monitor_silent":
@@ -347,7 +397,10 @@ export class MonitorSubscription implements MonitorListener {
 					break;
 			}
 			if (this.pending.lines.length && !this.ended) {
-				this.timer ??= setTimeout(() => { this.timer = undefined; this.flush(); }, BATCH_MS);
+				this.timer ??= setTimeout(() => {
+					this.timer = undefined;
+					this.flush();
+				}, BATCH_MS);
 			} else {
 				this.flush();
 			}

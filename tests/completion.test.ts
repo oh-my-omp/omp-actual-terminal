@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
+import { CompletionCoordinator, type CompletionSessionLike, sanitizeMeta } from "../src/completion.ts";
 import {
-	CompletionCoordinator,
-	type CompletionSessionLike,
-	sanitizeMeta,
-} from "../src/completion.ts";
-import { buildNoticeMessage, NoticeDispatcher, type NoticeMessage, parseTerminalTitle, type TerminalNotice } from "../src/terminal-notice.ts";
+	buildNoticeMessage,
+	NoticeDispatcher,
+	type NoticeMessage,
+	parseTerminalTitle,
+	type TerminalNotice,
+} from "../src/terminal-notice.ts";
 
 class FakeSession implements CompletionSessionLike {
 	readonly id: string;
@@ -14,7 +16,9 @@ class FakeSession implements CompletionSessionLike {
 	cwd = "/tmp/project";
 	startedAt = Date.now() - 1234;
 	logPath: string | undefined = "/tmp/omp-actual-terminal-fake.log";
-	get terminalUrl(): string { return `term://${this.id}-fake`; }
+	get terminalUrl(): string {
+		return `term://${this.id}-fake`;
+	}
 	hasExited = false;
 	exitCode: number | null = null;
 	signal: string | null = null;
@@ -82,6 +86,7 @@ describe("CompletionCoordinator", () => {
 		s.exit(0);
 		await settle();
 		assert.equal(sent.length, 1);
+		assert.ok(sent[0]);
 		assert.match(sent[0].content, /job_id=bg_1/);
 		assert.match(sent[0].content, /exit_code=0/);
 		assert.equal(coordinator.recordCount, 0, "record resolved after send");
@@ -107,6 +112,7 @@ describe("CompletionCoordinator", () => {
 		coordinator.register(s);
 		await settle();
 		assert.equal(sent.length, 1, "completion must not be lost");
+		assert.ok(sent[0]);
 		assert.match(sent[0].content, /exit_code=3/);
 	});
 
@@ -264,6 +270,7 @@ describe("CompletionCoordinator", () => {
 		c.exit(0);
 		await settle();
 		assert.equal(sent.length, 1, "one prompt for the batch");
+		assert.ok(sent[0]);
 		assert.match(sent[0].content, /job_id=bg_1/);
 		assert.match(sent[0].content, /job_id=bg_2/);
 		assert.match(sent[0].content, /job_id=bg_3/);
@@ -325,6 +332,7 @@ describe("CompletionCoordinator", () => {
 		coordinator.handleEviction(s); // store drops the session
 		await settle();
 		assert.equal(sent.length, 1, "completion must not be silently lost");
+		assert.ok(sent[0]);
 		assert.match(sent[0].content, /log_path: \/tmp\/omp-actual-terminal-fake\.log/);
 	});
 
@@ -352,6 +360,7 @@ describe("CompletionCoordinator", () => {
 		s.exit(2);
 		await settle();
 		assert.equal(sent.length, 1);
+		assert.ok(sent[0]);
 		const content = sent[0].content;
 		assert.ok(!content.includes("\u001b"), "escape bytes stripped");
 		assert.ok(!content.includes("\u0007"), "BEL stripped");
@@ -367,13 +376,18 @@ describe("buildNoticeMessage", () => {
 			identity: { jobId: `bg_${i + 1}`, title: `Job ${i + 1}`, logPath: `/tmp/log-${i + 1}.log`, terminalUrl: `term://bg_${i + 1}-fake` },
 			body: { kind: "exit_wake", command: `job ${i + 1}`, cwd: "/tmp", elapsedMs: 1000, exitCode: 0, signal: null, failure: null },
 		}));
-		notices.push({ identity: notices[39]!.identity, body: { kind: "abnormal_return", command: "job 40", reason: "failed" } });
+		const job40 = notices[39];
+		assert.ok(job40);
+		notices.push({ identity: job40.identity, body: { kind: "abnormal_return", command: "job 40", reason: "failed" } });
 		const msg = buildNoticeMessage(notices);
 		assert.equal(msg.details.notices.length, 41);
-		assert.deepEqual(msg.details.notices.slice(39).map(({ job_id, title, kind }) => ({ job_id, title, kind })), [
-			{ job_id: "bg_40", title: "Job 40", kind: "exit_wake" },
-			{ job_id: "bg_40", title: "Job 40", kind: "abnormal_return" },
-		]);
+		assert.deepEqual(
+			msg.details.notices.slice(39).map(({ job_id, title, kind }) => ({ job_id, title, kind })),
+			[
+				{ job_id: "bg_40", title: "Job 40", kind: "exit_wake" },
+				{ job_id: "bg_40", title: "Job 40", kind: "abnormal_return" },
+			],
+		);
 		assert.equal(msg.content.split('- job_id=bg_40 title="Job 40"').length, 2, "one terminal heading for both notices");
 		assert.match(msg.content, /on_exit wake/);
 		assert.match(msg.content, /returned abnormally: failed/);
@@ -382,10 +396,12 @@ describe("buildNoticeMessage", () => {
 	it("collapses a title's whitespace over the whole title before clamping it", () => {
 		const title = `${" ".repeat(640)}x`;
 		assert.equal(parseTerminalTitle(title), "x");
-		const msg = buildNoticeMessage([{
-			identity: { jobId: "spaced", title, logPath: undefined, terminalUrl: undefined },
-			body: { kind: "abnormal_return", command: "false", reason: "exit_code=1" },
-		}]);
+		const msg = buildNoticeMessage([
+			{
+				identity: { jobId: "spaced", title, logPath: undefined, terminalUrl: undefined },
+				body: { kind: "abnormal_return", command: "false", reason: "exit_code=1" },
+			},
+		]);
 		assert.ok(msg.content.includes('- job_id=spaced title="x"'), msg.content);
 		assert.equal(msg.details.notices[0]?.title, "x");
 	});

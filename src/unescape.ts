@@ -80,7 +80,7 @@ export function unescapeChars(input: string): string {
 			continue;
 		}
 
-		out += "\\" + next;
+		out += `\\${next}`;
 		i += 2;
 	}
 	return out;

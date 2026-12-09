@@ -9,7 +9,8 @@ and tool reference, see [../README.md](../README.md).
   (`bun.lock`), the `bun test` runner and `Bun.Terminal` (see `package.json`
   `engines`).
 - **Node** for ordinary `node` children in `tests/bun-pty-runtime.mjs` and the
-  unsupported-host rejection regression. Node is not a supported plugin host.
+  unsupported-host rejection regression in `scripts/manual-e2e/`. Node is not a
+  supported plugin host.
 - **Linux, macOS, or Windows.** A terminal's default shell is the session's
   shell, omp's own shell process (see
   [Shell selection](../README.md#shell-selection)). The stub host of the test
@@ -46,20 +47,16 @@ capabilities fails immediately with the runtime reason.
 Verify the install:
 
 ```bash
-bun run check                       # clean strict typecheck
-OMOMP_LANG=en bun run test          # all tests
+bun run check                       # Biome lint and strict typecheck
+OMOMP_LANG=en bun run test          # default suite
 ```
 
 The tests assert English UI text, so run them with `OMOMP_LANG=en` when the
 locale environment selects another language.
 
-Expect zero failures on Linux, macOS and Windows; CI runs the full suite on all
-three. Platform-specific cases and the explicit omp install gate may skip; PTY
-availability never does.
-The Node admission regression compiles the actual
-TypeScript entry before executing it in Node, whose strip-only loader cannot
-parse the Console's parameter properties; it runs against stub packages for the
-names the bundle imports, because the host packages ship TypeScript source.
+Expect zero failures on Linux, macOS and Windows; CI runs the default suite on
+all three. Platform-specific cases and the explicit omp install gate may skip;
+PTY availability never does.
 
 ## Repo layout
 
@@ -102,10 +99,10 @@ indexed by concern:
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
-| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `tests/protocol-wake-e2e.test.ts` |
+| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
 | Session log naming, open-log tracking and the archive scan (24 h gzip, 7-day archive retention, 256 MiB owned-directory quota) | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
 | Host session binding: the settings `bash` approval, description and schema read | `src/session-binding.ts`; `sessionSettings` in `src/index.ts` |
-| Copies of oh-my-omp/shared code (`i18n.ts`, `todo-read.ts`, `internal-url.ts`, `tern-plugin.ts`), declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
+| Copies of oh-my-omp/shared code and the shared Biome base, declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
 | Terminal yield and PTY size limits | top of `src/bash-tool.ts` |
 | `write_stdin` yield, early-exit grace, session-store limits | top of `src/index.ts` |
@@ -113,7 +110,7 @@ indexed by concern:
 ## Dev loop
 
 1. Edit files under `src/`.
-2. `bun run check` (catch type errors early).
+2. `bun run check` (catch lint and type errors early).
 3. `bun test ./tests/<relevant>.test.ts` (fast inner loop).
 4. `bun run check` and `OMOMP_LANG=en bun run test` before committing.
 5. In a running omp: `/reload` to pick up changes.
@@ -166,6 +163,10 @@ omp --no-extensions -e "$PWD/src/index.ts" --mode json --no-session \
 
 ## Running specific test files
 
+`bun run test` runs only `tests/` (`bunfig.toml` sets the test root): pure
+units, the tool-parameter refusals, the host-internals probes and the
+trace-invariant suite.
+
 ```bash
 # Pure units (fast, no subprocesses)
 bun test ./tests/notify.test.ts \
@@ -175,35 +176,44 @@ bun test ./tests/notify.test.ts \
 # Sanitizing, bounded session-log writer on real temp files
 bun test ./tests/session-log.test.ts
 
-# End-to-end against real bash / cat in a PTY (seconds)
-bun test ./tests/e2e.test.ts
-bun test ./tests/chars-encoding.test.ts
+# Tool-parameter refusals that never start a terminal
+bun test ./tests/tool-validation.test.ts
 
-# Real Bun PTY sessions
-bun test ./tests/e2e-pty.test.ts
+# Core invariants over real PTY terminals: no orphaned children, one wake per
+# exit, stop-gate withholding, non-consuming term:// reads, the compaction
+# barrier; tamper cases prove the orphan and wake oracles catch a fault
+bun test ./tests/trace-invariants.test.ts
 
-# Bun PTY backend, directly and from a compiled executable
-bun tests/bun-pty-runtime.mjs
-bun build --compile tests/bun-pty-runtime.mjs --outfile /tmp/bun-pty-runtime
-/tmp/bun-pty-runtime
-
-# Shared waits, wake delivery and the terminal lifecycle
-bun test ./tests/long-wait.test.ts ./tests/wake-e2e.test.ts ./tests/terminal-lifecycle.test.ts
-
-# Display adapters and direct host-admission checks
-bun test ./tests/omp-presentation.test.ts
-
-# Console and `/terminals` on a stub ExtensionUiHost over real Bun PTY sessions
-bun test ./tests/tern-terminal-hud.test.ts
-
-# omp-internal modules and instances, loaded from the installed omp
+# omp-internal modules and instances, and every dynamic omp import,
+# loaded from the installed omp
 bun test ./tests/host-internals.test.ts
 
 # window.luau's language resolution against the language test vectors
 bun test ./tests/tern-plugin-language.test.ts
 
-# The package's Tern plugin installer against a stub tern CLI
-bun test ./tests/tern-plugin-install.test.ts
+# The package's Tern plugin installer and removal against an in-process Tern CLI double
+bun test ./tests/tern-plugin-install.test.ts ./tests/tern-plugin-removal.test.ts
+
+# Bun PTY backend, directly and from a compiled executable
+bun tests/bun-pty-runtime.mjs
+bun build --compile tests/bun-pty-runtime.mjs --outfile /tmp/bun-pty-runtime
+/tmp/bun-pty-runtime
+```
+
+### Manual end-to-end suites
+
+`scripts/manual-e2e/` holds the real-process scenarios that stay out of
+`bun run test` and CI: the full tool pipeline over real bash, cat and Python
+REPL terminals, wake delivery and the terminal lifecycle, the Console and
+`/terminals` over real PTY sessions, the session-log write failure under
+`ulimit -f`, and the unsupported-host regression, which compiles the actual
+entry and runs it in Node against stub host packages. Run them by hand before
+committing a change to process, wake, lifecycle or presentation behaviour;
+they need `python3` and `node` on `PATH`:
+
+```bash
+OMOMP_LANG=en bun test ./scripts/manual-e2e/                      # every manual suite
+OMOMP_LANG=en bun test ./scripts/manual-e2e/e2e-pty.test.ts       # one suite
 ```
 
 ## Writing new tests
@@ -223,12 +233,14 @@ describe("my-module", () => {
 });
 ```
 
-For end-to-end tests that need the full tool pipeline, use the
-`makeHarness()` pattern from `tests/e2e.test.ts` — it calls the named
-`activate` export with a stub `ExtensionAPI` and exposes `call(toolName, args)`
-and `emit(event)` so you can drive tools directly without a running LLM.
-The default factory is the omp admission boundary; never use a fake host there
-to test generic tool behavior.
+For tests that need the full tool pipeline, use `createHarness()` from
+`tests/harness.ts`: it loads the named `activate` export through omp's own
+extension loader with a stub terminal host and exposes typed
+`call(toolName, params)`, `emit(event)` and the notices the plugin sent, so you
+can drive tools directly without a running LLM. A scenario that starts real
+terminals belongs in `scripts/manual-e2e/` unless it checks a core invariant in
+`tests/trace-invariants.test.ts`. The default factory is the omp admission
+boundary; never use a fake host there to test generic tool behavior.
 
 ## Common tasks
 
@@ -276,8 +288,8 @@ in `src/terminal-screen.ts`, `DEFAULT_REMIND_AFTER_MS` and
 4. If the TUI should show it, update the display adapter in
    `src/omp-presentation.ts`.
 5. Add a pure assertion in `tests/tool-result.test.ts` and an end-to-end
-   assertion in `tests/e2e.test.ts` when process lifecycle matters; update the
-   response example and API tables in both READMEs.
+   assertion in `scripts/manual-e2e/` when process lifecycle matters; update
+   the response example and API tables in both READMEs.
 
 Never put an unbounded value in `content` or details and expect
 `renderResult` to hide it: model bounds must hold independently of display.
@@ -297,7 +309,8 @@ must fail factory loading before tools register, not fall back to another
 rendering.
 
 The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
-`tests/tern-terminal-hud.test.ts`.
+`tests/tern-terminal-hud.test.ts` and, over real PTY sessions,
+`scripts/manual-e2e/tern-terminal-hud.test.ts`.
 
 ## Debugging aids
 
@@ -336,16 +349,23 @@ The host must continue to identify itself through `ExtensionAPI.arktype`.
 The host packages are the `@oh-my-pi/*` devDependencies and peerDependencies
 at `latest` / `*`; every type that describes the host, including the host
 modules the factory loads, comes from their exports, and TypeBox comes from
-`@oh-my-pi/omptype/typebox`. Two workflows check every PR, every push to
-`main` and a daily schedule. `omomp-check` is this repository's own job: it
-checks out oh-my-omp/shared main and runs the dependency convention, `bun
-install --frozen-lockfile`, an upgrade of the `@oh-my-pi/*` packages to their
-newest release, `bun run check`, `bun run test` and the comparison of
-`src/omomp-shared/` with shared main. `ci.yml` runs the same install, upgrade,
-check and test on Linux, macOS and Windows, plus the Bun PTY runtime fixture
-from source and from a compiled executable. A host type change therefore fails
-`bun run check` before an omp release reaches users; refresh `bun.lock` with
-`bun update` when it does.
+`@oh-my-pi/omptype/typebox`. Two workflows check every PR and every push to
+`main`, both from the locked `bun.lock`. `omomp-check` is this repository's own
+job: it checks out oh-my-omp/shared (the branch named like this one when it
+exists, else main) and runs its `check.ts`, which runs the dependency
+convention, `bun install --frozen-lockfile`, `bun run typecheck`, the omomp gate
+(`deps.ts gate`), `bun run lint`, `bun run test` and the comparison of
+`src/omomp-shared/` with shared. A manual dispatch can first upgrade every
+`@oh-my-pi/*` package to its newest release (`upgrade_host`) and maintain this
+repository's tracking issue (`report_issue`); the daily upgrade run is
+oh-my-omp/shared's `upstream-watch` workflow. `ci.yml` runs the install,
+`bun run typecheck`, `bun run lint` and `bun run test` on Linux, macOS and
+Windows, plus the Bun PTY runtime fixture from source and from a compiled
+executable. A host type change therefore fails `bun run typecheck` in the
+daily upgrade run before an omp release reaches users; refresh `bun.lock` with
+`bun update` when it does. Reproduce the check locally with
+`bun ../shared/check.ts --root . --skip-install` from a sibling checkout of
+oh-my-omp/shared.
 
 Run `bun run check` and `OMOMP_LANG=en bun run test`, then validate the actual
 installed omp runtime. Stub-host tests alone do not qualify host

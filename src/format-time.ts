@@ -19,14 +19,8 @@ export function formatElapsedUi(ms: number): string {
 	const s = wholeSeconds(ms, "nearest");
 	if (s < 60) return tr(`${s}s`, `${s}秒`);
 	const m = Math.floor(s / 60);
-	if (m < 60) return tr(
-		`${m}m${String(s % 60).padStart(2, "0")}s`,
-		`${m}分${String(s % 60).padStart(2, "0")}秒`,
-	);
-	return tr(
-		`${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`,
-		`${Math.floor(m / 60)}小时${String(m % 60).padStart(2, "0")}分`,
-	);
+	if (m < 60) return tr(`${m}m${String(s % 60).padStart(2, "0")}s`, `${m}分${String(s % 60).padStart(2, "0")}秒`);
+	return tr(`${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`, `${Math.floor(m / 60)}小时${String(m % 60).padStart(2, "0")}分`);
 }
 
 export function formatWallTime(ms: number): string {

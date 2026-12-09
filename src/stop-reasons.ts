@@ -32,7 +32,9 @@ export function renderStopConfigReason(reason: StopConfigReason, language: Langu
 		case "non_mapping":
 			return zh ? "配置段不是映射" : "section is not a mapping";
 		case "unknown_keys":
-			return zh ? `未知字段 ${reason.keys.join(", ")}；可用字段：stop, judgePrompt, noticeTemplate` : `unknown key ${reason.keys.join(", ")}; known: stop, judgePrompt, noticeTemplate`;
+			return zh
+				? `未知字段 ${reason.keys.join(", ")}；可用字段：stop, judgePrompt, noticeTemplate`
+				: `unknown key ${reason.keys.join(", ")}; known: stop, judgePrompt, noticeTemplate`;
 		case "invalid_stop":
 			return zh ? `stop：必须为以下值之一：${reason.modes.join(", ")}` : `stop: must be one of ${reason.modes.join(", ")}`;
 		case "invalid_template":
@@ -40,7 +42,9 @@ export function renderStopConfigReason(reason: StopConfigReason, language: Langu
 		case "unknown_placeholders": {
 			const names = reason.names.map((name) => `{${name}}`).join(", ");
 			const known = reason.known.map((name) => `{${name}}`).join(", ");
-			return zh ? `${reason.key}：未知占位符 ${names}；可用占位符：${known}` : `${reason.key}: unknown placeholder ${names}; known: ${known}`;
+			return zh
+				? `${reason.key}：未知占位符 ${names}；可用占位符：${known}`
+				: `${reason.key}: unknown placeholder ${names}; known: ${known}`;
 		}
 		case "parse_error":
 			return reason.detail;
@@ -49,28 +53,41 @@ export function renderStopConfigReason(reason: StopConfigReason, language: Langu
 
 function renderModelFailure(failure: ModelFailure, language: Language): string {
 	switch (failure.kind) {
-		case "external_error": return `${failure.model}: ${failure.detail}`;
-		case "error": return `${failure.model}: ${language === "zh" ? "错误" : "error"}`;
-		case "unparseable_answer": return `${failure.model}: ${language === "zh" ? "无法解析回答" : "unparseable answer"}`;
+		case "external_error":
+			return `${failure.model}: ${failure.detail}`;
+		case "error":
+			return `${failure.model}: ${language === "zh" ? "错误" : "error"}`;
+		case "unparseable_answer":
+			return `${failure.model}: ${language === "zh" ? "无法解析回答" : "unparseable answer"}`;
 	}
 }
 
 export function renderStopReason(reason: StopReason, language: Language): string {
 	const zh = language === "zh";
 	switch (reason.kind) {
-		case "todo_unavailable": return zh ? "待办列表不可用" : "todo list unavailable";
-		case "todo_malformed": return zh ? `omp-todo-ng 回复格式错误：${reason.detail}` : `malformed omp-todo-ng reply: ${reason.detail}`;
-		case "todo_empty": return zh ? "待办列表为空" : "todo list is empty";
-		case "off": return zh ? "完成检测已关闭" : "stop detection is off";
-		case "no_session": return zh ? "没有绑定的 omp 会话" : "no bound omp session";
-		case "no_judge": return zh ? "judge 角色未解析到模型" : "the judge role resolves no model";
-		case "no_smol": return zh ? "@smol 未解析到模型" : "@smol resolves no model";
-		case "aborted": return zh ? "已中止" : "aborted";
-		case "judge_no_choice": return zh ? `judge 未返回选择：${reason.payload}` : `judge returned no choice: ${reason.payload}`;
+		case "todo_unavailable":
+			return zh ? "待办列表不可用" : "todo list unavailable";
+		case "todo_malformed":
+			return zh ? `omp-todo-ng 回复格式错误：${reason.detail}` : `malformed omp-todo-ng reply: ${reason.detail}`;
+		case "todo_empty":
+			return zh ? "待办列表为空" : "todo list is empty";
+		case "off":
+			return zh ? "完成检测已关闭" : "stop detection is off";
+		case "no_session":
+			return zh ? "没有绑定的 omp 会话" : "no bound omp session";
+		case "no_judge":
+			return zh ? "judge 角色未解析到模型" : "the judge role resolves no model";
+		case "no_smol":
+			return zh ? "@smol 未解析到模型" : "@smol resolves no model";
+		case "aborted":
+			return zh ? "已中止" : "aborted";
+		case "judge_no_choice":
+			return zh ? `judge 未返回选择：${reason.payload}` : `judge returned no choice: ${reason.payload}`;
 		case "models_failed": {
 			const failures = reason.failures.map((failure) => renderModelFailure(failure, language)).join("; ");
 			return zh ? `所有 @smol 模型均失败：${failures}` : `every @smol model failed: ${failures}`;
 		}
-		case "external_error": return reason.detail;
+		case "external_error":
+			return reason.detail;
 	}
 }

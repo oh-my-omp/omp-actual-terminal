@@ -55,9 +55,21 @@ type Phase =
 	| { readonly kind: "linger"; readonly until: number }
 	| { readonly kind: "reclaiming" };
 
+export interface LifecycleStatus {
+	readonly outcome: TerminalOutcome;
+	readonly read: boolean;
+	readonly phase: Phase["kind"];
+}
+
 type Life =
 	| { readonly kind: "running"; readonly ending: Ending }
-	| { readonly kind: "returned"; readonly outcome: TerminalOutcome; readonly returnedAt: number; readonly read: ReadState; readonly phase: Phase };
+	| {
+			readonly kind: "returned";
+			readonly outcome: TerminalOutcome;
+			readonly returnedAt: number;
+			readonly read: ReadState;
+			readonly phase: Phase;
+	  };
 
 interface Tracked {
 	readonly session: LifecycleSession;
@@ -68,6 +80,8 @@ export interface LifecycleClock {
 	readonly nowFn?: () => number;
 	readonly setIntervalFn?: (cb: () => void, ms: number) => unknown;
 	readonly clearIntervalFn?: (handle: unknown) => void;
+	readonly setTimeoutFn?: (cb: () => void, ms: number) => unknown;
+	readonly clearTimeoutFn?: (handle: unknown) => void;
 }
 
 export type ReclaimResult = { readonly kind: "gone"; readonly killedProcesses: boolean } | { readonly kind: "held" };
@@ -130,7 +144,10 @@ export class TerminalLifecycle {
 		this.tracked.set(session.id, entry);
 		entry.unsubscribe.push(
 			session.onShellExit((exit) => this.returned(entry, exit)),
-			session.onExit(() => { this.returned(entry, undefined); this.linger(entry); }),
+			session.onExit(() => {
+				this.returned(entry, undefined);
+				this.linger(entry);
+			}),
 			session.onTerminalRead(() => this.markRead(session.id)),
 		);
 		if (session.shellExited || session.hasExited) this.returned(entry, session.shellExit);
@@ -145,7 +162,7 @@ export class TerminalLifecycle {
 		return this.gone.get(jobId);
 	}
 
-	status(jobId: string): { readonly outcome: TerminalOutcome; readonly read: boolean; readonly phase: Phase["kind"] } | undefined {
+	status(jobId: string): LifecycleStatus | undefined {
 		const life = this.tracked.get(jobId)?.life;
 		return life?.kind === "returned" ? { outcome: life.outcome, read: life.read.kind === "read", phase: life.phase.kind } : undefined;
 	}
@@ -158,7 +175,8 @@ export class TerminalLifecycle {
 	/** The terminal's `timeout` ended it: whatever ends it now is an abnormal return. */
 	noteDeadline(jobId: string, seconds: number): void {
 		const entry = this.tracked.get(jobId);
-		if (entry?.life.kind === "running") entry.life = { kind: "running", ending: { ...entry.life.ending, deadline: { kind: "expired", seconds } } };
+		if (entry?.life.kind === "running")
+			entry.life = { kind: "running", ending: { ...entry.life.ending, deadline: { kind: "expired", seconds } } };
 	}
 
 	killFailed(jobId: string): void {
@@ -177,7 +195,8 @@ export class TerminalLifecycle {
 		const entry = this.tracked.get(jobId);
 		if (!entry) return;
 		// A read can race the shell-exit event; the session state is authoritative.
-		if (entry.life.kind === "running" && (entry.session.shellExited || entry.session.hasExited)) this.returned(entry, entry.session.shellExit);
+		if (entry.life.kind === "running" && (entry.session.shellExited || entry.session.hasExited))
+			this.returned(entry, entry.session.shellExit);
 		const life = entry.life;
 		if (life.kind !== "returned" || life.phase.kind === "reclaiming") return;
 		const now = this.now();
@@ -191,7 +210,10 @@ export class TerminalLifecycle {
 		if (!entry) return;
 		if (entry.life.kind === "running" && !(entry.session.shellExited || entry.session.hasExited)) return;
 		let ids = this.toolReads.get(toolCallId);
-		if (!ids) this.toolReads.set(toolCallId, ids = new Set());
+		if (!ids) {
+			ids = new Set();
+			this.toolReads.set(toolCallId, ids);
+		}
 		ids.add(jobId);
 	}
 
@@ -228,13 +250,22 @@ export class TerminalLifecycle {
 		const exit: ShellExit = shellExit ?? session.shellExit ?? { exitCode: session.exitCode, signal: session.signal };
 		const outcome = classifyReturn(exit, session.failureMessage, entry.life.ending);
 		const now = this.now();
-		const life: Life = { kind: "returned", outcome, returnedAt: now, read: { kind: "unread" }, phase: { kind: "ttl", due: now + this.ttlMs } };
+		const life: Life = {
+			kind: "returned",
+			outcome,
+			returnedAt: now,
+			read: { kind: "unread" },
+			phase: { kind: "ttl", due: now + this.ttlMs },
+		};
 		entry.life = life;
 		if (outcome.kind === "abnormal") {
-			void this.opts.notices.submit({
-				identity: identityOf(session),
-				body: { kind: "abnormal_return", command: session.displayCommand, reason: outcome.reason },
-			}, () => !this.stopped);
+			void this.opts.notices.submit(
+				{
+					identity: identityOf(session),
+					body: { kind: "abnormal_return", command: session.displayCommand, reason: outcome.reason },
+				},
+				() => !this.stopped,
+			);
 		}
 		this.linger(entry);
 	}
@@ -268,15 +299,30 @@ export class TerminalLifecycle {
 					if (life.read.kind === "read") {
 						const next: Life = { ...life, phase: { kind: "grace", until: now + this.graceMs } };
 						entry.life = next;
-						this.submit(entry, {
-							identity,
-							body: { kind: "reclaim_due", outcome: life.outcome, lastReadAgoMs: now - life.read.at, graceMs: this.graceMs, ttlMs: this.ttlMs },
-						}, () => entry.life === next, () => this.reclaimWithheld(entry, next));
+						this.submit(
+							entry,
+							{
+								identity,
+								body: {
+									kind: "reclaim_due",
+									outcome: life.outcome,
+									lastReadAgoMs: now - life.read.at,
+									graceMs: this.graceMs,
+									ttlMs: this.ttlMs,
+								},
+							},
+							() => entry.life === next,
+							() => this.reclaimWithheld(entry, next),
+						);
 					} else {
 						const next: Life = { ...life, phase: { kind: "unread_reminded" } };
 						entry.life = next;
-						this.submit(entry, { identity, body: { kind: "unread", outcome: life.outcome, returnedAgoMs: now - life.returnedAt } },
-							() => entry.life === next, () => this.reclaimWithheld(entry, next));
+						this.submit(
+							entry,
+							{ identity, body: { kind: "unread", outcome: life.outcome, returnedAgoMs: now - life.returnedAt } },
+							() => entry.life === next,
+							() => this.reclaimWithheld(entry, next),
+						);
 					}
 					break;
 				}
@@ -298,14 +344,19 @@ export class TerminalLifecycle {
 
 	private async reclaimAll(entries: readonly Tracked[]): Promise<void> {
 		const notify = this.opts.graceReclaimNotice?.() ?? Promise.resolve(false);
-		const reclaimed = Promise.all(entries.map(async (entry): Promise<TerminalNotice | undefined> => {
-			const life = entry.life;
-			if (life.kind !== "returned") return undefined;
-			const identity = identityOf(entry.session);
-			const result = await this.reclaimEntry(entry, { ...life, phase: { kind: "grace", until: this.now() } });
-			if (result?.kind !== "gone") return undefined;
-			return { identity, body: { kind: "reclaimed", outcome: life.outcome, cause: { kind: "grace_expired", killed: result.killedProcesses } } };
-		}));
+		const reclaimed = Promise.all(
+			entries.map(async (entry): Promise<TerminalNotice | undefined> => {
+				const life = entry.life;
+				if (life.kind !== "returned") return undefined;
+				const identity = identityOf(entry.session);
+				const result = await this.reclaimEntry(entry, { ...life, phase: { kind: "grace", until: this.now() } });
+				if (result?.kind !== "gone") return undefined;
+				return {
+					identity,
+					body: { kind: "reclaimed", outcome: life.outcome, cause: { kind: "grace_expired", killed: result.killedProcesses } },
+				};
+			}),
+		);
 		const [send, results] = await Promise.all([notify, reclaimed]);
 		if (this.stopped || !send) return;
 		for (const notice of results) if (notice) void this.opts.notices.submit(notice);
@@ -313,10 +364,12 @@ export class TerminalLifecycle {
 
 	async collectReturned(): Promise<ReadonlySet<string>> {
 		const entries = [...this.tracked.values()].filter((entry) => entry.life.kind === "returned" && entry.life.phase.kind !== "reclaiming");
-		const results = await Promise.all(entries.map(async (entry) => {
-			const result = await this.reclaimEntry(entry, entry.life);
-			return result?.kind === "gone" ? entry.session.id : undefined;
-		}));
+		const results = await Promise.all(
+			entries.map(async (entry) => {
+				const result = await this.reclaimEntry(entry, entry.life);
+				return result?.kind === "gone" ? entry.session.id : undefined;
+			}),
+		);
 		return new Set(results.filter((id): id is string => id !== undefined));
 	}
 
@@ -325,7 +378,11 @@ export class TerminalLifecycle {
 		if (life.kind !== "returned") return undefined;
 		entry.life = { ...life, phase: { kind: "reclaiming" } };
 		let result: ReclaimResult;
-		try { result = await this.opts.reclaim(entry.session.id); } catch { result = { kind: "held" }; }
+		try {
+			result = await this.opts.reclaim(entry.session.id);
+		} catch {
+			result = { kind: "held" };
+		}
 		if (this.tracked.get(entry.session.id) !== entry) return undefined;
 		if (result.kind === "held") entry.life = onHeld;
 		else {
@@ -341,17 +398,22 @@ export class TerminalLifecycle {
 	}
 
 	private submit(entry: Tracked, notice: TerminalNotice, current: () => boolean, withheld?: () => void): void {
-		void this.opts.notices.submit(notice, () => !this.stopped && this.tracked.get(entry.session.id) === entry && current())
-			.then((outcome) => { if (outcome === "withheld") withheld?.(); });
+		void this.opts.notices
+			.submit(notice, () => !this.stopped && this.tracked.get(entry.session.id) === entry && current())
+			.then((outcome) => {
+				if (outcome === "withheld") withheld?.();
+			});
 	}
 
 	private ensureSweeper(): void {
 		if (this.sweeper !== undefined || this.stopped) return;
-		const set = this.opts.setIntervalFn ?? ((cb: () => void, ms: number) => {
-			const handle = setInterval(cb, ms);
-			handle.unref?.();
-			return handle;
-		});
+		const set =
+			this.opts.setIntervalFn ??
+			((cb: () => void, ms: number) => {
+				const handle = setInterval(cb, ms);
+				handle.unref?.();
+				return handle;
+			});
 		this.sweeper = set(() => this.sweep(), this.sweepMs);
 	}
 

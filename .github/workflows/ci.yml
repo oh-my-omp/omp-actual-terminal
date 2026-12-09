@@ -5,8 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    - cron: "0 18 * * *"
 
 jobs:
   bun-pty:
@@ -22,6 +20,9 @@ jobs:
         shell: bash
 
     steps:
+      - name: Keep LF line endings in the checkout
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v6
 
       - uses: oven-sh/setup-bun@v2
@@ -31,11 +32,11 @@ jobs:
       - name: Install dependencies from bun.lock
         run: bun install --frozen-lockfile
 
-      - name: Upgrade omp host packages to their newest release
-        run: bun update $(bun -e "console.log(Object.keys(require('./package.json').devDependencies).filter((name) => name.startsWith('@oh-my-pi/')).join(' '))")
-
       - name: Typecheck
-        run: bun run check
+        run: bun run typecheck
+
+      - name: Lint
+        run: bun run lint
 
       - name: Test Bun PTY from source
         run: bun tests/bun-pty-runtime.mjs
