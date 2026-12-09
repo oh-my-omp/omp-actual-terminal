@@ -1,6 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, createReadStream, createWriteStream, ftruncate, futimesSync, openSync, read as readFd, type Stats, write as writeFd, writev } from "node:fs";
-import { link, lstat, open, readdir, unlink, utimes, type FileHandle } from "node:fs/promises";
+import {
+	closeSync,
+	constants,
+	createReadStream,
+	createWriteStream,
+	ftruncate,
+	futimesSync,
+	openSync,
+	read as readFd,
+	type Stats,
+	write as writeFd,
+	writev,
+} from "node:fs";
+import { type FileHandle, link, lstat, open, readdir, unlink, utimes } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -22,7 +34,8 @@ interface LogArchiveRegistry {
 
 const registrySymbol = Symbol.for("omp-actual-terminal.log-archive");
 const processGlobal = globalThis as typeof globalThis & { [registrySymbol]?: LogArchiveRegistry };
-const registry: LogArchiveRegistry = processGlobal[registrySymbol] ??= { openLogs: new Set(), timer: undefined, scan: undefined };
+processGlobal[registrySymbol] ??= { openLogs: new Set(), timer: undefined, scan: undefined };
+const registry: LogArchiveRegistry = processGlobal[registrySymbol];
 export const openSessionLogs: ReadonlySet<string> = registry.openLogs;
 
 export interface LogName {
@@ -30,14 +43,7 @@ export interface LogName {
 	readonly kind: "log" | "archive";
 }
 
-export type SkipReason =
-	| "not_regular"
-	| "foreign_owner"
-	| "recent"
-	| "writer_alive"
-	| "changed"
-	| "archive_exists"
-	| "error";
+export type SkipReason = "not_regular" | "foreign_owner" | "recent" | "writer_alive" | "changed" | "archive_exists" | "error";
 
 export type ArchiveResult =
 	| { readonly name: string; readonly kind: "archived" }
@@ -77,9 +83,7 @@ function unwrittenTail(batch: readonly Uint8Array[], written: number): Uint8Arra
 	return tail;
 }
 
-export type ScreenPoint =
-	| { readonly kind: "leave"; readonly offset: number }
-	| { readonly kind: "exit" };
+export type ScreenPoint = { readonly kind: "leave"; readonly offset: number } | { readonly kind: "exit" };
 
 export interface SessionLogOptions {
 	readonly raw: boolean;
@@ -106,7 +110,7 @@ function batchTail(batch: readonly Uint8Array[], bytes: number): Buffer {
 	const tail = Buffer.allocUnsafe(bytes);
 	let end = bytes;
 	for (let index = batch.length - 1; index >= 0 && end > 0; index--) {
-		const chunk = batch[index];
+		const chunk = batch[index]!;
 		const take = Math.min(chunk.length, end);
 		tail.set(chunk.subarray(chunk.length - take), end - take);
 		end -= take;
@@ -119,7 +123,9 @@ async function readAt(fd: number, length: number, position: number): Promise<Buf
 	let filled = 0;
 	while (filled < length) {
 		const step = Promise.withResolvers<number>();
-		readFd(fd, buffer, filled, length - filled, position + filled, (error, bytesRead) => (error ? step.reject(error) : step.resolve(bytesRead)));
+		readFd(fd, buffer, filled, length - filled, position + filled, (error, bytesRead) =>
+			error ? step.reject(error) : step.resolve(bytesRead),
+		);
 		const bytesRead = await step.promise;
 		if (bytesRead === 0) throw new Error(`read ${filled} of ${length} log bytes`);
 		filled += bytesRead;
@@ -131,7 +137,9 @@ async function writeAt(fd: number, data: Buffer, position: number): Promise<void
 	let written = 0;
 	while (written < data.length) {
 		const step = Promise.withResolvers<number>();
-		writeFd(fd, data, written, data.length - written, position + written, (error, bytesWritten) => (error ? step.reject(error) : step.resolve(bytesWritten)));
+		writeFd(fd, data, written, data.length - written, position + written, (error, bytesWritten) =>
+			error ? step.reject(error) : step.resolve(bytesWritten),
+		);
 		const bytesWritten = await step.promise;
 		if (bytesWritten === 0) throw new Error(`write wrote 0 of ${data.length - written} log bytes`);
 		written += bytesWritten;
@@ -177,7 +185,7 @@ function assertNever(value: never): never {
 
 function completeUtf8Length(buffer: Uint8Array, length: number): number {
 	for (let back = 1; back <= 3 && back <= length; back++) {
-		const byte = buffer[length - back];
+		const byte = buffer[length - back]!;
 		if ((byte & 0xc0) === 0x80) continue;
 		const needed = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
 		return needed > back ? length - back : length;
@@ -219,7 +227,8 @@ class ByteSink {
 	}
 
 	take(): Buffer {
-		const taken = this.length * 2 >= this.buffer.length ? this.buffer.subarray(0, this.length) : Buffer.from(this.buffer.subarray(0, this.length));
+		const taken =
+			this.length * 2 >= this.buffer.length ? this.buffer.subarray(0, this.length) : Buffer.from(this.buffer.subarray(0, this.length));
 		this.buffer = Buffer.alloc(0);
 		this.length = 0;
 		return taken;
@@ -263,12 +272,12 @@ class LogSanitizer {
 			const mode = this.mode;
 			if (mode === "text") {
 				const start = index;
-				while (index < length && PLAIN_BYTES[chunk[index]] === 1) index++;
+				while (index < length && PLAIN_BYTES[chunk[index]!] === 1) index++;
 				if (index > start) this.text(chunk, start, index);
-				else this.control(chunk[index++]);
+				else this.control(chunk[index++]!);
 			} else {
 				this.offset = index;
-				if (this.sequenceByte(mode, chunk[index])) index++;
+				if (this.sequenceByte(mode, chunk[index]!)) index++;
 			}
 		}
 		return this.sink.take();
@@ -588,7 +597,7 @@ export class SessionLog {
 		readonly path: string,
 		private readonly fd: number,
 		private readonly onError: (error: Error) => void,
-		private readonly options: SessionLogOptions,
+		options: SessionLogOptions,
 	) {
 		registry.openLogs.add(path);
 		this.sanitizer = options.raw ? undefined : new LogSanitizer(options.visibleScreen);
@@ -865,7 +874,8 @@ async function deleteOwned(file: OwnedFile, reason: "expired" | "quota"): Promis
 async function expireArchives(dir: string, policy: ArchivePolicy): Promise<readonly ArchiveResult[]> {
 	const results: ArchiveResult[] = [];
 	for (const file of await ownedRegularFiles(dir)) {
-		if (file.name.kind === "archive" && policy.now - file.stats.mtimeMs >= LOG_RETENTION_MS) results.push(await deleteOwned(file, "expired"));
+		if (file.name.kind === "archive" && policy.now - file.stats.mtimeMs >= LOG_RETENTION_MS)
+			results.push(await deleteOwned(file, "expired"));
 	}
 	return results;
 }
@@ -874,7 +884,11 @@ async function enforceQuota(dir: string, policy: ArchivePolicy): Promise<readonl
 	const files = await ownedRegularFiles(dir);
 	let total = files.reduce((sum, file) => sum + file.stats.size, 0);
 	const victims = files
-		.filter((file) => file.name.kind === "archive" || (policy.now - file.stats.mtimeMs >= LOG_ARCHIVE_AGE_MS && writerGone(file.path, file.name, file.stats.mtimeMs, policy)))
+		.filter(
+			(file) =>
+				file.name.kind === "archive" ||
+				(policy.now - file.stats.mtimeMs >= LOG_ARCHIVE_AGE_MS && writerGone(file.path, file.name, file.stats.mtimeMs, policy)),
+		)
 		.sort((a, b) => a.stats.mtimeMs - b.stats.mtimeMs || (a.fileName < b.fileName ? -1 : 1));
 	const results: ArchiveResult[] = [];
 	for (const file of victims) {
@@ -892,8 +906,8 @@ export async function archiveLogs(dir: string, policy: ArchivePolicy): Promise<r
 		const name = parseLogName(fileName);
 		if (name?.kind === "log") results.push(await archiveLog(dir, fileName, name, policy));
 	}
-	results.push(...await expireArchives(dir, policy));
-	results.push(...await enforceQuota(dir, policy));
+	results.push(...(await expireArchives(dir, policy)));
+	results.push(...(await enforceQuota(dir, policy)));
 	return results;
 }
 
@@ -903,7 +917,9 @@ function runScan(): void {
 	const policy: ArchivePolicy = { now, bootTime: now - uptime() * 1000, selfPid: process.pid, openLogs: registry.openLogs, pidExists };
 	registry.scan = archiveLogs(tmpdir(), policy)
 		.catch((): readonly ArchiveResult[] => [])
-		.finally(() => { registry.scan = undefined; });
+		.finally(() => {
+			registry.scan = undefined;
+		});
 }
 
 export function scheduleLogArchive(): void {

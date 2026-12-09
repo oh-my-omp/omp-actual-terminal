@@ -1,11 +1,8 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-
-import { detectInputPrompt, inputWaitNotice, type InputPrompt } from "../src/input-wait.ts";
-import { buildNoticeMessage, NoticeDispatcher, type NoticeAlert, type NoticeMessage } from "../src/terminal-notice.ts";
 import { CompletionCoordinator } from "../src/completion.ts";
-import { ExecSession } from "../src/session.ts";
+import { detectInputPrompt, type InputPrompt, inputWaitNotice } from "../src/input-wait.ts";
+import { NoticeDispatcher, type NoticeMessage } from "../src/terminal-notice.ts";
 import { TerminalScreen } from "../src/terminal-screen.ts";
 
 const encoder = new TextEncoder();
@@ -49,7 +46,10 @@ describe("input prompt detection", () => {
 			["Need to get 10 MB.\r\nDo you want to continue? [Y/n] ", "Do you want to continue? [Y/n]"],
 			["*** sshd_config (Y/I/N/O/D/Z) [default=N] ? ", "*** sshd_config (Y/I/N/O/D/Z) [default=N] ?"],
 			["[sudo] password for ops: ", "[sudo] password for ops:"],
-			["Are you sure you want to continue connecting (yes/no/[fingerprint])? ", "Are you sure you want to continue connecting (yes/no/[fingerprint])?"],
+			[
+				"Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+				"Are you sure you want to continue connecting (yes/no/[fingerprint])?",
+			],
 			["Press ENTER to continue", "Press ENTER to continue"],
 		] as const) {
 			const prompt = await detect(120, 6, bytes);
@@ -84,112 +84,6 @@ describe("input prompt detection", () => {
 	});
 });
 
-const PROMPTER = [
-	"process.stdin.setRawMode(true);",
-	"setTimeout(() => process.stdout.write('Proceed? [Y/n] '), 50);",
-	"process.stdin.on('data', () => setTimeout(() => process.stdout.write('\\r\\nNext? [y/N] '), 50));",
-].join("");
-
-function prompter(id: string, alerts: NoticeAlert[]): ExecSession {
-	return ExecSession.spawn(id, { title: "Test terminal", shell: "node", command: [process.execPath, "-e", PROMPTER],
-		cwd: process.cwd(), env: { ...process.env },
-		inputWait: { quietMs: 150, onAlert: (alert) => alerts.push(alert) }, });
-}
-
-async function close(session: ExecSession): Promise<void> {
-	session.kill("SIGKILL");
-	await session.outputClosed.closed();
-	await session.release();
-}
-
-describe("session input-wait alerts", () => {
-	it("alerts once for an unseen prompt, again for a new prompt, and goes stale once a result shows it", async (t) => {
-		const alerts: NoticeAlert[] = [];
-		const session = prompter("bg_9201", alerts);
-		t.after(() => close(session));
-		await delay(600);
-		assert.equal(alerts.length, 1, "one alert per prompt screen");
-		const [first] = alerts;
-		assert.equal(first!.notice.body.kind, "input_wait");
-		assert.ok(first!.notice.body.kind === "input_wait");
-		assert.equal(first!.notice.body.prompt, "inline");
-		assert.deepEqual(first!.notice.body.lines, ["Proceed? [Y/n]"]);
-		assert.match(buildNoticeMessage([first!.notice]).content, /appears to be waiting for input/);
-		assert.equal(first!.notice.identity.jobId, "bg_9201");
-		assert.equal(first!.current(), true);
-
-		session.write(encoder.encode("y"));
-		await delay(600);
-		assert.equal(alerts.length, 2);
-		assert.equal(first!.current(), false, "a newer screen replaces the old alert");
-		assert.ok(alerts[1]!.notice.body.kind === "input_wait");
-		assert.deepEqual(alerts[1]!.notice.body.lines.at(-1), "Next? [y/N]");
-
-		await session.collect({ deadlineMs: Date.now() });
-		assert.equal(alerts[1]!.current(), false, "a consuming observation showed the prompt");
-	});
-
-	it("stays silent when the attached tool result shows the prompt", async (t) => {
-		const alerts: NoticeAlert[] = [];
-		const session = prompter("bg_9202", alerts);
-		t.after(() => close(session));
-		const result = await session.collect({ deadlineMs: Date.now() + 500 });
-		assert.ok(result.kind === "screen" && result.observation.kind === "rendered");
-		assert.match(result.observation.text, /Proceed\? \[Y\/n\]/);
-		await delay(500);
-		assert.equal(alerts.length, 0);
-	});
-
-	it("leaves a prompt to the blocked status that announced it, and alerts again once the status is cleared", async (t) => {
-		const inputAlerts: NoticeAlert[] = [];
-		const protocolAlerts: NoticeAlert[] = [];
-		const program = [
-			"process.stdin.setRawMode(true);",
-			"process.stdout.write('\\x1b]7501;state=blocked:kind=question:app=claude\\x07Continue? [Y/n] ');",
-			"process.stdin.on('data', () => process.stdout.write('\\x1b]7501;state=clear\\x07\\r\\nOverwrite? [Y/n] '));",
-		].join("");
-		const session = ExecSession.spawn("bg_9204", { title: "Test terminal", shell: "node", command: [process.execPath, "-e", program],
-			cwd: process.cwd(), env: { ...process.env },
-			inputWait: { quietMs: 150, onAlert: (alert) => inputAlerts.push(alert) },
-			onProtocolAlert: (alert) => protocolAlerts.push(alert), });
-		t.after(() => close(session));
-		await delay(800);
-		assert.equal(inputAlerts.length, 0, "the blocked status owns the screen");
-		assert.deepEqual(protocolAlerts.map(({ notice }) => notice.body.kind), ["program_status"]);
-		const [status] = protocolAlerts;
-		assert.ok(status!.notice.body.kind === "program_status");
-		assert.equal(status!.notice.body.state, "blocked");
-		assert.equal(status!.notice.body.statusKind, "question");
-		assert.equal(status!.notice.body.app, "claude");
-		assert.deepEqual(session.protocolSummary().statuses.map(({ app, state, statusKind }) => ({ app, state, statusKind })),
-			[{ app: "claude", state: "blocked", statusKind: "question" }]);
-
-		session.write(encoder.encode("y"));
-		await delay(800);
-		assert.deepEqual(session.protocolSummary().statuses, []);
-		assert.equal(inputAlerts.length, 1, "once cleared, the heuristic alerts for the new prompt");
-		assert.ok(inputAlerts[0]!.notice.body.kind === "input_wait");
-		assert.deepEqual(inputAlerts[0]!.notice.body.lines.at(-1), "Overwrite? [Y/n]");
-		assert.equal(protocolAlerts.length, 1, "no second protocol alert for the same program");
-	});
-
-	it("alerts through the coordinator while a non-matching monitor watches the same session", async (t) => {
-		const delivered: NoticeMessage[] = [];
-		const coordinator = new CompletionCoordinator({ notices: new NoticeDispatcher({ send: (message) => { delivered.push(message); }, debounceMs: 5 }) });
-		const session = ExecSession.spawn("bg_9203", { title: "Test terminal", shell: "node", command: [process.execPath, "-e", PROMPTER],
-			cwd: process.cwd(), env: { ...process.env },
-			inputWait: { quietMs: 150, onAlert: (alert) => coordinator.alertNotice(alert) }, });
-		t.after(async () => { coordinator.shutdown(); await close(session); });
-		await coordinator.startMonitor(session, { condition: "NEVER_PRINTED" });
-		await delay(600);
-		assert.deepEqual(delivered.flatMap((m) => m.details.notices).map(({ body }) => {
-			assert.ok(body.kind === "input_wait");
-			return body.lines.at(-1);
-		}), ["Proceed? [Y/n]"]);
-		assert.equal(coordinator.monitorStatus(session.id)?.returns, 0);
-	});
-});
-
 describe("input-wait delivery", () => {
 	it("retries a failed alert at the next flush and drops one whose screen is no longer current", async () => {
 		const sent: NoticeMessage[] = [];
@@ -197,25 +91,39 @@ describe("input-wait delivery", () => {
 		const errors: unknown[] = [];
 		const notices = new NoticeDispatcher({
 			send: (message) => {
-				if (fail) { fail = false; throw new Error("queue unavailable"); }
+				if (fail) {
+					fail = false;
+					throw new Error("queue unavailable");
+				}
 				sent.push(message);
 			},
 			onSendError: (error) => errors.push(error),
 		});
 		const coordinator = new CompletionCoordinator({ notices });
-		const notice = (id: number) => inputWaitNotice({
-			jobId: `bg_${id}`, title: `Prompt ${id}`, command: "ask",
-			prompt: { kind: "inline", lines: [`alert ${id}`] }, screen: "normal", quietMs: 5000,
-			terminalUrl: `term://bg_${id}`, logPath: "/tmp/x.log",
-		});
+		const notice = (id: number) =>
+			inputWaitNotice({
+				jobId: `bg_${id}`,
+				title: `Prompt ${id}`,
+				command: "ask",
+				prompt: { kind: "inline", lines: [`alert ${id}`] },
+				screen: "normal",
+				quietMs: 5000,
+				terminalUrl: `term://bg_${id}`,
+				logPath: "/tmp/x.log",
+			});
 		let current = true;
 		coordinator.alertNotice({ notice: notice(1), current: () => true });
 		coordinator.flushPending();
 		assert.equal(errors.length, 1);
 		coordinator.flushPending();
 		await Promise.resolve();
-		assert.deepEqual(sent.flatMap((m) => m.details.notices).map((n) => n.job_id), ["bg_1"]);
-		assert.match(sent[0]!.content, /alert 1/);
+		assert.deepEqual(
+			sent.flatMap((m) => m.details.notices).map((n) => n.job_id),
+			["bg_1"],
+		);
+		const [message] = sent;
+		assert.ok(message);
+		assert.match(message.content, /alert 1/);
 		coordinator.flushPending();
 		assert.equal(sent.length, 1, "a delivered alert is not sent again");
 

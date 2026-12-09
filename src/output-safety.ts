@@ -23,8 +23,7 @@ function stripControls(input: string): string {
 			const start = i;
 			while (i < input.length) {
 				const code = input.charCodeAt(i);
-				if ((code < 0x20 && code !== 0x09 && code !== 0x0a) ||
-					(code >= 0x7f && code <= 0x9f) || (code >= 0xfff9 && code <= 0xfffb)) break;
+				if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f) || (code >= 0xfff9 && code <= 0xfffb)) break;
 				if (code >= 0xd800 && code <= 0xdbff) {
 					const next = input.charCodeAt(i + 1);
 					if (next < 0xdc00 || next > 0xdfff || Number.isNaN(next)) break;
@@ -58,14 +57,20 @@ function stripControls(input: string): string {
 				break;
 			case "csi-param":
 				if (isCsiParam(code)) i++;
-				else if (isCsiIntermediate(code)) { state = "csi-intermediate"; i++; }
-				else if (isCsiFinal(code)) { state = "text"; i++; }
-				else state = "text"; // Malformed suffix is reprocessed, not swallowed.
+				else if (isCsiIntermediate(code)) {
+					state = "csi-intermediate";
+					i++;
+				} else if (isCsiFinal(code)) {
+					state = "text";
+					i++;
+				} else state = "text"; // Malformed suffix is reprocessed, not swallowed.
 				break;
 			case "csi-intermediate":
 				if (isCsiIntermediate(code)) i++;
-				else if (isCsiFinal(code)) { state = "text"; i++; }
-				else state = "text";
+				else if (isCsiFinal(code)) {
+					state = "text";
+					i++;
+				} else state = "text";
 				break;
 			case "osc":
 			case "string":
@@ -85,6 +90,7 @@ function stripControls(input: string): string {
 }
 
 export function sanitizeOutputText(input: string): string {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: detects the controls stripControls removes.
 	if (!/[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufff9-\ufffb]/.test(input)) return input;
 	return stripControls(input);
 }

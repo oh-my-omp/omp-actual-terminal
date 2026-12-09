@@ -5,17 +5,11 @@ import { sanitizeOutputText } from "../src/output-safety.ts";
 
 describe("sanitizeOutputText", () => {
 	it("strips SGR and terminal-mode CSI sequences while retaining text", () => {
-		assert.equal(
-			sanitizeOutputText("before\x1b[31mred\x1b[0m\x1b[?1049h\x1b[>7uafter"),
-			"beforeredafter",
-		);
+		assert.equal(sanitizeOutputText("before\x1b[31mred\x1b[0m\x1b[?1049h\x1b[>7uafter"), "beforeredafter");
 	});
 
 	it("strips OSC clipboard/title strings with BEL or ST terminators", () => {
-		assert.equal(
-			sanitizeOutputText("a\x1b]52;c;YXR0YWNrZXI=\x07b\x1b]0;title\x1b\\c"),
-			"abc",
-		);
+		assert.equal(sanitizeOutputText("a\x1b]52;c;YXR0YWNrZXI=\x07b\x1b]0;title\x1b\\c"), "abc");
 	});
 
 	it("strips DCS, 8-bit CSI, and remaining C0/C1 controls", () => {
@@ -34,4 +28,3 @@ describe("sanitizeOutputText", () => {
 		assert.equal(sanitizeOutputText("safe\x1b]52;c;secret"), "safe");
 	});
 });
-

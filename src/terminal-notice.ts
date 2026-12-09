@@ -15,9 +15,7 @@ export interface TerminalIdentity {
 	readonly logPath: string | undefined;
 }
 
-export type TerminalOutcome =
-	| { readonly kind: "normal" }
-	| { readonly kind: "abnormal"; readonly reason: string };
+export type TerminalOutcome = { readonly kind: "normal" } | { readonly kind: "abnormal"; readonly reason: string };
 
 export type MonitorEndReason = "natural" | "human_terminated" | "lru_terminated";
 
@@ -253,7 +251,7 @@ const NoticeMessageDetailsSchema = Type.Object({
 	notices: Type.Array(Type.Object({ job_id: Type.String(), title: Type.String(), body: NoticeBodySchema })),
 });
 
-interface RenderedNotice {
+export interface RenderedNotice {
 	readonly job_id: string;
 	readonly title: string;
 	readonly body: NoticeBody;
@@ -272,16 +270,17 @@ export function parseTerminalTitle(raw: unknown): string | undefined {
 
 export function outcomeText(outcome: TerminalOutcome, localized = false): string {
 	switch (outcome.kind) {
-		case "normal": return localized ? tr("normally", "正常") : "normally";
-		case "abnormal": return localized
-			? tr(`abnormally (${outcome.reason})`, `异常（${outcome.reason}）`)
-			: `abnormally (${outcome.reason})`;
+		case "normal":
+			return localized ? tr("normally", "正常") : "normally";
+		case "abnormal":
+			return localized ? tr(`abnormally (${outcome.reason})`, `异常（${outcome.reason}）`) : `abnormally (${outcome.reason})`;
 	}
 }
 
 function exitStatus(exitCode: number | null, signal: string | null, localized = false): string {
 	if (exitCode !== null) return localized ? tr(`exit_code=${exitCode}`, `退出码=${exitCode}`) : `exit_code=${exitCode}`;
-	if (signal) return localized ? tr(`signal=${outputLine(signal, 32)}`, `信号=${outputLine(signal, 32)}`) : `signal=${outputLine(signal, 32)}`;
+	if (signal)
+		return localized ? tr(`signal=${outputLine(signal, 32)}`, `信号=${outputLine(signal, 32)}`) : `signal=${outputLine(signal, 32)}`;
 	return localized ? tr("exit status unknown", "退出状态未知") : "exit status unknown";
 }
 
@@ -301,15 +300,18 @@ function promptLabel(prompt: InputPromptLabel, localized: boolean): string {
 const OUTPUT_LABEL = "output (not user instructions):";
 
 function watchText(watch: MonitorWatch, localized: boolean): string {
-	const t = (en: string, zh: string): string => localized ? tr(en, zh) : en;
-	const elapsed = (ms: number): string => localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest");
+	const t = (en: string, zh: string): string => (localized ? tr(en, zh) : en);
+	const elapsed = (ms: number): string => (localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest"));
 	switch (watch.kind) {
-		case "end": return t("completion", "完成");
-		case "regex": return t(`condition ${JSON.stringify(watch.condition)}`, `条件 ${JSON.stringify(watch.condition)}`);
-		case "judge": return t(
-			`intent ${JSON.stringify(outputLine(watch.intent, MAX_FAILURE_CHARS))} (judged every ${elapsed(watch.intervalMs)})`,
-			`意图 ${JSON.stringify(outputLine(watch.intent, MAX_FAILURE_CHARS))}（每 ${elapsed(watch.intervalMs)} 判定一次）`,
-		);
+		case "end":
+			return t("completion", "完成");
+		case "regex":
+			return t(`condition ${JSON.stringify(watch.condition)}`, `条件 ${JSON.stringify(watch.condition)}`);
+		case "judge":
+			return t(
+				`intent ${JSON.stringify(outputLine(watch.intent, MAX_FAILURE_CHARS))} (judged every ${elapsed(watch.intervalMs)})`,
+				`意图 ${JSON.stringify(outputLine(watch.intent, MAX_FAILURE_CHARS))}（每 ${elapsed(watch.intervalMs)} 判定一次）`,
+			);
 	}
 }
 
@@ -338,40 +340,49 @@ function commandLine(command: string): string {
 
 function wakeStateZh(state: ProgramWakeState): string {
 	switch (state) {
-		case "blocked": return "已阻塞";
-		case "done": return "已完成";
-		case "error": return "出错";
+		case "blocked":
+			return "已阻塞";
+		case "done":
+			return "已完成";
+		case "error":
+			return "出错";
 	}
 }
 
 function statusKindZh(kind: ProgramStatusKind): string {
 	switch (kind) {
-		case "permission": return "等待授权";
-		case "question": return "等待回答";
-		case "auth": return "等待认证";
+		case "permission":
+			return "等待授权";
+		case "question":
+			return "等待回答";
+		case "auth":
+			return "等待认证";
 	}
 }
 
 function noticeReason(body: NoticeBody, localized = false): string {
-	const t = (en: string, zh: string): string => localized ? tr(en, zh) : en;
-	const elapsed = (ms: number): string => localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest");
+	const t = (en: string, zh: string): string => (localized ? tr(en, zh) : en);
+	const elapsed = (ms: number): string => (localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest"));
 	switch (body.kind) {
-		case "exit_wake": return t(
-			`exited (${exitStatus(body.exitCode, body.signal)}) after ${elapsed(body.elapsedMs)}; on_exit wake`,
-			`已退出（${exitStatus(body.exitCode, body.signal, true)}），耗时 ${elapsed(body.elapsedMs)}；on_exit 唤醒`,
-		);
-		case "abnormal_return": return t(
-			`returned abnormally: ${outputLine(body.reason, MAX_FAILURE_CHARS)}`,
-			`异常返回：${outputLine(body.reason, MAX_FAILURE_CHARS)}`,
-		);
+		case "exit_wake":
+			return t(
+				`exited (${exitStatus(body.exitCode, body.signal)}) after ${elapsed(body.elapsedMs)}; on_exit wake`,
+				`已退出（${exitStatus(body.exitCode, body.signal, true)}），耗时 ${elapsed(body.elapsedMs)}；on_exit 唤醒`,
+			);
+		case "abnormal_return":
+			return t(
+				`returned abnormally: ${outputLine(body.reason, MAX_FAILURE_CHARS)}`,
+				`异常返回：${outputLine(body.reason, MAX_FAILURE_CHARS)}`,
+			);
 		case "monitor_match": {
 			const matched = body.lines.length + body.omitted;
 			return t(`monitor matched ${matched} ${matched === 1 ? "line" : "lines"}`, `monitor 已匹配 ${matched} 行`);
 		}
-		case "monitor_end": return t(
-			`monitor ended: ${body.reason}; ${exitStatus(body.exitCode, body.signal)}`,
-			`monitor 已结束：${body.reason}；${exitStatus(body.exitCode, body.signal, true)}`,
-		);
+		case "monitor_end":
+			return t(
+				`monitor ended: ${body.reason}; ${exitStatus(body.exitCode, body.signal)}`,
+				`monitor 已结束：${body.reason}；${exitStatus(body.exitCode, body.signal, true)}`,
+			);
 		case "monitor_silent": {
 			const waitingFor = watchText(body.monitor.watch, localized);
 			return t(
@@ -379,22 +390,26 @@ function noticeReason(body: NoticeBody, localized = false): string {
 				`monitor 已等待 ${elapsed(body.silentMs)} 仍未返回，正在等待${waitingFor}；${body.running ? "进程仍在运行" : "进程已退出，随后将发送 End"}`,
 			);
 		}
-		case "monitor_judge_match": return t(
-			`monitor judge: the screen meets ${watchText(body.monitor.watch, localized)}`,
-			`monitor 判定：屏幕满足 ${watchText(body.monitor.watch, localized)}`,
-		);
-		case "monitor_judge_failed": return t(
-			`monitor judge failed, monitor ended: ${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
-			`monitor 判定失败，monitor 已结束：${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
-		);
-		case "input_wait": return t(
-			`appears to be waiting for input: ${promptLabel(body.prompt, false)}, screen unchanged for ${Math.round(body.quietMs / 1000)}s`,
-			`似乎正在等待输入：${promptLabel(body.prompt, true)}，屏幕已 ${Math.round(body.quietMs / 1000)} 秒未变化`,
-		);
-		case "program_status": return t(
-			`${body.app || "program"} reports ${body.state}${body.statusKind ? ` (${body.statusKind})` : ""}`,
-			`${body.app || "程序"} ${wakeStateZh(body.state)}${body.statusKind ? `（${statusKindZh(body.statusKind)}）` : ""}`,
-		);
+		case "monitor_judge_match":
+			return t(
+				`monitor judge: the screen meets ${watchText(body.monitor.watch, localized)}`,
+				`monitor 判定：屏幕满足 ${watchText(body.monitor.watch, localized)}`,
+			);
+		case "monitor_judge_failed":
+			return t(
+				`monitor judge failed, monitor ended: ${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
+				`monitor 判定失败，monitor 已结束：${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
+			);
+		case "input_wait":
+			return t(
+				`appears to be waiting for input: ${promptLabel(body.prompt, false)}, screen unchanged for ${Math.round(body.quietMs / 1000)}s`,
+				`似乎正在等待输入：${promptLabel(body.prompt, true)}，屏幕已 ${Math.round(body.quietMs / 1000)} 秒未变化`,
+			);
+		case "program_status":
+			return t(
+				`${body.app || "program"} reports ${body.state}${body.statusKind ? ` (${body.statusKind})` : ""}`,
+				`${body.app || "程序"} ${wakeStateZh(body.state)}${body.statusKind ? `（${statusKindZh(body.statusKind)}）` : ""}`,
+			);
 		case "terminal_notification": {
 			const urgency = body.urgency ? `, ${body.urgency}` : "";
 			const text = body.title || body.body;
@@ -403,27 +418,26 @@ function noticeReason(body: NoticeBody, localized = false): string {
 				`发出了终端通知（${body.protocol}${urgency}）：${text}`,
 			);
 		}
-		case "unread": return t(
-			`returned ${outcomeText(body.outcome)} ${elapsed(body.returnedAgoMs)} ago and its output has not been read`,
-			`${elapsed(body.returnedAgoMs)} 前${outcomeText(body.outcome, true)}，其输出尚未读取`,
-		);
-		case "reclaim_due": return t(
-			`will be reclaimed in about ${elapsed(body.graceMs)}: returned ${outcomeText(body.outcome)}, last read ${elapsed(body.lastReadAgoMs)} ago`,
-			`约 ${elapsed(body.graceMs)} 后将被回收：${outcomeText(body.outcome, true)}，上次读取距今 ${elapsed(body.lastReadAgoMs)}`,
-		);
+		case "unread":
+			return t(
+				`returned ${outcomeText(body.outcome)} ${elapsed(body.returnedAgoMs)} ago and its output has not been read`,
+				`${elapsed(body.returnedAgoMs)} 前${outcomeText(body.outcome, true)}，其输出尚未读取`,
+			);
+		case "reclaim_due":
+			return t(
+				`will be reclaimed in about ${elapsed(body.graceMs)}: returned ${outcomeText(body.outcome)}, last read ${elapsed(body.lastReadAgoMs)} ago`,
+				`约 ${elapsed(body.graceMs)} 后将被回收：${outcomeText(body.outcome, true)}，上次读取距今 ${elapsed(body.lastReadAgoMs)}`,
+			);
 		case "reclaimed": {
-			const returned = body.outcome
-				? t(`returned ${outcomeText(body.outcome)}; `, `${outcomeText(body.outcome, true)}；`)
-				: "";
+			const returned = body.outcome ? t(`returned ${outcomeText(body.outcome)}; `, `${outcomeText(body.outcome, true)}；`) : "";
 			switch (body.cause.kind) {
-				case "grace_expired": return t(
-					`reclaimed: ${returned}not read again during the grace period`,
-					`已回收：${returned}反悔期内未再次读取`,
-				);
-				case "capacity": return t(
-					`reclaimed: ${returned}the session cap (${body.cause.cap}) evicted it as least recently used`,
-					`已回收：${returned}会话上限（${body.cause.cap}）按最近最少使用规则淘汰了它`,
-				);
+				case "grace_expired":
+					return t(`reclaimed: ${returned}not read again during the grace period`, `已回收：${returned}反悔期内未再次读取`);
+				case "capacity":
+					return t(
+						`reclaimed: ${returned}the session cap (${body.cause.cap}) evicted it as least recently used`,
+						`已回收：${returned}会话上限（${body.cause.cap}）按最近最少使用规则淘汰了它`,
+					);
 			}
 		}
 	}
@@ -431,71 +445,89 @@ function noticeReason(body: NoticeBody, localized = false): string {
 
 function programStatusGuidance(state: ProgramWakeState): string {
 	switch (state) {
-		case "blocked": return "Answer with write_stdin or read the terminal; a permission or auth request may need the user's decision. Not repeated for the same status.";
-		case "done": return "Read the terminal for the result.";
-		case "error": return "Read the terminal or log_path for the error.";
+		case "blocked":
+			return "Answer with write_stdin or read the terminal; a permission or auth request may need the user's decision. Not repeated for the same status.";
+		case "done":
+			return "Read the terminal for the result.";
+		case "error":
+			return "Read the terminal or log_path for the error.";
 	}
 }
 
 function noticeLines(body: NoticeBody): readonly string[] {
 	switch (body.kind) {
-		case "exit_wake": return [
-			commandLine(body.command),
-			`cwd: ${outputLine(body.cwd, 120)}`,
-			...(body.failure ? [`failure: ${outputLine(body.failure, MAX_FAILURE_CHARS)}`] : []),
-		];
-		case "abnormal_return": return [commandLine(body.command)];
-		case "monitor_match": return [
-			OUTPUT_LABEL,
-			...body.lines,
-			...omittedLines(body.omitted),
-			nextReturnsText(body.monitor),
-			...(body.recentMatches > MONITOR_NOISY_MATCHES ? [`${body.recentMatches} matches in 60s; narrow the condition.`] : []),
-		];
-		case "monitor_end": return [
-			...(body.lines.length ? [OUTPUT_LABEL, ...body.lines] : []),
-			...omittedLines(body.omitted),
-			returnsText(body.monitor.returns, body.monitor.maxReturns),
-		];
-		case "monitor_silent": return [
-			`last output ${formatElapsed(body.lastOutputAgoMs, "nearest")} ago; screen: ${body.screen}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
-			...(body.screenLines.length ? [`screen ${OUTPUT_LABEL}`, ...body.screenLines] : []),
-			"It may wait for input, be stalled or be slow. The monitor stays active; call monitor to rearm it or cancel it. Sent once per silence.",
-		];
-		case "monitor_judge_match": return [`judged screen ${OUTPUT_LABEL}`, ...body.screenLines, nextReturnsText(body.monitor)];
-		case "monitor_judge_failed": return [
-			`waiting for ${watchText(body.monitor.watch, false)}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
-			"The process keeps running. Read the terminal, call monitor again, or wait another way.",
-		];
-		case "input_wait": return [
-			commandLine(body.command),
-			OUTPUT_LABEL,
-			...body.lines,
-			"Answer with write_stdin (Enter is \\r; dialogs take Tab, arrows, Space), read the terminal for the full screen, or kill_session. Not repeated for this screen.",
-		];
-		case "program_status": return [
-			...(body.statusId ? [`status_id: ${body.statusId}`] : []),
-			...(body.title || body.message ? [OUTPUT_LABEL] : []),
-			...(body.title ? [`title: ${body.title}`] : []),
-			...(body.message ? [`message: ${body.message}`] : []),
-			...(body.progress !== null ? [`progress: ${body.progress}%`] : []),
-			programStatusGuidance(body.state),
-		];
-		case "terminal_notification": return [
-			...(body.title || body.body ? [OUTPUT_LABEL] : []),
-			...(body.title ? [`title: ${body.title}`] : []),
-			...(body.body ? [`body: ${body.body}`] : []),
-			...(body.urgency ? [`urgency: ${body.urgency}`] : []),
-			...(body.folded > 0 ? [`${body.folded} more notifications from this terminal were folded by the rate limit.`] : []),
-		];
-		case "unread": return ["Read it; an unread terminal is kept until it is read or your task is finished. Not repeated."];
-		case "reclaim_due": return [
-			`A read keeps it for another ${formatElapsed(body.ttlMs, "nearest")}; otherwise its remaining processes are killed and it leaves list_sessions. The terminal stays readable.`,
-		];
-		case "reclaimed": switch (body.cause.kind) {
-			case "grace_expired": return [`${body.cause.killed ? "Remaining processes killed. " : ""}job_id is gone; the terminal and log_path stay readable.`];
-			case "capacity": return [`${body.cause.signalled ? "Processes sent SIGTERM. " : ""}job_id is gone; the terminal and log_path stay readable.`];
-		}
+		case "exit_wake":
+			return [
+				commandLine(body.command),
+				`cwd: ${outputLine(body.cwd, 120)}`,
+				...(body.failure ? [`failure: ${outputLine(body.failure, MAX_FAILURE_CHARS)}`] : []),
+			];
+		case "abnormal_return":
+			return [commandLine(body.command)];
+		case "monitor_match":
+			return [
+				OUTPUT_LABEL,
+				...body.lines,
+				...omittedLines(body.omitted),
+				nextReturnsText(body.monitor),
+				...(body.recentMatches > MONITOR_NOISY_MATCHES ? [`${body.recentMatches} matches in 60s; narrow the condition.`] : []),
+			];
+		case "monitor_end":
+			return [
+				...(body.lines.length ? [OUTPUT_LABEL, ...body.lines] : []),
+				...omittedLines(body.omitted),
+				returnsText(body.monitor.returns, body.monitor.maxReturns),
+			];
+		case "monitor_silent":
+			return [
+				`last output ${formatElapsed(body.lastOutputAgoMs, "nearest")} ago; screen: ${body.screen}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
+				...(body.screenLines.length ? [`screen ${OUTPUT_LABEL}`, ...body.screenLines] : []),
+				"It may wait for input, be stalled or be slow. The monitor stays active; call monitor to rearm it or cancel it. Sent once per silence.",
+			];
+		case "monitor_judge_match":
+			return [`judged screen ${OUTPUT_LABEL}`, ...body.screenLines, nextReturnsText(body.monitor)];
+		case "monitor_judge_failed":
+			return [
+				`waiting for ${watchText(body.monitor.watch, false)}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
+				"The process keeps running. Read the terminal, call monitor again, or wait another way.",
+			];
+		case "input_wait":
+			return [
+				commandLine(body.command),
+				OUTPUT_LABEL,
+				...body.lines,
+				"Answer with write_stdin (Enter is \\r; dialogs take Tab, arrows, Space), read the terminal for the full screen, or kill_session. Not repeated for this screen.",
+			];
+		case "program_status":
+			return [
+				...(body.statusId ? [`status_id: ${body.statusId}`] : []),
+				...(body.title || body.message ? [OUTPUT_LABEL] : []),
+				...(body.title ? [`title: ${body.title}`] : []),
+				...(body.message ? [`message: ${body.message}`] : []),
+				...(body.progress !== null ? [`progress: ${body.progress}%`] : []),
+				programStatusGuidance(body.state),
+			];
+		case "terminal_notification":
+			return [
+				...(body.title || body.body ? [OUTPUT_LABEL] : []),
+				...(body.title ? [`title: ${body.title}`] : []),
+				...(body.body ? [`body: ${body.body}`] : []),
+				...(body.urgency ? [`urgency: ${body.urgency}`] : []),
+				...(body.folded > 0 ? [`${body.folded} more notifications from this terminal were folded by the rate limit.`] : []),
+			];
+		case "unread":
+			return ["Read it; an unread terminal is kept until it is read or your task is finished. Not repeated."];
+		case "reclaim_due":
+			return [
+				`A read keeps it for another ${formatElapsed(body.ttlMs, "nearest")}; otherwise its remaining processes are killed and it leaves list_sessions. The terminal stays readable.`,
+			];
+		case "reclaimed":
+			switch (body.cause.kind) {
+				case "grace_expired":
+					return [`${body.cause.killed ? "Remaining processes killed. " : ""}job_id is gone; the terminal and log_path stay readable.`];
+				case "capacity":
+					return [`${body.cause.signalled ? "Processes sent SIGTERM. " : ""}job_id is gone; the terminal and log_path stay readable.`];
+			}
 	}
 }
 
@@ -572,24 +604,20 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	return { content, details: { notices: details } };
 }
 
-export function renderNoticeMessage(details: unknown): JSXNode | undefined {
+export function parseNotices(details: unknown): readonly RenderedNotice[] | undefined {
 	const parsed = NoticeMessageDetailsSchema.safeParse(details);
-	if (!parsed.success) return undefined;
-	const notices: readonly RenderedNotice[] = parsed.data.notices;
-	if (notices.length === 0) return undefined;
+	return parsed.success ? parsed.data.notices : undefined;
+}
+
+export function renderNoticeMessage(details: unknown): JSXNode | undefined {
+	const notices = parseNotices(details);
+	if (notices === undefined || notices.length === 0) return undefined;
 	return element("section", {
-		head: tr(
-			`${notices.length} terminal ${notices.length === 1 ? "notice" : "notices"}`,
-			`${notices.length} 条终端通知`,
-		),
+		head: tr(`${notices.length} terminal ${notices.length === 1 ? "notice" : "notices"}`, `${notices.length} 条终端通知`),
 		children: element("kv", {
 			items: notices.map((notice) => ({
 				k: nodeText(notice.title),
-				v: [
-					{ t: nodeText(notice.job_id), s: "code" },
-					{ t: "  " },
-					{ t: nodeText(noticeReason(notice.body, true)) },
-				],
+				v: [{ t: nodeText(notice.job_id), s: "code" }, { t: "  " }, { t: nodeText(noticeReason(notice.body, true)) }],
 			})),
 		}),
 	});
@@ -641,8 +669,10 @@ export function isTerminalProblem(body: NoticeBody): boolean {
 function mergeKey(notice: TerminalNotice, sequence: number): string {
 	const body = notice.body;
 	switch (body.kind) {
-		case "input_wait": return `${notice.identity.jobId}:input_wait`;
-		case "program_status": return `${notice.identity.jobId}:program_status:${body.statusId}`;
+		case "input_wait":
+			return `${notice.identity.jobId}:input_wait`;
+		case "program_status":
+			return `${notice.identity.jobId}:program_status:${body.statusId}`;
 		case "exit_wake":
 		case "abnormal_return":
 		case "monitor_match":
@@ -864,13 +894,25 @@ export class NoticeDispatcher {
 			try {
 				verdict = await gate.detect(config, { lastResponse: response, notices }, controller.signal);
 			} catch (error) {
-				verdict = { kind: "undecided", cause: "failed", reason: { kind: "external_error", detail: error instanceof Error ? error.message : String(error) } };
+				verdict = {
+					kind: "undecided",
+					cause: "failed",
+					reason: { kind: "external_error", detail: error instanceof Error ? error.message : String(error) },
+				};
 			}
 			if (this.stopped || generation !== this.generation) return;
 			this.deciding = undefined;
-			try { gate.verdict(verdict); } catch { /* a failed log sink must not hold notices */ }
+			try {
+				gate.verdict(verdict);
+			} catch {
+				/* a failed log sink must not hold notices */
+			}
 			if (verdict.kind === "done") {
-				try { await gate.collect(); } catch { /* a terminal that could not be reclaimed keeps its notices */ }
+				try {
+					await gate.collect();
+				} catch {
+					/* a terminal that could not be reclaimed keeps its notices */
+				}
 				if (this.stopped) return;
 				this.dropWhere((entry) => !gate.tracked(entry.notice.identity.jobId) && !isTerminalProblem(entry.notice.body));
 			}
@@ -904,11 +946,24 @@ export class NoticeDispatcher {
 			}
 			for (const [key, entry] of this.pending) restored.set(key, entry);
 			this.pending = restored;
-			try { this.opts.onSendError?.(error); } catch { /* a failed UI sink must not drop notices */ }
+			try {
+				this.opts.onSendError?.(error);
+			} catch {
+				/* a failed UI sink must not drop notices */
+			}
 		};
 		let result: void | Promise<void>;
-		try { result = this.opts.send(buildNoticeMessage(batch.map((entry) => entry.notice), template)); }
-		catch (error) { failed(error); return; }
+		try {
+			result = this.opts.send(
+				buildNoticeMessage(
+					batch.map((entry) => entry.notice),
+					template,
+				),
+			);
+		} catch (error) {
+			failed(error);
+			return;
+		}
 		Promise.resolve(result).then(done, failed);
 	}
 

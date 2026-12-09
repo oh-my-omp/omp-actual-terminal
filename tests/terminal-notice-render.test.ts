@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { MessageRenderer } from "@oh-my-pi/pi-coding-agent";
 import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/noop-ui-context";
@@ -73,11 +73,7 @@ describe("omp-actual-terminal-notice renderer", () => {
 		const items = rows(root);
 		assert.equal(items.length, 2);
 		assert.equal(items[0]!.k, "R5 apply");
-		assert.deepEqual(items[0]!.v, [
-			{ t: "bg_13", s: "code" },
-			{ t: "  " },
-			{ t: "exited (exit_code=3) after 2s; on_exit wake" },
-		]);
+		assert.deepEqual(items[0]!.v, [{ t: "bg_13", s: "code" }, { t: "  " }, { t: "exited (exit_code=3) after 2s; on_exit wake" }]);
 		assert.equal(items[1]!.k, "watch logs");
 		assert.deepEqual(items[1]!.v, [
 			{ t: "bg_14", s: "code" },
@@ -92,10 +88,10 @@ describe("omp-actual-terminal-notice renderer", () => {
 		const root = withLanguage("zh", () => asNode(rendered(renderer, details)));
 		assert.deepEqual(root.props(), { head: "2 条终端通知" });
 		const items = rows(root);
-		assert.deepEqual(items.map((item) => (item.v as readonly { readonly t: string }[])[2]!.t), [
-			"已退出（退出码=3），耗时 2秒；on_exit 唤醒",
-			"已回收：会话上限（8）按最近最少使用规则淘汰了它",
-		]);
+		assert.deepEqual(
+			items.map((item) => (item.v as readonly { readonly t: string }[])[2]!.t),
+			["已退出（退出码=3），耗时 2秒；on_exit 唤醒", "已回收：会话上限（8）按最近最少使用规则淘汰了它"],
+		);
 	});
 
 	it("keeps the host's default card when details do not parse", async () => {

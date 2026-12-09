@@ -1,4 +1,13 @@
-import { type VtCell, type VtColor, type VtStop, type VtStopCodes, type VtStyle, VtTerminal, type VtTracked, vtStopCodes } from "./ghostty-vt.ts";
+import {
+	type VtCell,
+	type VtColor,
+	type VtStop,
+	type VtStopCodes,
+	type VtStyle,
+	VtTerminal,
+	type VtTracked,
+	vtStopCodes,
+} from "./ghostty-vt.ts";
 import type { InputScreen } from "./input-wait.ts";
 import type { MonitorStart } from "./monitor-subscription.ts";
 import { Osc99Assembler, type TerminalProtocolEvent } from "./terminal-protocol.ts";
@@ -77,24 +86,36 @@ const COLOR_VALUE = 0xffffff;
 
 function unpackColor(word: number): VtColor {
 	switch (word & ~COLOR_VALUE) {
-		case PALETTE: return { kind: "palette", value: word & COLOR_VALUE };
-		case RGB: return { kind: "rgb", value: word & COLOR_VALUE };
-		default: return { kind: "default" };
+		case PALETTE:
+			return { kind: "palette", value: word & COLOR_VALUE };
+		case RGB:
+			return { kind: "rgb", value: word & COLOR_VALUE };
+		default:
+			return { kind: "default" };
 	}
 }
 
 function packColor(color: VtColor): number {
 	switch (color.kind) {
-		case "palette": return PALETTE | color.value;
-		case "rgb": return RGB | color.value;
-		case "default": return 0;
+		case "palette":
+			return PALETTE | color.value;
+		case "rgb":
+			return RGB | color.value;
+		case "default":
+			return 0;
 	}
 }
 
 function packStyle(style: VtStyle): number {
-	return (style.bold ? BOLD : 0) | (style.dim ? DIM : 0) | (style.italic ? ITALIC : 0) |
-		(style.underline ? UNDERLINE : 0) | (style.inverse ? INVERSE : 0) |
-		(style.invisible ? INVISIBLE : 0) | (style.strikethrough ? STRIKETHROUGH : 0);
+	return (
+		(style.bold ? BOLD : 0) |
+		(style.dim ? DIM : 0) |
+		(style.italic ? ITALIC : 0) |
+		(style.underline ? UNDERLINE : 0) |
+		(style.inverse ? INVERSE : 0) |
+		(style.invisible ? INVISIBLE : 0) |
+		(style.strikethrough ? STRIKETHROUGH : 0)
+	);
 }
 
 export class TerminalGrid {
@@ -246,9 +267,7 @@ function engineScrollback(history: number): number {
 	return history + Math.ceil(history / 2);
 }
 
-type Cut =
-	| { readonly at: number; readonly kind: "sample" }
-	| { readonly at: number; readonly kind: "mode_switched" };
+type Cut = { readonly at: number; readonly kind: "sample" } | { readonly at: number; readonly kind: "mode_switched" };
 
 const CURSOR_MOVE_FINALS = new Set([..."ABDEFGHdf"].map((final) => final.charCodeAt(0)));
 const ALTERNATE_MODES = new Set([47, 1047, 1049]);
@@ -426,7 +445,7 @@ interface LineSource {
 
 function changedLines(rows: readonly Row[], changed: readonly boolean[]): string[] {
 	const lines: string[] = [];
-	for (let start = 0; start < rows.length;) {
+	for (let start = 0; start < rows.length; ) {
 		let end = start + 1;
 		while (end < rows.length && rows[end]!.wrapped) end++;
 		let dirty = false;
@@ -515,8 +534,7 @@ class LineSubscription implements TerminalLineSubscription {
 
 	private capture(start: number, rows: readonly Row[], prior: ReadonlyMap<number, MarkedRow>, old?: NormalCursor): NormalCursor {
 		const frontierLine = start - 1;
-		const frontier = old?.frontier?.line() === frontierLine
-			? old.frontier : frontierLine >= 0 ? this.markerAt(frontierLine) : undefined;
+		const frontier = old?.frontier?.line() === frontierLine ? old.frontier : frontierLine >= 0 ? this.markerAt(frontierLine) : undefined;
 		if (old?.frontier !== frontier) old?.frontier?.dispose();
 		const marked = rows.map((row, index): MarkedRow => {
 			const previous = prior.get(start + index);
@@ -554,9 +572,15 @@ class LineSubscription implements TerminalLineSubscription {
 		const previousAlt = this.previousAlt;
 		const altEpoch = this.source.altEpoch();
 		const rows = this.source.readRows("alternate", 0, this.source.rows);
-		const changed = changedLines(rows, rows.map((row, index) =>
-			row.text.trimEnd() !== (previousAlt[index]?.text.trimEnd() ?? "") || row.wrapped !== (previousAlt[index]?.wrapped ?? false) ||
-			(this.previousEpoch !== altEpoch && row.text.trimEnd() !== "")));
+		const changed = changedLines(
+			rows,
+			rows.map(
+				(row, index) =>
+					row.text.trimEnd() !== (previousAlt[index]?.text.trimEnd() ?? "") ||
+					row.wrapped !== (previousAlt[index]?.wrapped ?? false) ||
+					(this.previousEpoch !== altEpoch && row.text.trimEnd() !== ""),
+			),
+		);
 		this.previousAlt = rows;
 		this.previousEpoch = altEpoch;
 		return changed;
@@ -578,9 +602,14 @@ class LineSubscription implements TerminalLineSubscription {
 		const differences = rows.map((row, index) => {
 			const line = start + index;
 			const positional = normal?.rows[oldScreenStart + line - history];
-			const previous = prior.get(line)?.row ??
-				(line >= history && positional !== undefined && positional.marker.line() === undefined && (frontierLine !== undefined || history === 0)
-					? positional.row : undefined);
+			const previous =
+				prior.get(line)?.row ??
+				(line >= history &&
+				positional !== undefined &&
+				positional.marker.line() === undefined &&
+				(frontierLine !== undefined || history === 0)
+					? positional.row
+					: undefined);
 			if (previous) return row.text !== previous.text || row.wrapped !== previous.wrapped;
 			return row.text.trimEnd() !== "" || line <= history + cursorY;
 		});
@@ -614,12 +643,21 @@ class LineSubscription implements TerminalLineSubscription {
 		while (end < this.source.rows && this.source.wrapped(end)) end++;
 		const rows = this.source.readRows("alternate", start, end);
 		const previousAlt = this.previousAlt;
-		const changed = rows.some((row, index) =>
-			row.text.trimEnd() !== (previousAlt[start + index]?.text.trimEnd() ?? "") ||
-			row.wrapped !== (previousAlt[start + index]?.wrapped ?? false));
+		const changed = rows.some(
+			(row, index) =>
+				row.text.trimEnd() !== (previousAlt[start + index]?.text.trimEnd() ?? "") ||
+				row.wrapped !== (previousAlt[start + index]?.wrapped ?? false),
+		);
 		if (!changed) return;
-		rows.forEach((row, index) => { previousAlt[start + index] = row; });
-		this.onLines([rows.map((row) => row.text).join("").trimEnd()]);
+		rows.forEach((row, index) => {
+			previousAlt[start + index] = row;
+		});
+		this.onLines([
+			rows
+				.map((row) => row.text)
+				.join("")
+				.trimEnd(),
+		]);
 	};
 }
 
@@ -628,9 +666,7 @@ interface WindowRows {
 	readonly history: number;
 }
 
-type Outgoing =
-	| { readonly kind: "reply"; readonly bytes: Uint8Array }
-	| { readonly kind: "event"; readonly event: TerminalProtocolEvent };
+type Outgoing = { readonly kind: "reply"; readonly bytes: Uint8Array } | { readonly kind: "event"; readonly event: TerminalProtocolEvent };
 
 type StepOutput = Outgoing | { readonly kind: "desktop"; readonly title: string; readonly body: string };
 
@@ -673,23 +709,24 @@ export class TerminalScreen {
 	private readonly protocolListeners = new Set<(event: TerminalProtocolEvent) => void>();
 	private readonly lineSource: LineSource;
 
-	constructor(
-		cols: number,
-		rows: number,
-		reply: (bytes: Uint8Array) => void,
-		appearance: () => TerminalAppearance = () => "dark",
-	) {
+	constructor(cols: number, rows: number, reply: (bytes: Uint8Array) => void, appearance: () => TerminalAppearance = () => "dark") {
 		this.size = { cols, rows };
 		this.history = historyRows(cols, rows);
 		this.reply = reply;
 		this.appearance = appearance;
 		this.codes = vtStopCodes();
 		this.vt = VtTerminal.create(cols, rows, {
-			writePty: (bytes) => { this.stepOutput.push({ kind: "reply", bytes }); },
+			writePty: (bytes) => {
+				this.stepOutput.push({ kind: "reply", bytes });
+			},
 			titleChanged: (title) => this.queue({ kind: "title_changed", title }),
 			pwdChanged: (pwd) => this.queue({ kind: "pwd_changed", pwd }),
-			reset: () => { this.resetPending = true; },
-			desktopNotification: (title, body) => { this.stepOutput.push({ kind: "desktop", title, body }); },
+			reset: () => {
+				this.resetPending = true;
+			},
+			desktopNotification: (title, body) => {
+				this.stepOutput.push({ kind: "desktop", title, body });
+			},
 			progressReport: (state, progress) => this.queue({ kind: "progress", state, progress }),
 			programStatus: (report) => this.queue({ kind: "program_status", ...report }),
 			semanticPrompt: (action, exitCode) => this.queue({ kind: "semantic_prompt", action, exitCode }),
@@ -748,7 +785,12 @@ export class TerminalScreen {
 					this.trackOsc(chunk, stop);
 					position = stop.start + stop.consumed;
 					this.afterStep(stop);
-					if (this.colorReset && (stop.reached & this.codes.oscEnd) !== 0 && stop.end === this.codes.stEsc && chunk[position] !== BACKSLASH) {
+					if (
+						this.colorReset &&
+						(stop.reached & this.codes.oscEnd) !== 0 &&
+						stop.end === this.codes.stEsc &&
+						chunk[position] !== BACKSLASH
+					) {
 						this.colorReset = false;
 						this.inject(COLOR_RESET_AFTER_ESC);
 					}
@@ -840,9 +882,11 @@ export class TerminalScreen {
 
 	private takeStepOutput(protocol: "osc9" | "osc777"): void {
 		for (const entry of this.stepOutput) {
-			this.outbox.push(entry.kind === "desktop"
-				? { kind: "event", event: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined } }
-				: entry);
+			this.outbox.push(
+				entry.kind === "desktop"
+					? { kind: "event", event: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined } }
+					: entry,
+			);
 		}
 		this.stepOutput = [];
 	}
@@ -851,10 +895,16 @@ export class TerminalScreen {
 		if (osc.number === 99) {
 			const result = this.osc99.accept(osc.body ?? "");
 			switch (result.kind) {
-				case "none": return;
-				case "query": this.outbox.push({ kind: "reply", bytes: encoder.encode(result.reply) }); return;
+				case "none":
+					return;
+				case "query":
+					this.outbox.push({ kind: "reply", bytes: encoder.encode(result.reply) });
+					return;
 				case "notification":
-					this.outbox.push({ kind: "event", event: { kind: "desktop_notification", protocol: "osc99", title: result.title, body: result.body, urgency: result.urgency } });
+					this.outbox.push({
+						kind: "event",
+						event: { kind: "desktop_notification", protocol: "osc99", title: result.title, body: result.body, urgency: result.urgency },
+					});
 					return;
 			}
 		}
@@ -1059,9 +1109,7 @@ export class TerminalScreen {
 				words[index * 3 + 2] = PRESENT | (cell.width << WIDTH_SHIFT) | packStyle(cell.style);
 			});
 		}
-		const retained = this.alternate
-			? this.primaryRows()
-			: { rows: [...this.readRows("normal", 0, history), ...screen], history };
+		const retained = this.alternate ? this.primaryRows() : { rows: [...this.readRows("normal", 0, history), ...screen], history };
 		const view = this.view();
 		return Object.freeze({
 			view: Object.freeze({ ...view, cursor: Object.freeze(view.cursor) }),

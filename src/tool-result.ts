@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
-	truncateTail,
 	type TruncationResult,
+	truncateTail,
 } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
 import { formatBytes } from "@oh-my-pi/pi-utils";
 

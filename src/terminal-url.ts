@@ -1,7 +1,6 @@
 import type * as InternalUrls from "@oh-my-pi/pi-coding-agent/internal-urls";
-
-import { sanitizeOutputText } from "./output-safety.ts";
 import { registerInternalScheme } from "./omomp-shared/internal-url.ts";
+import { sanitizeOutputText } from "./output-safety.ts";
 import { writeTerminalImage } from "./terminal-image.ts";
 import {
 	getTerminalResource,
@@ -142,7 +141,9 @@ export async function initializeTerminalUrls(): Promise<void> {
 			const host = url.rawHost || url.hostname;
 			const path = url.rawPathname ?? url.pathname;
 			if (!host) {
-				throw new Error("term:// is read-only; write to term://<job_id>, term://<job_id>/kill, term://<job_id>/on_exit, or term://<job_id>/monitor.");
+				throw new Error(
+					"term:// is read-only; write to term://<job_id>, term://<job_id>/kill, term://<job_id>/on_exit, or term://<job_id>/monitor.",
+				);
 			}
 			const runtime = getTerminalUrlRuntime();
 			if (!runtime) {

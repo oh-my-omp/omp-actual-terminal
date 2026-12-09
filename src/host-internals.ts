@@ -14,8 +14,16 @@ export type BoundSession = Pick<AgentSession, "settings" | "skills" | "getImageA
 const BOUND_SESSION_ACCESSORS = ["skills", "getImageAttachments", "asyncJobManager"] as const satisfies readonly (keyof BoundSession)[];
 
 export function isBoundSession(session: AgentRef["session"] | null): session is AgentSession {
-	return typeof session === "object" && session !== null && isLocalAgentSession(session) && "settings" in session && "sessionManager" in session
-		&& "skills" in session && "getImageAttachments" in session && "asyncJobManager" in session;
+	return (
+		typeof session === "object" &&
+		session !== null &&
+		isLocalAgentSession(session) &&
+		"settings" in session &&
+		"sessionManager" in session &&
+		"skills" in session &&
+		"getImageAttachments" in session &&
+		"asyncJobManager" in session
+	);
 }
 
 export function jobManagerOf(session: BoundSession): AsyncJobManagerApi | undefined {
@@ -40,8 +48,12 @@ export type HostConsole = {
 };
 
 function hasFunction<K extends string>(value: unknown, key: K): value is Record<K, (...args: unknown[]) => unknown> {
-	return (typeof value === "object" || typeof value === "function") && value !== null && key in value
-		&& typeof Reflect.get(value, key) === "function";
+	return (
+		(typeof value === "object" || typeof value === "function") &&
+		value !== null &&
+		key in value &&
+		typeof Reflect.get(value, key) === "function"
+	);
 }
 
 export async function importHostConsole(): Promise<HostConsole | string> {

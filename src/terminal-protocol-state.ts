@@ -228,12 +228,13 @@ export class TerminalProtocolState {
 					progress: entry.progress,
 				};
 				const records = this.records;
-				const current = state === "blocked"
-					? () => {
-						const latest = records.get(statusId);
-						return latest !== undefined && sameEntry(latest, entry);
-					}
-					: () => true;
+				const current =
+					state === "blocked"
+						? () => {
+								const latest = records.get(statusId);
+								return latest !== undefined && sameEntry(latest, entry);
+							}
+						: () => true;
 				if (this.opts.attached()) return;
 				this.opts.onWake(body, current);
 				return;

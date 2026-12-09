@@ -1317,19 +1317,21 @@ docs/
 
 ```bash
 bun install
-bun run check                              # strict typecheck
-OMOMP_LANG=en bun run test                 # Bun unit/integration suites (they assert English UI text)
-bun test ./tests/tern-terminal-hud.test.ts ./tests/omp-presentation.test.ts \
-         ./tests/tern-plugin-install.test.ts
+bun run check                              # Biome lint and strict typecheck
+OMOMP_LANG=en bun run test                 # default suite (it asserts English UI text)
+OMOMP_LANG=en bun test ./scripts/manual-e2e/   # real-process end-to-end suites, run by hand
 ```
 
-The full suite runs with Bun's native `bun test` runner, including real PTY
-session and Console tests; PTY availability is mandatory, not a skip
-condition. Node remains a test prerequisite because the standalone
-`tests/bun-pty-runtime.mjs` fixture starts `node` as an ordinary child program,
-not as the plugin host. CI runs the full suite and the source/compiled fixture
-on Linux, macOS and Windows. Tern behaviour is qualified in a real Tern window,
-as described in [docs/DEV.md](docs/DEV.md).
+The default suite runs with Bun's native `bun test` runner: pure units, probes
+of the omp internals the plugin reaches, and invariant traces over real PTY
+terminals; PTY availability is mandatory, not a skip condition. The suites in
+`scripts/manual-e2e/` drive the full tool pipeline over real bash, Python and
+Node processes and stay out of CI. Node remains a test prerequisite because the
+standalone `tests/bun-pty-runtime.mjs` fixture starts `node` as an ordinary
+child program, not as the plugin host. CI runs the typecheck, lint, default
+suite and the source/compiled fixture on Linux, macOS and Windows. Tern
+behaviour is qualified in a real Tern window, as described in
+[docs/DEV.md](docs/DEV.md).
 
 ## Development
 

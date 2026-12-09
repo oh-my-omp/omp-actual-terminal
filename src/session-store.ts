@@ -1,29 +1,31 @@
-import { ExecSession } from "./session.ts";
+import type { ExecSession } from "./session.ts";
 
-export interface SessionStoreOptions {
+export type StoredSession = Pick<ExecSession, "id" | "lastUsed" | "hasExited" | "terminate" | "release" | "releaseForShutdown">;
+
+export interface SessionStoreOptions<T extends StoredSession = ExecSession> {
 	maxSessions: number;
 	lruProtectedCount: number;
-	onEvict?: (session: ExecSession, reason: "lru" | "shutdown") => void;
+	onEvict?: (session: T, reason: "lru" | "shutdown") => void;
 }
 
-export class SessionStore {
-	private readonly sessions = new Map<string, ExecSession>();
+export class SessionStore<T extends StoredSession = ExecSession> {
+	private readonly sessions = new Map<string, T>();
 	readonly maxSessions: number;
 	readonly lruProtectedCount: number;
-	private readonly onEvict: SessionStoreOptions["onEvict"];
+	private readonly onEvict: SessionStoreOptions<T>["onEvict"];
 	private readonly membershipListeners = new Set<() => void>();
 
-	constructor(opts: SessionStoreOptions) {
+	constructor(opts: SessionStoreOptions<T>) {
 		this.maxSessions = opts.maxSessions;
 		this.lruProtectedCount = opts.lruProtectedCount;
 		this.onEvict = opts.onEvict;
 	}
 
-	get(id: string): ExecSession | undefined {
+	get(id: string): T | undefined {
 		return this.sessions.get(id);
 	}
 
-	values(): ExecSession[] {
+	values(): T[] {
 		return Array.from(this.sessions.values());
 	}
 
@@ -45,8 +47,8 @@ export class SessionStore {
 		for (const listener of this.membershipListeners) listener();
 	}
 
-	insert(session: ExecSession): { pruned?: ExecSession; count: number } {
-		let pruned: ExecSession | undefined;
+	insert(session: T): { pruned?: T; count: number } {
+		let pruned: T | undefined;
 		if (this.sessions.size >= this.maxSessions) {
 			pruned = this.pruneLru() ?? undefined;
 		}
@@ -55,7 +57,7 @@ export class SessionStore {
 		return { pruned, count: this.sessions.size };
 	}
 
-	remove(id: string): ExecSession | undefined {
+	remove(id: string): T | undefined {
 		const entry = this.sessions.get(id);
 		if (!entry) return undefined;
 		this.sessions.delete(id);
@@ -64,17 +66,16 @@ export class SessionStore {
 		return entry;
 	}
 
-	terminateAll(): ExecSession[] {
+	terminateAll(): T[] {
 		const all = Array.from(this.sessions.values());
-		const live: ExecSession[] = [];
+		const live: T[] = [];
 		this.sessions.clear();
 		for (const s of all) {
 			if (!s.hasExited) {
 				live.push(s);
 				try {
 					s.terminate();
-				} catch {
-				}
+				} catch {}
 			}
 			s.releaseForShutdown();
 			this.onEvict?.(s, "shutdown");
@@ -83,14 +84,12 @@ export class SessionStore {
 		return live;
 	}
 
-	private pruneLru(): ExecSession | null {
+	private pruneLru(): T | null {
 		const entries = Array.from(this.sessions.values());
 		if (entries.length === 0) return null;
 
 		const byRecencyAsc = [...entries].sort((a, b) => a.lastUsed - b.lastUsed);
-		const protectedIds = new Set<string>(
-			this.lruProtectedCount > 0 ? byRecencyAsc.slice(-this.lruProtectedCount).map((e) => e.id) : [],
-		);
+		const protectedIds = new Set<string>(this.lruProtectedCount > 0 ? byRecencyAsc.slice(-this.lruProtectedCount).map((e) => e.id) : []);
 
 		const exitedCandidate = byRecencyAsc.find((e) => !protectedIds.has(e.id) && e.hasExited);
 		const victim = exitedCandidate ?? byRecencyAsc.find((e) => !protectedIds.has(e.id));
@@ -100,8 +99,7 @@ export class SessionStore {
 		this.onEvict?.(victim, "lru");
 		try {
 			victim.terminate();
-		} catch {
-		}
+		} catch {}
 		void victim.release();
 		return victim;
 	}

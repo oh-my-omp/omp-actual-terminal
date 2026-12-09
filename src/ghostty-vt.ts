@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 
-import type { ProgramStatusKind, ProgramStatusReport, ProgramStatusState, ProgressState, SemanticPromptAction } from "./terminal-protocol.ts";
+import type {
+	ProgramStatusKind,
+	ProgramStatusReport,
+	ProgramStatusState,
+	ProgressState,
+	SemanticPromptAction,
+} from "./terminal-protocol.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 
 const WASM_URL = new URL("../vendor/ghostty-vt-small.wasm", import.meta.url);
@@ -46,12 +52,31 @@ interface GhosttyExports {
 type FunctionName = Exclude<keyof GhosttyExports, "memory" | "table">;
 
 const FUNCTION_NAMES: readonly FunctionName[] = [
-	"ghostty_type_json", "ghostty_wasm_alloc", "ghostty_wasm_free", "ghostty_wasm_alloc_opaque", "ghostty_wasm_take_opaque",
-	"ghostty_terminal_new", "ghostty_terminal_free", "ghostty_terminal_resize", "ghostty_terminal_set",
-	"ghostty_terminal_vt_write_until", "ghostty_terminal_get", "ghostty_terminal_grid_ref", "ghostty_terminal_grid_ref_track",
-	"ghostty_grid_ref_cell", "ghostty_grid_ref_row", "ghostty_grid_ref_style", "ghostty_grid_ref_graphemes", "ghostty_row_get",
-	"ghostty_tracked_grid_ref_free", "ghostty_tracked_grid_ref_point", "ghostty_color_scheme_report_encode",
-	"ghostty_snapshot_encode_buf", "ghostty_snapshot_decoder_new_buf", "ghostty_snapshot_decoder_decode", "ghostty_snapshot_decoder_free",
+	"ghostty_type_json",
+	"ghostty_wasm_alloc",
+	"ghostty_wasm_free",
+	"ghostty_wasm_alloc_opaque",
+	"ghostty_wasm_take_opaque",
+	"ghostty_terminal_new",
+	"ghostty_terminal_free",
+	"ghostty_terminal_resize",
+	"ghostty_terminal_set",
+	"ghostty_terminal_vt_write_until",
+	"ghostty_terminal_get",
+	"ghostty_terminal_grid_ref",
+	"ghostty_terminal_grid_ref_track",
+	"ghostty_grid_ref_cell",
+	"ghostty_grid_ref_row",
+	"ghostty_grid_ref_style",
+	"ghostty_grid_ref_graphemes",
+	"ghostty_row_get",
+	"ghostty_tracked_grid_ref_free",
+	"ghostty_tracked_grid_ref_point",
+	"ghostty_color_scheme_report_encode",
+	"ghostty_snapshot_encode_buf",
+	"ghostty_snapshot_decoder_new_buf",
+	"ghostty_snapshot_decoder_decode",
+	"ghostty_snapshot_decoder_free",
 ];
 
 function parseExports(exports: Readonly<Record<string, unknown>>): GhosttyExports {
@@ -104,7 +129,10 @@ class Abi {
 	}
 
 	offset(name: string, field: string): number {
-		return numberAt(member(member(member(this.type(name), "fields", name), field, name), "offset", `${name}.${field}`), `${name}.${field}.offset`);
+		return numberAt(
+			member(member(member(this.type(name), "fields", name), field, name), "offset", `${name}.${field}`),
+			`${name}.${field}.offset`,
+		);
 	}
 
 	value(name: string, key: string): number {
@@ -176,17 +204,35 @@ interface TrampolineSpec {
 }
 
 function trampolineModule(specs: readonly TrampolineSpec[]): Uint8Array {
-	const signature = (spec: TrampolineSpec) => [0x60, ...leb(spec.params), ...Array(spec.params).fill(I32), ...(spec.returns ? [1, I32] : [0])];
+	const signature = (spec: TrampolineSpec) => [
+		0x60,
+		...leb(spec.params),
+		...Array(spec.params).fill(I32),
+		...(spec.returns ? [1, I32] : [0]),
+	];
 	const types = specs.flatMap(signature);
 	const imports = specs.flatMap((spec, index) => [...wasmName("h"), ...wasmName(spec.name), 0x00, ...leb(index)]);
 	const functions = specs.flatMap((_, index) => leb(index));
 	const exports = specs.flatMap((spec, index) => [...wasmName(spec.name), 0x00, ...leb(specs.length + index)]);
 	const bodies = specs.flatMap((spec, index) => {
-		const instructions = [0x00, ...Array.from({ length: spec.params }, (_, param) => [0x20, ...leb(param)]).flat(), 0x10, ...leb(index), 0x0b];
+		const instructions = [
+			0x00,
+			...Array.from({ length: spec.params }, (_, param) => [0x20, ...leb(param)]).flat(),
+			0x10,
+			...leb(index),
+			0x0b,
+		];
 		return [...leb(instructions.length), ...instructions];
 	});
 	return Uint8Array.from([
-		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+		0x00,
+		0x61,
+		0x73,
+		0x6d,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
 		...wasmSection(1, [...leb(specs.length), ...types]),
 		...wasmSection(2, [...leb(specs.length), ...imports]),
 		...wasmSection(3, [...leb(specs.length), ...functions]),
@@ -209,8 +255,16 @@ interface VtEvents {
 }
 
 type CallbackName =
-	| "writePty" | "titleChanged" | "pwdChanged" | "reset" | "desktopNotification"
-	| "progressReport" | "programStatus" | "semanticPrompt" | "renderHold" | "colorScheme";
+	| "writePty"
+	| "titleChanged"
+	| "pwdChanged"
+	| "reset"
+	| "desktopNotification"
+	| "progressReport"
+	| "programStatus"
+	| "semanticPrompt"
+	| "renderHold"
+	| "colorScheme";
 
 const CALLBACKS: readonly { readonly name: CallbackName; readonly type: string; readonly option: string }[] = [
 	{ name: "writePty", type: "GhosttyTerminalWritePtyFn", option: "WRITE_PTY" },
@@ -247,8 +301,17 @@ export interface VtStyle {
 const DEFAULT_COLOR: VtColor = Object.freeze({ kind: "default" });
 
 const DEFAULT_STYLE: VtStyle = Object.freeze({
-	foreground: DEFAULT_COLOR, background: DEFAULT_COLOR, bold: false, dim: false, italic: false, underline: false,
-	blink: false, inverse: false, invisible: false, strikethrough: false, overline: false,
+	foreground: DEFAULT_COLOR,
+	background: DEFAULT_COLOR,
+	bold: false,
+	dim: false,
+	italic: false,
+	underline: false,
+	blink: false,
+	inverse: false,
+	invisible: false,
+	strikethrough: false,
+	overline: false,
 });
 
 export interface VtCell {
@@ -285,7 +348,15 @@ interface Layout {
 	readonly gridRef: { readonly size: number; readonly x: number };
 	readonly string: { readonly ptr: number; readonly len: number };
 	readonly stop: { readonly size: number; readonly consumed: number; readonly reached: number; readonly end: number };
-	readonly status: { readonly state: number; readonly kind: number; readonly progress: number; readonly id: number; readonly app: number; readonly title: number; readonly message: number };
+	readonly status: {
+		readonly state: number;
+		readonly kind: number;
+		readonly progress: number;
+		readonly id: number;
+		readonly app: number;
+		readonly title: number;
+		readonly message: number;
+	};
 	readonly statusStates: ReadonlyMap<number, ProgramStatusState>;
 	readonly statusKinds: ReadonlyMap<number, ProgramStatusKind>;
 	readonly notification: { readonly title: number; readonly body: number };
@@ -297,17 +368,36 @@ interface Layout {
 	readonly modeConfig: { readonly mode: number; readonly value: number };
 	readonly rowWrap: number;
 	readonly cell: {
-		readonly contentTag: Bits; readonly codepoint: Bits; readonly bgPalette: Bits; readonly bgR: Bits; readonly bgG: Bits; readonly bgB: Bits;
-		readonly styleId: Bits; readonly wide: Bits;
+		readonly contentTag: Bits;
+		readonly codepoint: Bits;
+		readonly bgPalette: Bits;
+		readonly bgR: Bits;
+		readonly bgG: Bits;
+		readonly bgB: Bits;
+		readonly styleId: Bits;
+		readonly wide: Bits;
 	};
 	readonly content: { readonly codepoint: number; readonly grapheme: number; readonly bgPalette: number; readonly bgRgb: number };
 	readonly wide: { readonly wide: number; readonly spacerTail: number; readonly spacerHead: number };
 	readonly style: {
-		readonly size: number; readonly fg: number; readonly bg: number; readonly flags: number;
-		readonly colorTag: number; readonly colorValue: number; readonly palette: number;
-		readonly tagPalette: number; readonly tagRgb: number;
-		readonly bold: Bits; readonly italic: Bits; readonly faint: Bits; readonly blink: Bits; readonly inverse: Bits;
-		readonly invisible: Bits; readonly strikethrough: Bits; readonly overline: Bits; readonly underline: Bits;
+		readonly size: number;
+		readonly fg: number;
+		readonly bg: number;
+		readonly flags: number;
+		readonly colorTag: number;
+		readonly colorValue: number;
+		readonly palette: number;
+		readonly tagPalette: number;
+		readonly tagRgb: number;
+		readonly bold: Bits;
+		readonly italic: Bits;
+		readonly faint: Bits;
+		readonly blink: Bits;
+		readonly inverse: Bits;
+		readonly invisible: Bits;
+		readonly strikethrough: Bits;
+		readonly overline: Bits;
+		readonly underline: Bits;
 	};
 	readonly colorRgb: { readonly r: number; readonly g: number; readonly b: number };
 }
@@ -317,7 +407,16 @@ function reverse<T extends string>(abi: Abi, type: string, names: Readonly<Recor
 }
 
 function layoutFrom(abi: Abi): Layout {
-	const options = ["USERDATA", "KITTY_IMAGE_STORAGE_LIMIT", "SCROLLBACK_MAX_BYTES", "SCROLLBACK_MAX_LINES", "CONTINUATION_MAX_BYTES", "COLOR_FOREGROUND", "COLOR_BACKGROUND", ...CALLBACKS.map((callback) => callback.option)];
+	const options = [
+		"USERDATA",
+		"KITTY_IMAGE_STORAGE_LIMIT",
+		"SCROLLBACK_MAX_BYTES",
+		"SCROLLBACK_MAX_LINES",
+		"CONTINUATION_MAX_BYTES",
+		"COLOR_FOREGROUND",
+		"COLOR_BACKGROUND",
+		...CALLBACKS.map((callback) => callback.option),
+	];
 	const data = ["CURSOR_X", "CURSOR_Y", "CURSOR_PENDING_WRAP", "ACTIVE_SCREEN", "TITLE", "PWD", "SCROLLBACK_ROWS", "MODE"];
 	const coordinate = abi.offset("GhosttyPoint", "value");
 	return {
@@ -358,17 +457,41 @@ function layoutFrom(abi: Abi): Layout {
 			title: abi.offset("GhosttyTerminalProgramStatus", "title"),
 			message: abi.offset("GhosttyTerminalProgramStatus", "message"),
 		},
-		statusStates: reverse(abi, "GhosttyProgramStatusState", { IDLE: "idle", WORKING: "working", DONE: "done", BLOCKED: "blocked", ERROR: "error", CLEAR: "clear" }),
+		statusStates: reverse(abi, "GhosttyProgramStatusState", {
+			IDLE: "idle",
+			WORKING: "working",
+			DONE: "done",
+			BLOCKED: "blocked",
+			ERROR: "error",
+			CLEAR: "clear",
+		}),
 		statusKinds: reverse(abi, "GhosttyProgramStatusKind", { PERMISSION: "permission", QUESTION: "question", AUTH: "auth" }),
-		notification: { title: abi.offset("GhosttyTerminalDesktopNotification", "title"), body: abi.offset("GhosttyTerminalDesktopNotification", "body") },
-		progress: { state: abi.offset("GhosttyTerminalProgressReport", "state"), progress: abi.offset("GhosttyTerminalProgressReport", "progress") },
-		progressStates: reverse(abi, "GhosttyTerminalProgressState", { REMOVE: "remove", SET: "set", ERROR: "error", INDETERMINATE: "indeterminate", PAUSE: "pause" }),
+		notification: {
+			title: abi.offset("GhosttyTerminalDesktopNotification", "title"),
+			body: abi.offset("GhosttyTerminalDesktopNotification", "body"),
+		},
+		progress: {
+			state: abi.offset("GhosttyTerminalProgressReport", "state"),
+			progress: abi.offset("GhosttyTerminalProgressReport", "progress"),
+		},
+		progressStates: reverse(abi, "GhosttyTerminalProgressState", {
+			REMOVE: "remove",
+			SET: "set",
+			ERROR: "error",
+			INDETERMINATE: "indeterminate",
+			PAUSE: "pause",
+		}),
 		prompt: {
 			kind: abi.offset("GhosttyTerminalSemanticPrompt", "kind"),
 			hasExitCode: abi.offset("GhosttyTerminalSemanticPrompt", "has_exit_code"),
 			exitCode: abi.offset("GhosttyTerminalSemanticPrompt", "exit_code"),
 		},
-		promptKinds: reverse(abi, "GhosttySemanticPromptKind", { PROMPT_START: "prompt_start", INPUT_START: "input_start", OUTPUT_START: "output_start", COMMAND_END: "command_end" }),
+		promptKinds: reverse(abi, "GhosttySemanticPromptKind", {
+			PROMPT_START: "prompt_start",
+			INPUT_START: "input_start",
+			OUTPUT_START: "output_start",
+			COMMAND_END: "command_end",
+		}),
 		scheme: { dark: abi.value("GhosttyColorScheme", "DARK"), light: abi.value("GhosttyColorScheme", "LIGHT") },
 		modeConfig: { mode: abi.offset("GhosttyTerminalModeConfig", "mode"), value: abi.offset("GhosttyTerminalModeConfig", "value") },
 		rowWrap: abi.value("GhosttyRowData", "WRAP_CONTINUATION"),
@@ -388,7 +511,11 @@ function layoutFrom(abi: Abi): Layout {
 			bgPalette: abi.value("GhosttyCellContentTag", "BG_COLOR_PALETTE"),
 			bgRgb: abi.value("GhosttyCellContentTag", "BG_COLOR_RGB"),
 		},
-		wide: { wide: abi.value("GhosttyCellWide", "WIDE"), spacerTail: abi.value("GhosttyCellWide", "SPACER_TAIL"), spacerHead: abi.value("GhosttyCellWide", "SPACER_HEAD") },
+		wide: {
+			wide: abi.value("GhosttyCellWide", "WIDE"),
+			spacerTail: abi.value("GhosttyCellWide", "SPACER_TAIL"),
+			spacerHead: abi.value("GhosttyCellWide", "SPACER_HEAD"),
+		},
 		style: {
 			size: abi.size("GhosttyStyle"),
 			fg: abi.offset("GhosttyStyle", "fg_color"),
@@ -536,7 +663,12 @@ class Engine {
 		}
 		this.bytes().set(bytes, this.input);
 		this.writing = true;
-		return { ptr: this.input, release: () => { this.writing = false; } };
+		return {
+			ptr: this.input,
+			release: () => {
+				this.writing = false;
+			},
+		};
 	}
 
 	takeFailures(id: number): unknown[] {
@@ -635,7 +767,8 @@ function throwFailures(failures: readonly unknown[]): void {
 let shared: Engine | undefined;
 
 function engine(): Engine {
-	return shared ??= new Engine();
+	shared ??= new Engine();
+	return shared;
 }
 
 export function vtEngineFootprint(): { readonly tableLength: number; readonly memoryBytes: number } {
@@ -658,7 +791,10 @@ export function vtStopCodes(): VtStopCodes {
 }
 
 export class VtTracked {
-	constructor(private readonly engineRef: Engine, private handle: number) {}
+	constructor(
+		private readonly engineRef: Engine,
+		private handle: number,
+	) {}
 
 	row(): number | undefined {
 		if (this.handle === 0) return undefined;
@@ -742,7 +878,10 @@ export class VtTerminal {
 
 	setDefaultColors(foreground: number, background: number): void {
 		const { layout, scratch } = this.engine;
-		for (const [option, color] of [[layout.option.COLOR_FOREGROUND!, foreground], [layout.option.COLOR_BACKGROUND!, background]] as const) {
+		for (const [option, color] of [
+			[layout.option.COLOR_FOREGROUND!, foreground],
+			[layout.option.COLOR_BACKGROUND!, background],
+		] as const) {
 			const view = this.engine.view();
 			view.setUint8(scratch + layout.colorRgb.r, (color >> 16) & 0xff);
 			view.setUint8(scratch + layout.colorRgb.g, (color >> 8) & 0xff);
@@ -753,7 +892,12 @@ export class VtTerminal {
 
 	colorSchemeReport(scheme: TerminalAppearance): Uint8Array {
 		const { exports, layout, scratch, written } = this.engine;
-		const result = exports.ghostty_color_scheme_report_encode(scheme === "dark" ? layout.scheme.dark : layout.scheme.light, scratch, SCRATCH_BYTES, written);
+		const result = exports.ghostty_color_scheme_report_encode(
+			scheme === "dark" ? layout.scheme.dark : layout.scheme.light,
+			scratch,
+			SCRATCH_BYTES,
+			written,
+		);
 		if (result !== SUCCESS) throw new Error(`libghostty-vt: color scheme report failed (${result})`);
 		const length = this.engine.view().getUint32(written, true);
 		return this.engine.bytes().slice(scratch, scratch + length);

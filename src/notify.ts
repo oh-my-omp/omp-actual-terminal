@@ -13,7 +13,6 @@ export class Notify {
 		this.waiters = [];
 		for (const resolve of toWake) resolve();
 	}
-
 }
 
 export class Gate {

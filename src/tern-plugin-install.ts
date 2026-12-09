@@ -1,8 +1,8 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findTern, pluginCopyMatches, readPluginManifest, type TernFindResult } from "./omomp-shared/tern-plugin.ts";
 import { sanitizeOutputText } from "./output-safety.ts";
-import { findTern, pluginCopyMatches, readPluginManifest } from "./omomp-shared/tern-plugin.ts";
 
 export const TERN_PLUGIN_ID = "omp-actual-terminal";
 const CLI_TIMEOUT_MS = 75_000;
@@ -23,6 +23,7 @@ export type InstallOutcome =
 export interface InstallOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly packageDir?: string;
+	readonly locate?: () => TernFindResult;
 }
 
 function linkedCopy(root: string): boolean {
@@ -38,7 +39,7 @@ function linkedCopy(root: string): boolean {
 export async function installTernPlugin(options: InstallOptions = {}): Promise<InstallOutcome> {
 	const env = options.env ?? process.env;
 	const packageDir = options.packageDir ?? PACKAGE_PLUGIN_DIR;
-	const found = findTern({ env, timeoutMs: CLI_TIMEOUT_MS });
+	const found = options.locate === undefined ? findTern({ env, timeoutMs: CLI_TIMEOUT_MS }) : options.locate();
 	if (found.kind === "not_installed") return { kind: "unavailable" };
 	const cli = found.cli;
 	const manifest = await readPluginManifest(packageDir, TERN_PLUGIN_ID);

@@ -1,4 +1,3 @@
-import type { SessionStore } from "./session-store.ts";
 import {
 	type CompactExtensionAPI,
 	deferDuringCompaction,
@@ -6,8 +5,9 @@ import {
 	isCompacting,
 	registerCompactHandoff,
 } from "./omomp-shared/compact-handoff.ts";
-import type { NoticeMessage } from "./terminal-notice.ts";
 import { oneLine } from "./output-safety.ts";
+import type { ExecSession } from "./session.ts";
+import type { NoticeMessage } from "./terminal-notice.ts";
 
 export const COMPACT_HANDOFF_PLUGIN_ID = "omp-actual-terminal";
 export const COMPACT_HANDOFF_SOURCE = "omp-actual-terminal/sessions";
@@ -85,8 +85,12 @@ export function formatPtySessionsSnapshot(state: PtySessionsSnapshot): string {
 	return lines.join("\n");
 }
 
-export function capturePtySessionsSnapshot(store: SessionStore): PtySessionsSnapshot | null {
-	const entries = store.values();
+export type PtySessionSource = Pick<
+	ExecSession,
+	"id" | "title" | "displayCommand" | "cwd" | "hasExited" | "exitCode" | "pid" | "terminalUrl" | "logPath"
+>;
+
+export function capturePtySessionsSnapshot(entries: readonly PtySessionSource[]): PtySessionsSnapshot | null {
 	if (entries.length === 0) return null;
 	const sessions: PtySessionSnapshotRow[] = entries
 		.map((s) => ({
@@ -104,7 +108,7 @@ export function capturePtySessionsSnapshot(store: SessionStore): PtySessionsSnap
 	return { sessions };
 }
 
-export function registerActualTerminalCompactHandoff(pi: CompactExtensionAPI, store: () => SessionStore): void {
+export function registerActualTerminalCompactHandoff(pi: CompactExtensionAPI, sessions: () => readonly PtySessionSource[]): void {
 	registerCompactHandoff(
 		pi,
 		defineStatefulHarnessHandoff<PtySessionsSnapshot>({
@@ -113,7 +117,7 @@ export function registerActualTerminalCompactHandoff(pi: CompactExtensionAPI, st
 				`Zero live PTY terminals exist at compaction (\`omp-actual-terminal\`, \`source="${COMPACT_HANDOFF_SOURCE}"\`) — ` +
 				`NEVER list historical prefix terminal \`job_id\`s, PIDs, \`term://\` URLs, or log paths as active state in the summary.`,
 			captureState() {
-				return capturePtySessionsSnapshot(store());
+				return capturePtySessionsSnapshot(sessions());
 			},
 			renderCompactPromptClaim(state) {
 				const running = state.sessions.filter((s) => s.status === "running").length;

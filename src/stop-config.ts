@@ -1,4 +1,4 @@
-import { JUDGE_PROMPT_KEY, NOTICE_TEMPLATE_KEY, STOP_KEY, type PluginSettingsReader } from "./plugin-settings.ts";
+import { JUDGE_PROMPT_KEY, NOTICE_TEMPLATE_KEY, type PluginSettingsReader, STOP_KEY } from "./plugin-settings.ts";
 import type { StopConfigReason } from "./stop-reasons.ts";
 
 export type StopMode = "off" | "auto" | "judge" | "llm" | "todo";
@@ -48,7 +48,11 @@ export interface StopConfigLoad {
 
 const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
-function parseTemplate(value: unknown, key: string, fields: readonly string[]): { kind: "ok"; value: string } | { kind: "error"; reason: StopConfigReason } {
+function parseTemplate(
+	value: unknown,
+	key: string,
+	fields: readonly string[],
+): { kind: "ok"; value: string } | { kind: "error"; reason: StopConfigReason } {
 	if (typeof value !== "string" || value.trim().length === 0) return { kind: "error", reason: { kind: "invalid_template", key } };
 	const unknown = [...value.matchAll(PLACEHOLDER)]
 		.map((match) => match[1])
@@ -60,7 +64,8 @@ function parseTemplate(value: unknown, key: string, fields: readonly string[]): 
 }
 
 export function parseStopSection(value: unknown): { kind: "ok"; config: StopConfig } | { kind: "error"; reason: StopConfigReason } {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return { kind: "error", reason: { kind: "non_mapping", scope: "section" } };
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return { kind: "error", reason: { kind: "non_mapping", scope: "section" } };
 	const record = value as Record<string, unknown>;
 	const extra = Object.keys(record).filter((key) => key !== STOP_KEY && key !== JUDGE_PROMPT_KEY && key !== NOTICE_TEMPLATE_KEY);
 	if (extra.length > 0) return { kind: "error", reason: { kind: "unknown_keys", keys: extra } };
@@ -108,7 +113,9 @@ export async function loadStopConfig(pluginSettings: PluginSettingsReader | unde
 	} catch (error) {
 		return {
 			config: DEFAULT_STOP_CONFIG,
-			problems: [{ path: "plugin-settings", reason: { kind: "parse_error", detail: error instanceof Error ? error.message : String(error) } }],
+			problems: [
+				{ path: "plugin-settings", reason: { kind: "parse_error", detail: error instanceof Error ? error.message : String(error) } },
+			],
 		};
 	}
 	return parseStopSettings(raw);

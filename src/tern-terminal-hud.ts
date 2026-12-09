@@ -1,19 +1,15 @@
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionUiHost, RegisteredCommand } from "@oh-my-pi/pi-coding-agent";
-import {
-	createRoot,
-	effect,
-	type JSXNode,
-	type KeyEvent,
-	nativeRendering,
-	type PasteEvent,
-	signal,
-	type Signal,
-	type UiNode,
-} from "@oh-my-pi/pi-tui";
+import type {
+	ExtensionAPI,
+	ExtensionCommandContext,
+	ExtensionContext,
+	ExtensionUiHost,
+	RegisteredCommand,
+} from "@oh-my-pi/pi-coding-agent";
+import { createRoot, effect, type JSXNode, type KeyEvent, nativeRendering, type PasteEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
 
 import { element } from "./nodes.ts";
-import { outputLine } from "./output-safety.ts";
 import { tr } from "./omomp-shared/i18n.ts";
+import { outputLine } from "./output-safety.ts";
 import type { ExecSession } from "./session.ts";
 import type { SessionStore } from "./session-store.ts";
 import type { StyledScreen } from "./terminal-screen.ts";
@@ -222,6 +218,7 @@ const NAMED_KEYS: Readonly<Record<string, string>> = {
 	escape: "\x1b",
 };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Kitty keyboard reports start with ESC.
 const KITTY_SEQUENCE = /^\x1b\[[\d;:]*[u~A-Z]$/;
 
 export function consoleKeyBytes(key: KeyEvent, applicationCursorKeys: boolean): string {
@@ -301,10 +298,13 @@ class TerminalPage {
 			onPaste: (paste: PasteEvent): boolean => this.paste(paste),
 			onAction: (act: string): void => this.action(act),
 		};
-		const body = describeTerminalPage(() => this.entry(), () => {
-			const size = this.ui.size();
-			return consoleGrid(size.columns, size.rows).rows;
-		});
+		const body = describeTerminalPage(
+			() => this.entry(),
+			() => {
+				const size = this.ui.size();
+				return consoleGrid(size.columns, size.rows).rows;
+			},
+		);
 		return nativeRendering()
 			? element("overlay", {
 					role: PAGE_ROLE,
@@ -316,10 +316,7 @@ class TerminalPage {
 				})
 			: element("col", {
 					...handlers,
-					children: [
-						element("text", { key: "head", wrap: "none", truncate: "end", spans: head }),
-						body,
-					],
+					children: [element("text", { key: "head", wrap: "none", truncate: "end", spans: head }), body],
 				});
 	}
 
@@ -406,7 +403,8 @@ export const TERMINALS_COMMAND = "terminals";
 
 const registrySymbol = Symbol.for("omp-actual-terminal.console-registry");
 const processGlobal = globalThis as typeof globalThis & { [registrySymbol]?: HudRegistry };
-const registry: HudRegistry = processGlobal[registrySymbol] ??= { activations: new Set(), showing: new WeakSet() };
+processGlobal[registrySymbol] ??= { activations: new Set(), showing: new WeakSet() };
+const registry: HudRegistry = processGlobal[registrySymbol];
 
 function liveActivations(): HudActivation[] {
 	const live: HudActivation[] = [];
@@ -446,14 +444,25 @@ export function openTerminalConsole(id: string, ui: ConsoleUi): boolean {
 	const closed = (): void => {
 		registry.showing.delete(ui);
 	};
-	void ui.custom<void>(
-		(host, _theme, _keybindings, done) =>
-			createRoot((dispose) => new TerminalPage(owner.store(), id, host, owner.kill, () => {
-				closed();
-				done();
-			}, dispose).view()),
-		{ overlay: true },
-	).catch(closed);
+	void ui
+		.custom<void>(
+			(host, _theme, _keybindings, done) =>
+				createRoot((dispose) =>
+					new TerminalPage(
+						owner.store(),
+						id,
+						host,
+						owner.kill,
+						() => {
+							closed();
+							done();
+						},
+						dispose,
+					).view(),
+				),
+			{ overlay: true },
+		)
+		.catch(closed);
 	return true;
 }
 
@@ -473,7 +482,10 @@ function terminalCompletions(activation: HudActivation, prefix: string): Command
 
 async function runTerminalsCommand(activation: HudActivation, args: string, ctx: ExtensionCommandContext): Promise<void> {
 	if (!ctx.hasUI) {
-		ctx.ui.notify(tr("omp-actual-terminal: a terminal's Console needs the interactive UI", "omp-actual-terminal：终端控制台需要交互界面"), "warning");
+		ctx.ui.notify(
+			tr("omp-actual-terminal: a terminal's Console needs the interactive UI", "omp-actual-terminal：终端控制台需要交互界面"),
+			"warning",
+		);
 		return;
 	}
 	const terminals = listTerminals(activation);
@@ -497,7 +509,13 @@ async function runTerminalsCommand(activation: HudActivation, args: string, ctx:
 		id = chosen;
 	}
 	if (!openTerminalConsole(id, ctx.ui)) {
-		ctx.ui.notify(tr(`omp-actual-terminal: ${id}'s Console did not open; a Console is already showing or the terminal is gone`, `omp-actual-terminal：${id} 的控制台没有打开：已有控制台在显示，或终端已不在`), "warning");
+		ctx.ui.notify(
+			tr(
+				`omp-actual-terminal: ${id}'s Console did not open; a Console is already showing or the terminal is gone`,
+				`omp-actual-terminal：${id} 的控制台没有打开：已有控制台在显示，或终端已不在`,
+			),
+			"warning",
+		);
 	}
 }
 

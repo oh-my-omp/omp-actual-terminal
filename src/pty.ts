@@ -15,11 +15,7 @@ export interface SpawnOptions {
 	rows?: number;
 }
 
-export type ExitCallback = (
-	exitCode: number | null,
-	signal: NodeJS.Signals | null,
-	failureMessage?: string,
-) => void;
+export type ExitCallback = (exitCode: number | null, signal: NodeJS.Signals | null, failureMessage?: string) => void;
 
 export interface SpawnedChild {
 	readonly pid: number | undefined;
@@ -39,12 +35,7 @@ type BunPtyProcess = Pick<Bun.Subprocess, "pid" | "terminal">;
 
 type BunPtySpawnOptions = Pick<Bun.SpawnOptions.SpawnOptions<"ignore", "pipe", "inherit">, "cwd" | "env"> & {
 	terminal: Required<Pick<Bun.TerminalOptions, "name" | "cols" | "rows" | "data" | "exit">>;
-	onExit(
-		subprocess: BunPtyProcess,
-		exitCode: number | null,
-		signalCode: NodeJS.Signals | number | null,
-		error?: Bun.ErrorLike,
-	): void;
+	onExit(subprocess: BunPtyProcess, exitCode: number | null, signalCode: NodeJS.Signals | number | null, error?: Bun.ErrorLike): void;
 };
 
 export type BunPtyRuntime = {
@@ -57,9 +48,7 @@ function providesBunPty(candidate: object): candidate is BunHost {
 	return typeof Reflect.get(candidate, "spawn") === "function" && typeof Reflect.get(candidate, "Terminal") === "function";
 }
 
-export function requireBunRuntime(
-	candidate: unknown = Reflect.get(globalThis, "Bun"),
-): BunPtyRuntime {
+export function requireBunRuntime(candidate: unknown = Reflect.get(globalThis, "Bun")): BunPtyRuntime {
 	const requirement = "omp-actual-terminal requires a Bun host with Bun.Terminal";
 	if ((typeof candidate !== "object" || candidate === null) && typeof candidate !== "function") {
 		throw new Error(`${requirement}; the current runtime is not Bun. Load this plugin in omp.`);
@@ -112,9 +101,7 @@ function notifyEach<A extends unknown[]>(handlers: Iterable<(...args: A) => void
 	for (const handler of handlers) {
 		try {
 			handler(...args);
-		} catch {
-			continue;
-		}
+		} catch {}
 	}
 }
 
@@ -142,10 +129,7 @@ export type ProcessExit = {
 
 function bunSignalName(signalCode: number | string | null): NodeJS.Signals | null {
 	if (typeof signalCode === "number") return signalCode === 0 ? null : signalNameFromNumber(signalCode);
-	if (
-		typeof signalCode === "string" &&
-		Object.prototype.hasOwnProperty.call(osConstants.signals, signalCode)
-	) {
+	if (typeof signalCode === "string" && Object.hasOwn(osConstants.signals, signalCode)) {
 		return signalCode as NodeJS.Signals;
 	}
 	return null;

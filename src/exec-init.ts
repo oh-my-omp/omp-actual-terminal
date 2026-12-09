@@ -1,8 +1,8 @@
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { IS_WINDOWS, isPosixShell, shellBase, type TerminalShell } from "./shell.ts";
 import type { PluginSettingsReader } from "./plugin-settings.ts";
+import { IS_WINDOWS, isPosixShell, shellBase, type TerminalShell } from "./shell.ts";
 
 export const INIT_FILE_KEY = "exec.initFile";
 
@@ -29,7 +29,13 @@ export function parseInitFile(settings: Readonly<Record<string, unknown>>, cwd: 
 		return { kind: "invalid", reason: `${INIT_FILE_KEY} is not a regular file: ${path}` };
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
-		return { kind: "invalid", reason: code === "ENOENT" ? `${INIT_FILE_KEY} does not exist: ${path}` : `${INIT_FILE_KEY} is unreadable: ${path} (${code ?? String(error)})` };
+		return {
+			kind: "invalid",
+			reason:
+				code === "ENOENT"
+					? `${INIT_FILE_KEY} does not exist: ${path}`
+					: `${INIT_FILE_KEY} is unreadable: ${path} (${code ?? String(error)})`,
+		};
 	}
 }
 
@@ -39,7 +45,10 @@ export async function loadInitFile(read: PluginSettingsReader | undefined, cwd: 
 	try {
 		settings = await read(cwd);
 	} catch (error) {
-		return { kind: "invalid", reason: `could not read plugin settings for ${INIT_FILE_KEY}: ${error instanceof Error ? error.message : String(error)}` };
+		return {
+			kind: "invalid",
+			reason: `could not read plugin settings for ${INIT_FILE_KEY}: ${error instanceof Error ? error.message : String(error)}`,
+		};
 	}
 	return parseInitFile(settings, cwd);
 }
@@ -50,9 +59,7 @@ function posixQuote(text: string): string {
 
 const STATUS_VAR = "__omp_actual_terminal_init_status";
 
-export type ShellScript =
-	| { readonly kind: "ready"; readonly cmd: string }
-	| { readonly kind: "unusable"; readonly reason: string };
+export type ShellScript = { readonly kind: "ready"; readonly cmd: string } | { readonly kind: "unusable"; readonly reason: string };
 
 export function shellScript(initFile: InitFile, shell: TerminalShell, cmd: string, isWindows: boolean = IS_WINDOWS): ShellScript {
 	switch (initFile.kind) {
@@ -65,7 +72,10 @@ export function shellScript(initFile: InitFile, shell: TerminalShell, cmd: strin
 	}
 	const bash = shell.kind === "session" || shellBase(shell.shell) === "bash";
 	if (shell.kind === "explicit" && !isPosixShell(shell.shell)) {
-		return { kind: "unusable", reason: `${INIT_FILE_KEY} is a POSIX shell script; ${shell.shell} is not sh, bash, dash, ash, ksh or zsh. Unset ${INIT_FILE_KEY} or run the command under a POSIX shell.` };
+		return {
+			kind: "unusable",
+			reason: `${INIT_FILE_KEY} is a POSIX shell script; ${shell.shell} is not sh, bash, dash, ash, ksh or zsh. Unset ${INIT_FILE_KEY} or run the command under a POSIX shell.`,
+		};
 	}
 	const sourced = isWindows ? initFile.path.replaceAll("\\", "/") : initFile.path;
 	const lines = [

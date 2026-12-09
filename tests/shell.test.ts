@@ -152,10 +152,7 @@ describe("resolveWindowsShell", () => {
 	it("keeps a bash name off System32's WSL stub", () => {
 		const stub = makePathDir("sys", ["System32/bash.exe"]);
 		const git = makePathDir("gitbin", ["bash.exe"]);
-		assert.equal(
-			resolveWindowsShell("bash", { PATH: join(stub, "System32") + delimiter + git }),
-			join(git, "bash.exe"),
-		);
+		assert.equal(resolveWindowsShell("bash", { PATH: join(stub, "System32") + delimiter + git }), join(git, "bash.exe"));
 		assert.throws(() => resolveWindowsShell("bash", { PATH: join(stub, "System32") }), /pi-shell/);
 	});
 

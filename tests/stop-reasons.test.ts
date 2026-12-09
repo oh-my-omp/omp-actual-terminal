@@ -5,10 +5,18 @@ import { renderStopConfigReason, renderStopReason, type StopConfigReason, type S
 
 const configCases: readonly [StopConfigReason, string, string][] = [
 	[{ kind: "non_mapping", scope: "section" }, "section is not a mapping", "配置段不是映射"],
-	[{ kind: "unknown_keys", keys: ["typo"] }, "unknown key typo; known: stop, judgePrompt, noticeTemplate", "未知字段 typo；可用字段：stop, judgePrompt, noticeTemplate"],
+	[
+		{ kind: "unknown_keys", keys: ["typo"] },
+		"unknown key typo; known: stop, judgePrompt, noticeTemplate",
+		"未知字段 typo；可用字段：stop, judgePrompt, noticeTemplate",
+	],
 	[{ kind: "invalid_stop", modes: ["auto", "off"] }, "stop: must be one of auto, off", "stop：必须为以下值之一：auto, off"],
 	[{ kind: "invalid_template", key: "judgePrompt" }, "judgePrompt: must be a non-empty string", "judgePrompt：必须为非空字符串"],
-	[{ kind: "unknown_placeholders", key: "noticeTemplate", names: ["typo"], known: ["summary"] }, "noticeTemplate: unknown placeholder {typo}; known: {summary}", "noticeTemplate：未知占位符 {typo}；可用占位符：{summary}"],
+	[
+		{ kind: "unknown_placeholders", key: "noticeTemplate", names: ["typo"], known: ["summary"] },
+		"noticeTemplate: unknown placeholder {typo}; known: {summary}",
+		"noticeTemplate：未知占位符 {typo}；可用占位符：{summary}",
+	],
 	[{ kind: "parse_error", detail: "external parser payload" }, "external parser payload", "external parser payload"],
 ];
 const stopCases: readonly [StopReason, string, string][] = [
@@ -22,7 +30,18 @@ const stopCases: readonly [StopReason, string, string][] = [
 	[{ kind: "aborted" }, "aborted", "已中止"],
 	[{ kind: "judge_no_choice", payload: '{"choice":"x"}' }, 'judge returned no choice: {"choice":"x"}', 'judge 未返回选择：{"choice":"x"}'],
 	[{ kind: "judge_no_choice", payload: undefined }, "judge returned no choice: undefined", "judge 未返回选择：undefined"],
-	[{ kind: "models_failed", failures: [{ kind: "error", model: "p/a" }, { kind: "external_error", model: "p/b", detail: "quota 429" }, { kind: "unparseable_answer", model: "p/c" }] }, "every @smol model failed: p/a: error; p/b: quota 429; p/c: unparseable answer", "所有 @smol 模型均失败：p/a: 错误; p/b: quota 429; p/c: 无法解析回答"],
+	[
+		{
+			kind: "models_failed",
+			failures: [
+				{ kind: "error", model: "p/a" },
+				{ kind: "external_error", model: "p/b", detail: "quota 429" },
+				{ kind: "unparseable_answer", model: "p/c" },
+			],
+		},
+		"every @smol model failed: p/a: error; p/b: quota 429; p/c: unparseable answer",
+		"所有 @smol 模型均失败：p/a: 错误; p/b: quota 429; p/c: 无法解析回答",
+	],
 	[{ kind: "external_error", detail: "external exception" }, "external exception", "external exception"],
 ];
 
@@ -43,7 +62,15 @@ describe("stop diagnostic facts and boundary rendering", () => {
 		assert.deepEqual(parseStopSection("bad"), { kind: "error", reason: { kind: "non_mapping", scope: "section" } });
 		assert.deepEqual(parseStopSection({ typo: true }), { kind: "error", reason: { kind: "unknown_keys", keys: ["typo"] } });
 		assert.deepEqual(parseStopSection({ judgePrompt: " " }), { kind: "error", reason: { kind: "invalid_template", key: "judgePrompt" } });
-		assert.deepEqual(parseStopSection({ noticeTemplate: "{typo}" }), { kind: "error", reason: { kind: "unknown_placeholders", key: "noticeTemplate", names: ["typo"], known: ["summary", "items", "instruction", "terminal_count", "notice_count"] } });
+		assert.deepEqual(parseStopSection({ noticeTemplate: "{typo}" }), {
+			kind: "error",
+			reason: {
+				kind: "unknown_placeholders",
+				key: "noticeTemplate",
+				names: ["typo"],
+				known: ["summary", "items", "instruction", "terminal_count", "notice_count"],
+			},
+		});
 	});
 	it("loads stop settings from plugin settings and keeps problems structured", async () => {
 		const valid = await loadStopConfig(async () => ({ stop: "off" }), "/tmp");
@@ -53,7 +80,9 @@ describe("stop diagnostic facts and boundary rendering", () => {
 		const invalid = parseStopSettings({ stop: "bogus" });
 		assert.equal(invalid.config.mode, "auto");
 		assert.equal(invalid.problems.length, 1);
-		const reason = invalid.problems[0].reason;
+		const [problem] = invalid.problems;
+		assert.ok(problem);
+		const { reason } = problem;
 		const identity = JSON.stringify(reason);
 		assert.equal(renderStopConfigReason(reason, "zh"), "stop：必须为以下值之一：off, auto, judge, llm, todo");
 		assert.equal(renderStopConfigReason(reason, "en"), "stop: must be one of off, auto, judge, llm, todo");

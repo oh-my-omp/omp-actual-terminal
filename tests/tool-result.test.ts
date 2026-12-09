@@ -1,17 +1,10 @@
-import type { FinalScreenOutput } from "../src/collect.ts";
-
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-
-import {
-	finalizeKillResult,
-	finalizeProcessResult,
-	renderKillResultText,
-	renderProcessResultText,
-} from "../src/tool-result.ts";
+import type { FinalScreenOutput } from "../src/collect.ts";
 import type { TerminalObservation } from "../src/terminal-screen.ts";
 import { TerminalGrid, TerminalScreen } from "../src/terminal-screen.ts";
+import { finalizeKillResult, finalizeProcessResult, renderKillResultText, renderProcessResultText } from "../src/tool-result.ts";
 
 function finalScreen(text: string): FinalScreenOutput {
 	const lines = text.split("\n");
@@ -20,13 +13,21 @@ function finalScreen(text: string): FinalScreenOutput {
 		terminalUrl: "term://test",
 		projection: {
 			view: { screen: "normal", cols: 120, rows: lines.length, cursor: { row: 1, col: 1 } },
-			retainedLines: lines, screenLines: lines, grid: new TerminalGrid(0, 0, new Uint32Array(0), []), appearance: "dark", historyMayBeTruncated: false,
+			retainedLines: lines,
+			screenLines: lines,
+			grid: new TerminalGrid(0, 0, new Uint32Array(0), []),
+			appearance: "dark",
+			historyMayBeTruncated: false,
 		},
 	};
 }
 
-
 const encoder = new TextEncoder();
+
+function assertNoEscapeCharacters(text: string): void {
+	assert.ok(!text.includes("\u001b"), "unexpected ESC character");
+	assert.ok(!text.includes("\u009b"), "unexpected CSI character");
+}
 
 function screenResult(observation: TerminalObservation) {
 	return finalizeProcessResult({
@@ -117,7 +118,7 @@ describe("bounded tool results", () => {
 		const text = renderProcessResultText(details);
 
 		assert.ok(Buffer.byteLength(text, "utf8") < 12_000, `text bytes=${Buffer.byteLength(text)}`);
-		assert.doesNotMatch(text, /[\u001b\u009b]/);
+		assertNoEscapeCharacters(text);
 		assert.match(text, /…/);
 	});
 
@@ -135,7 +136,7 @@ describe("bounded tool results", () => {
 
 		assert.equal(details.output, "beforeafter");
 
-		assert.doesNotMatch(renderProcessResultText(details), /[\u001b\u009b]/);
+		assertNoEscapeCharacters(renderProcessResultText(details));
 	});
 
 	it("projects a rendered screen with sanitized text and terminal header fields", () => {
@@ -148,12 +149,18 @@ describe("bounded tool results", () => {
 		});
 		assert.equal(details.output, "beforeafter");
 		assert.deepEqual(details.terminal, {
-			screen: "alternate", cols: 80, rows: 24, cursor_row: 3, cursor_col: 7, screen_changed: true,
+			screen: "alternate",
+			cols: 80,
+			rows: 24,
+			cursor_row: 3,
+			cursor_col: 7,
+			screen_changed: true,
 		});
 
 		const text = renderProcessResultText(details);
 		assert.match(text, /^terminal: alternate screen 80x24, cursor row 3 col 7$/m);
-		assert.doesNotMatch(text, /screen_changed: false|history_lines:|history_may_be_truncated:|[\u001b\u009b]/);
+		assert.doesNotMatch(text, /screen_changed: false|history_lines:|history_may_be_truncated:/);
+		assertNoEscapeCharacters(text);
 	});
 
 	it("projects unchanged screens as empty output with screen_changed false", () => {
@@ -163,7 +170,12 @@ describe("bounded tool results", () => {
 		});
 		assert.equal(details.output, "");
 		assert.deepEqual(details.terminal, {
-			screen: "normal", cols: 40, rows: 5, cursor_row: 2, cursor_col: 6, screen_changed: false,
+			screen: "normal",
+			cols: 40,
+			rows: 5,
+			cursor_row: 2,
+			cursor_col: 6,
+			screen_changed: false,
 		});
 
 		const text = renderProcessResultText(details);
@@ -175,9 +187,9 @@ describe("bounded tool results", () => {
 	it("returns the final active screen even after an unchanged observation, without incremental metadata", async (t) => {
 		const screen = new TerminalScreen(20, 5, () => {});
 		t.after(() => screen.release());
-		screen.write(encoder.encode(Array.from({ length: 12 }, (_, i) => String(i + 1)).join("\r\n") + "\r\n"));
+		screen.write(encoder.encode(Array.from({ length: 12 }, (_, i) => `${i + 1}\r\n`).join("")));
 		screen.observe();
-		assert.equal((screen.observe()).kind, "unchanged");
+		assert.equal(screen.observe().kind, "unchanged");
 		const projection = screen.project();
 		const details = finalizeProcessResult({
 			operation: "bash",
@@ -190,8 +202,13 @@ describe("bounded tool results", () => {
 		});
 		assert.equal(details.output, "9\n10\n11\n12");
 		assert.deepEqual(details.terminal, {
-			screen: "normal", cols: 20, rows: 5, cursor_row: 5, cursor_col: 1,
-			retained_rows: 12, history_may_be_truncated: false,
+			screen: "normal",
+			cols: 20,
+			rows: 5,
+			cursor_row: 5,
+			cursor_col: 1,
+			retained_rows: 12,
+			history_may_be_truncated: false,
 		});
 		assert.doesNotMatch(renderProcessResultText(details), /screen_changed:|history_lines:/);
 	});

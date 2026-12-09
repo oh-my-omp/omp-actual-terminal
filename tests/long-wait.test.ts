@@ -13,10 +13,7 @@ describe("waitForExitOrDeadline", () => {
 		const exited = new AbortController();
 		const external = new AbortController();
 		external.abort();
-		assert.equal(
-			await waitForExitOrDeadline({ exited: exited.signal, externalAbort: external.signal, durationMs: 60_000 }),
-			"cancelled",
-		);
+		assert.equal(await waitForExitOrDeadline({ exited: exited.signal, externalAbort: external.signal, durationMs: 60_000 }), "cancelled");
 	});
 
 	it("returns 'deadline' immediately for a non-positive duration", async () => {
@@ -92,7 +89,9 @@ describe("waitForExitOrDeadline", () => {
 				queueMicrotask(() => external.abort());
 				return 1;
 			},
-			clearTimeoutFn: () => { cleared++; },
+			clearTimeoutFn: () => {
+				cleared++;
+			},
 		});
 		assert.equal(outcome, "cancelled");
 		assert.deepEqual(arms, [MAX_TIMER_ARM_MS]);
@@ -101,11 +100,16 @@ describe("waitForExitOrDeadline", () => {
 
 	it("rejects invalid durations before arming timers", async () => {
 		for (const durationMs of [NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-			await assert.rejects(waitForExitOrDeadline({
-				exited: new AbortController().signal,
-				durationMs,
-				setTimeoutFn: () => { throw new Error("timer should not arm"); },
-			}), /safe millisecond range/);
+			await assert.rejects(
+				waitForExitOrDeadline({
+					exited: new AbortController().signal,
+					durationMs,
+					setTimeoutFn: () => {
+						throw new Error("timer should not arm");
+					},
+				}),
+				/safe millisecond range/,
+			);
 		}
 	});
 

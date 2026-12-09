@@ -73,9 +73,15 @@ describe("Gate", () => {
 	it("physically cancels closure subscriptions and preserves Promise notification ordering", async () => {
 		const gate = new Gate();
 		const events: string[] = [];
-		const frozen = gate.closed().then(() => { events.push("freeze"); });
-		const unsubscribe = gate.subscribe(() => { events.push("cancelled"); });
-		gate.subscribe(() => { events.push("monitor"); });
+		const frozen = gate.closed().then(() => {
+			events.push("freeze");
+		});
+		const unsubscribe = gate.subscribe(() => {
+			events.push("cancelled");
+		});
+		gate.subscribe(() => {
+			events.push("monitor");
+		});
 		unsubscribe();
 		unsubscribe();
 		gate.close();

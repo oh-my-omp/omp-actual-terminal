@@ -8,8 +8,8 @@ import {
 	NOTIFICATION_BURST,
 	NOTIFICATION_REPEAT_MS,
 	NOTIFICATION_WINDOW_MS,
-	protocolSummaryLines,
 	type ProtocolWakeBody,
+	protocolSummaryLines,
 	STATUS_ID_MAX,
 	TerminalProtocolState,
 	TITLE_MAX,
@@ -121,21 +121,30 @@ describe("TerminalProtocolState program status wakes", () => {
 		h.write(blockedOsc("job-1"));
 		assert.deepEqual(h.wakes, []);
 		assert.equal(h.state.blocked(), true);
-		assert.deepEqual(h.state.summary().statuses.map((entry) => [entry.statusId, entry.state]), [["job-1", "blocked"]]);
+		assert.deepEqual(
+			h.state.summary().statuses.map((entry) => [entry.statusId, entry.state]),
+			[["job-1", "blocked"]],
+		);
 	});
 
 	it("keeps a blocked wake current when the program reports the identical status again", (t) => {
 		const h = harness(t);
 		h.write(blockedOsc("job-1"));
 		h.write(blockedOsc("job-1"));
-		assert.deepEqual(h.wakes.map((wake) => wake.current()), [true, true]);
+		assert.deepEqual(
+			h.wakes.map((wake) => wake.current()),
+			[true, true],
+		);
 	});
 
 	it("wakes for a changed payload of the same status id", (t) => {
 		const h = harness(t);
 		h.write(blockedOsc("x", "Run", "Allow?"));
 		h.write(blockedOsc("x", "Run", "Allow once more?"));
-		assert.deepEqual(programBodies(h.wakes).map((body) => body.message), ["Allow?", "Allow once more?"]);
+		assert.deepEqual(
+			programBodies(h.wakes).map((body) => body.message),
+			["Allow?", "Allow once more?"],
+		);
 	});
 
 	it("wakes for blocked and for done with the same id and for error with another id", (t) => {
@@ -176,11 +185,7 @@ describe("TerminalProtocolState program status wakes", () => {
 		assert.equal(summary.windowTitle, "window title");
 		assert.equal(summary.pwd, "/tmp/work dir");
 		assert.equal(summary.progress?.state, "set");
-		assert.deepEqual(protocolSummaryLines(summary), [
-			"status: claude working 40% [id=sub]",
-			"progress: 42%",
-			"cwd: /tmp/work dir",
-		]);
+		assert.deepEqual(protocolSummaryLines(summary), ["status: claude working 40% [id=sub]", "progress: 42%", "cwd: /tmp/work dir"]);
 		h.write("\x1b]7;file:///tmp/work\x07");
 		assert.equal(protocolSummaryLines(h.state.summary()).at(-1), "cwd: /tmp/work");
 	});
@@ -362,12 +367,18 @@ describe("TerminalProtocolState sanitizing", () => {
 		assert.equal(body.app, "claude");
 		assert.equal(body.title, "Red title");
 		assert.equal(body.message, "line one line twodone");
-		for (const text of [body.statusId, body.app, body.title, body.message]) assert.doesNotMatch(text, /[\x00-\x1f\x7f-\x9f]/);
+		for (const text of [body.statusId, body.app, body.title, body.message]) assert.doesNotMatch(text, /\p{Control}/u);
 	});
 
 	it("strips escape and C1 sequences from notification title and body", (t) => {
 		const h = harness(t);
-		h.state.apply({ kind: "desktop_notification", protocol: "osc777", title: "\x1b[31mT\x1b[0m\x9b1mi", body: "a\x1b]0;x\x07b\nc\x01", urgency: undefined });
+		h.state.apply({
+			kind: "desktop_notification",
+			protocol: "osc777",
+			title: "\x1b[31mT\x1b[0m\x9b1mi",
+			body: "a\x1b]0;x\x07b\nc\x01",
+			urgency: undefined,
+		});
 		const body = notificationBodies(h.wakes)[0]!;
 		assert.equal(body.title, "Ti");
 		assert.equal(body.body, "ab c");
@@ -429,7 +440,10 @@ describe("TerminalProtocolState notifications", () => {
 		const h = harness(t);
 		for (let index = 0; index < 12; index++) h.write(`\x1b]9;note ${index}\x07`);
 		assert.equal(h.wakes.length, NOTIFICATION_BURST);
-		assert.deepEqual(notificationBodies(h.wakes).map((body) => body.body), Array.from({ length: NOTIFICATION_BURST }, (_, index) => `note ${index}`));
+		assert.deepEqual(
+			notificationBodies(h.wakes).map((body) => body.body),
+			Array.from({ length: NOTIFICATION_BURST }, (_, index) => `note ${index}`),
+		);
 		assert.ok(notificationBodies(h.wakes).every((body) => body.folded === 0));
 		assert.equal(h.timers.length, 1);
 		assert.equal(h.timers[0]!.ms, NOTIFICATION_WINDOW_MS);
@@ -503,7 +517,10 @@ describe("TerminalProtocolState notifications", () => {
 		assert.deepEqual(h.timers, []);
 		h.attachment.attached = false;
 		for (let index = 0; index < NOTIFICATION_BURST; index++) h.write(`\x1b]9;note ${index}\x07`);
-		assert.deepEqual(notificationBodies(h.wakes).map((body) => [body.body, body.folded]), Array.from({ length: NOTIFICATION_BURST }, (_, index) => [`note ${index}`, 0]));
+		assert.deepEqual(
+			notificationBodies(h.wakes).map((body) => [body.body, body.folded]),
+			Array.from({ length: NOTIFICATION_BURST }, (_, index) => [`note ${index}`, 0]),
+		);
 		assert.deepEqual(h.timers, []);
 		h.state.exited();
 		assert.equal(h.wakes.length, NOTIFICATION_BURST);
