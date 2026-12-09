@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { existsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -92,11 +92,13 @@ function makeHarness() {
 type Harness = ReturnType<typeof makeHarness>;
 
 const liveHarnesses = new Set<{ shutdown: () => Promise<void> }>();
+const markers: string[] = [];
 
 afterEach(async () => {
 	const hs = [...liveHarnesses];
 	liveHarnesses.clear();
 	for (const h of hs) await h.shutdown();
+	for (const path of markers.splice(0)) rmSync(path, { force: true });
 });
 
 async function waitFor(cond: () => boolean | Promise<boolean>, timeoutMs = 8000): Promise<boolean> {
@@ -125,7 +127,9 @@ function noticesOfKind(h: Harness, kind: NoticeDetails["kind"]): NoticeDetails[]
 }
 
 function marker(name: string): string {
-	return join(tmpdir(), `oat-protocol-wake-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}-${name}`);
+	const path = join(tmpdir(), `oat-protocol-wake-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}-${name}`);
+	markers.push(path);
+	return path;
 }
 
 const waitMarker = (path: string) => `while [ ! -f "${path}" ]; do sleep 0.05; done`;
@@ -412,5 +416,39 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.ok(await waitFor(async () => (await listing(h, jobId)).session?.running === false), "process should exit");
 		await sleep(1000);
 		assert.equal(noticesOf(h).length, 1, JSON.stringify(noticesOf(h)));
+	});
+
+	it("a blocked status printed in reaction to write_stdin input does not wake, before or after the call returns", { timeout: 15_000 }, async () => {
+		const h = makeHarness();
+		const { jobId } = await start(h, [
+			"read -r line",
+			osc("7501;state=blocked:kind=question:app=claude"),
+			"sleep 30",
+		].join("; "));
+		const write = await h.call("write_stdin", { job_id: jobId, chars: "y\r", yield_time_ms: 1000 });
+		await h.finalizeTool(write.toolCallId);
+		await sleep(1000);
+		assert.equal(h.sentMessages.length, 0, JSON.stringify(noticesOf(h)));
+		assert.match((await listing(h, jobId)).text, /^\s+status: claude blocked \(question\)$/m);
+	});
+
+	it("a fold of notifications printed before a write_stdin call is delivered after that call when the terminal exits during it", { timeout: 15_000 }, async () => {
+		const h = makeHarness();
+		const { jobId } = await start(h, [
+			"sleep 1",
+			"for i in $(seq 1 7); do printf '\\033]9;note %s\\007' $i; done",
+			"read -r line",
+			"exit 0",
+		].join("; "));
+		assert.ok(await waitFor(() => noticesOfKind(h, "terminal_notification").length === 5), "expected the burst of 5");
+		await sleep(500);
+		assert.equal(noticesOf(h).length, 5);
+		const write = await h.call("write_stdin", { job_id: jobId, chars: "go\r", yield_time_ms: 3000 });
+		assert.equal(write.details.exit_code, 0, JSON.stringify(write.details));
+		await h.finalizeTool(write.toolCallId);
+		assert.ok(await waitFor(() => noticesOfKind(h, "terminal_notification").length === 6), "the fold should arrive after the call");
+		const folded = noticesOfKind(h, "terminal_notification")[5]!.body;
+		assert.ok(folded.kind === "terminal_notification");
+		assert.deepEqual([folded.body, folded.folded], ["note 7", 1]);
 	});
 });

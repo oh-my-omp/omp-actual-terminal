@@ -102,7 +102,7 @@ indexed by concern:
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
-| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a collecting call holds the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `tests/protocol-wake-e2e.test.ts` |
+| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `tests/protocol-wake-e2e.test.ts` |
 | Session log naming, open-log tracking and the archive scan (24 h gzip, 7-day archive retention, 256 MiB owned-directory quota) | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
 | Host session binding: the settings `bash` approval, description and schema read | `src/session-binding.ts`; `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code (`i18n.ts`, `todo-read.ts`, `internal-url.ts`, `tern-plugin.ts`), declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
@@ -520,9 +520,11 @@ each enqueue one `input_wait` notice that triggers a turn, and none while an
 attached call shows the prompt. A terminal that prints OSC 7501 `blocked`
 must wake the agent with one `program_status` notice and no `input_wait`, and
 an OSC 9 notification with one `terminal_notification`, while `working`,
-OSC 9;4 progress and OSC 7 only change the status lines in `list_sessions`;
-neither wakes for a report printed while the `bash` call that started the
-terminal is still collecting its output, before or after that call returns.
+OSC 9;4 progress and OSC 7 only change the status lines and `protocol` details
+in `list_sessions` and the job's progress text; neither wakes for a report
+printed while the `bash` call that started the terminal or a `write_stdin`
+call (including a report printed in reaction to its input) holds the
+terminal, before or after that call returns.
 For the lifecycle, a real `read term://` of a
 returned terminal must mark it read (`list_sessions` `lifecycle.read`), and an
 idle agent must be woken by a reclaim-due notice; after the grace its terminal

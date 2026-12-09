@@ -742,24 +742,27 @@ lines.
   them.
 - **Repeats.** A `blocked`, `done` or `error` report identical to this
   terminal's previous `blocked`, `done` or `error` report for the same status
-  id does not wake the agent, until the terminal exits. Updates for one status
+  id made outside a call (see below) does not wake the agent, until the
+  terminal exits. Updates for one status
   id inside the [notice](#terminal-notices) debounce deliver only the latest,
   and a `blocked` status that was cleared, replaced or ended before delivery is
   dropped.
 - **Notification limit.** Each terminal wakes the agent for at most 5
   notifications per minute; the rest are folded into one notice, sent when the
   minute ends or the terminal exits, that shows the latest of them and the
-  number of other notifications folded into it. A notification identical
-  (same protocol, title, body and urgency) to one that woke the agent or was
-  folded in the last 10 seconds is ignored, and so is one with neither title
-  nor body.
+  number of other notifications folded into it. If a call has the terminal at
+  that moment, the folded notice is sent when the call returns. A notification
+  identical (same protocol, title, body and urgency) to one this terminal
+  reported outside a call in the last 10 seconds is ignored, and so is one
+  with neither title nor body.
 - **While a call has the terminal.** Nothing is sent for a report that arrives
   while the `bash` call that started the terminal has not returned, or while a
-  `write_stdin` call is collecting its output, because the call's result shows
-  the screen; such a notification does not count toward the limit or the
-  10-second repeat either. A status reported then still shows in
-  `list_sessions`, and the program reporting it again after the call wakes the
-  agent.
+  `write_stdin` call runs (from writing its input until it returns), because
+  the call's result shows the screen; such a notification does not count
+  toward the limit or the 10-second repeat either. A status reported then
+  still shows in `list_sessions`; the program reporting it again after the
+  call wakes the agent unless the report is identical to its last report for
+  that status id made outside a call.
 - **After finished work.** Only an `error` status counts as a terminal problem;
   the other notices follow the [Finished work](#finished-work) rules.
 

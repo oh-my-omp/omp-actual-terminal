@@ -131,6 +131,7 @@ export class TerminalProtocolState {
 	private windowStart: number | null = null;
 	private windowCount = 0;
 	private folded: FoldedNotifications | null = null;
+	private deferredFold: { readonly value: NotificationValue; readonly folded: number } | null = null;
 	private timer: { readonly handle: unknown } | null = null;
 
 	constructor(opts: ProtocolStateOptions) {
@@ -175,6 +176,13 @@ export class TerminalProtocolState {
 		this.removeTransient();
 		this.progress = null;
 		this.closeWindow();
+	}
+
+	detached(): void {
+		const deferred = this.deferredFold;
+		if (deferred === null || this.opts.attached()) return;
+		this.deferredFold = null;
+		this.wakeNotification(deferred.value, deferred.folded);
 	}
 
 	blocked(): boolean {
@@ -226,10 +234,12 @@ export class TerminalProtocolState {
 						return latest !== undefined && sameEntry(latest, entry);
 					}
 					: () => true;
-				this.wake(body, current);
+				if (this.opts.attached()) return;
+				this.opts.onWake(body, current);
 				return;
 			}
 		}
+		assertNever(state);
 	}
 
 	private entryOf(
@@ -272,6 +282,7 @@ export class TerminalProtocolState {
 			case "command_end":
 				return;
 		}
+		assertNever(action);
 	}
 
 	private removeTransient(): void {
@@ -319,7 +330,16 @@ export class TerminalProtocolState {
 		this.folded = null;
 		this.windowStart = null;
 		this.windowCount = 0;
-		if (folded !== null) this.wakeNotification(folded.latest, folded.count - 1);
+		if (folded === null) return;
+		if (this.opts.attached()) {
+			const earlier = this.deferredFold;
+			this.deferredFold = {
+				value: folded.latest,
+				folded: folded.count - 1 + (earlier === null ? 0 : earlier.folded + 1),
+			};
+			return;
+		}
+		this.wakeNotification(folded.latest, folded.count - 1);
 	}
 
 	private wakeNotification(value: NotificationValue, folded: number): void {
@@ -331,12 +351,7 @@ export class TerminalProtocolState {
 			urgency: value.urgency,
 			folded,
 		};
-		this.wake(body, () => true);
-	}
-
-	private wake(body: ProtocolWakeBody, current: () => boolean): void {
-		if (this.opts.attached()) return;
-		this.opts.onWake(body, current);
+		this.opts.onWake(body, () => true);
 	}
 }
 

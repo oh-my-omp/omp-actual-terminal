@@ -509,15 +509,38 @@ describe("TerminalProtocolState notifications", () => {
 		assert.equal(h.wakes.length, NOTIFICATION_BURST);
 	});
 
-	it("drops a folded notification whose window closes while attached", (t) => {
+	it("holds a fold whose window closes while attached and delivers it once the call detaches", (t) => {
 		const h = harness(t);
 		for (let index = 0; index < NOTIFICATION_BURST + 2; index++) h.write(`\x1b]9;note ${index}\x07`);
 		assert.equal(h.wakes.length, NOTIFICATION_BURST);
 		h.attachment.attached = true;
 		h.fire();
+		h.state.detached();
+		assert.equal(h.wakes.length, NOTIFICATION_BURST);
 		h.attachment.attached = false;
+		h.state.detached();
+		assert.equal(h.wakes.length, NOTIFICATION_BURST + 1);
+		assert.deepEqual(
+			[notificationBodies(h.wakes).at(-1)!.body, notificationBodies(h.wakes).at(-1)!.folded],
+			[`note ${NOTIFICATION_BURST + 1}`, 1],
+		);
+		h.state.detached();
+		h.state.exited();
+		assert.equal(h.wakes.length, NOTIFICATION_BURST + 1);
+	});
+
+	it("holds a fold flushed by an exit during a call and delivers it once the call detaches", (t) => {
+		const h = harness(t);
+		for (let index = 0; index < NOTIFICATION_BURST + 3; index++) h.write(`\x1b]9;note ${index}\x07`);
+		h.attachment.attached = true;
 		h.state.exited();
 		assert.equal(h.wakes.length, NOTIFICATION_BURST);
+		assert.ok(h.timers.every((timer) => timer.cleared));
+		h.attachment.attached = false;
+		h.state.detached();
+		const last = notificationBodies(h.wakes).at(-1)!;
+		assert.equal(h.wakes.length, NOTIFICATION_BURST + 1);
+		assert.deepEqual([last.body, last.folded], [`note ${NOTIFICATION_BURST + 2}`, 2]);
 	});
 
 	it("ignores an empty notification", (t) => {

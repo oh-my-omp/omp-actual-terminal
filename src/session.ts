@@ -402,6 +402,7 @@ export class ExecSession {
 		this.attachments++;
 		return () => {
 			this.attachments--;
+			this.protocol.detached();
 		};
 	}
 

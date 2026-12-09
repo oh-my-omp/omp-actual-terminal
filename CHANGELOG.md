@@ -6,6 +6,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Added
 
+- Program status and notification reports never wake the agent while the `bash` call that started the terminal or a `write_stdin` call holds it; a folded notification that comes due during such a call is sent when the call returns
 - Added terminal program status (OSC 7501) notices that wake the agent on blocked, done, and error states
 - Added terminal notifications (OSC 9, 777, 99) that wake the agent, with rate limiting and folding of bursts
 - Added protocol status, progress, and working directory lines to `list_sessions` and terminal job progress

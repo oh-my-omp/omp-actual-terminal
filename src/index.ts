@@ -649,6 +649,7 @@ async function runWriteStdin(
 	session.touch();
 
 	ctx.coordinator.beginObservation(session.id, toolCallId);
+	const detachCall = session.attach();
 	try {
 		let writeFailure: string | null = null;
 		if (writeBytes) {
@@ -733,6 +734,8 @@ async function runWriteStdin(
 	} catch (err) {
 		ctx.coordinator.releaseObservation(session.id, toolCallId);
 		throw err;
+	} finally {
+		detachCall();
 	}
 }
 
