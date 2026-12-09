@@ -306,6 +306,7 @@ export class ExecSession {
 				});
 				const source: MonitorSourceHandle = {
 					cancel: () => { unsubscribeClose(); handle.cancel(); },
+					drain: () => handle.drain(),
 				};
 				try {
 					if (!accept(source)) { source.cancel(); return false; }
@@ -322,6 +323,7 @@ export class ExecSession {
 				active = false;
 				unsubscribeClose();
 			},
+			drain: () => Promise.resolve(),
 		};
 		const unsubscribeClose = this.outputClosed.subscribe(async () => {
 			await this.terminalFinalized;
@@ -338,7 +340,7 @@ export class ExecSession {
 		return "accepted";
 	}
 
-	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal }): Promise<CollectResult> {
+	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
 		this.attachments++;
 		try {
 			await waitForExitOrDeadline({
@@ -349,6 +351,7 @@ export class ExecSession {
 			if (this.hasExited) return this.finalScreenOutput();
 			const screen = this.screen;
 			if (!screen) return NO_OUTPUT;
+			opts.beforeObserve?.();
 			const observation = await screen.observe();
 			// Exit may land while the observation's parser barrier is pending.
 			if (this.hasExited) return this.finalScreenOutput();

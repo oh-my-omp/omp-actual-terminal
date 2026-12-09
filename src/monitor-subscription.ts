@@ -6,7 +6,10 @@ import type { MonitorEndReason, MonitorReturns, MonitorWatch, NoticeBody, Notice
 export type { MonitorEndReason } from "./terminal-notice.ts";
 
 export type MonitorStart = "accepted" | "not_running" | "cancelled";
-export interface MonitorSourceHandle { cancel(): void }
+export interface MonitorSourceHandle {
+	cancel(): void;
+	drain(): Promise<void>;
+}
 export interface MonitorListener {
 	readonly watchesLines: boolean;
 	lines(lines: readonly string[]): void;
@@ -104,6 +107,10 @@ export function parseRemindAfter(value: number | undefined): number {
 
 export type MonitorSend = (notice: TerminalNotice, current: () => boolean) => Promise<NoticeOutcome>;
 
+export type MonitorAttachment =
+	| { readonly kind: "attached"; readonly matched: () => void }
+	| { readonly kind: "live" };
+
 type MonitorBody = Extract<NoticeBody, { kind: "monitor_end" | "monitor_match" | "monitor_judge_match" | "monitor_judge_failed" | "monitor_silent" }>;
 
 interface Batch { lines: string[]; omitted: number }
@@ -144,6 +151,7 @@ export class MonitorSubscription implements MonitorListener {
 		private readonly send: MonitorSend,
 		private readonly finish: (subscription: MonitorSubscription, completed: boolean) => void,
 		private readonly isCurrent: (subscription: MonitorSubscription) => boolean,
+		private attachment: MonitorAttachment = { kind: "live" },
 	) {
 		this.watchesLines = condition.kind === "regex";
 		switch (condition.kind) {
@@ -242,6 +250,10 @@ export class MonitorSubscription implements MonitorListener {
 		for (const raw of lines) {
 			const line = sanitizeOutputText(raw).slice(0, MAX_LINE_CHARS);
 			if (!this.condition.regex.test(line)) continue;
+			if (this.attachment.kind === "attached") {
+				this.attachment.matched();
+				return;
+			}
 			const now = Date.now();
 			const last = this.recent[this.recent.length - 1];
 			if (last?.at === now) last.count++;
@@ -284,8 +296,16 @@ export class MonitorSubscription implements MonitorListener {
 		return { watch: this.watch, returns: this.used, maxReturns: this.maximum, remindAfterMs: this.remindAfterMs };
 	}
 
+	async detach(): Promise<void> {
+		if (this.attachment.kind === "live") return;
+		await this.handle?.drain();
+		this.attachment = { kind: "live" };
+		this.startReminder();
+		this.flush();
+	}
+
 	flush(): void {
-		if (!this.active || !this.isCurrent(this) || this.sending) return;
+		if (!this.active || !this.isCurrent(this) || this.sending || this.attachment.kind === "attached") return;
 		const now = Date.now();
 		const monitor = this.returnsSoFar();
 		let body: MonitorBody;

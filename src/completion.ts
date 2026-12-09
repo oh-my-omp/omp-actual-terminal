@@ -1,5 +1,5 @@
 import type { InputWaitAlert } from "./input-wait.ts";
-import { MonitorError, MonitorSubscription, parseMonitorCondition, parseRemindAfter, type MonitorEndReason, type MonitorSession, type MonitorStatus } from "./monitor-subscription.ts";
+import { type MonitorAttachment, MonitorError, MonitorSubscription, parseMonitorCondition, parseRemindAfter, type MonitorEndReason, type MonitorSession, type MonitorStatus } from "./monitor-subscription.ts";
 import type { ScreenJudge } from "./screen-judge.ts";
 import type { NoticeDispatcher, TerminalNotice } from "./terminal-notice.ts";
 
@@ -102,7 +102,7 @@ export class CompletionCoordinator {
 		return this.records.size;
 	}
 
-	async startMonitor(session: MonitorSession, options: MonitorOptions = {}, signal?: AbortSignal): Promise<MonitorStatus> {
+	async startMonitor(session: MonitorSession, options: MonitorOptions = {}, signal?: AbortSignal, attachment: MonitorAttachment = { kind: "live" }): Promise<MonitorStatus> {
 		const condition = parseMonitorCondition(options);
 		const maximum = options.maxReturns ?? 10;
 		if (!Number.isSafeInteger(maximum) || maximum < 1) throw new MonitorError("invalid_max_returns", "max_returns must be a positive safe integer");
@@ -126,7 +126,8 @@ export class CompletionCoordinator {
 				sub.cancel();
 				this.scheduleFlush();
 			},
-			current);
+			current,
+			attachment);
 		const result = await session.subscribeMonitor(subscription, (handle) => {
 			if (this.stopped || this.monitors !== scope || signal?.aborted) return false;
 			subscription.attach(handle);
@@ -153,6 +154,10 @@ export class CompletionCoordinator {
 	}
 
 	monitorStatus(jobId: string): MonitorStatus | undefined { return this.monitors.get(jobId)?.status(); }
+
+	detachMonitor(jobId: string): Promise<void> {
+		return this.monitors.get(jobId)?.detach() ?? Promise.resolve();
+	}
 
 	cancelMonitor(jobId: string): boolean {
 		const subscription = this.monitors.get(jobId);
