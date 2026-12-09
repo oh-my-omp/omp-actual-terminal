@@ -76,7 +76,7 @@ export class SessionStore {
 				} catch {
 				}
 			}
-			void s.releaseForShutdown();
+			s.releaseForShutdown();
 			this.onEvict?.(s, "shutdown");
 		}
 		if (all.length > 0) this.notifyMembership();

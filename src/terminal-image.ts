@@ -2,7 +2,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { TerminalColor, TerminalProjection } from "./terminal-screen.ts";
+import type { VtColor } from "./ghostty-vt.ts";
+import type { TerminalProjection } from "./terminal-screen.ts";
 
 const CELL_WIDTH = 8;
 const CELL_HEIGHT = 16;
@@ -16,7 +17,7 @@ function hex(value: number): string {
 	return `#${value.toString(16).padStart(6, "0")}`;
 }
 
-function color(value: TerminalColor, fallback: string): string {
+function color(value: VtColor, fallback: string): string {
 	switch (value.kind) {
 		case "default": return fallback;
 		case "rgb": return hex(value.value);

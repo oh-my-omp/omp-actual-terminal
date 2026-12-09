@@ -3,7 +3,9 @@ import { join } from "node:path";
 
 import { SessionLog, sessionLogName } from "./log-archive.ts";
 import { detachTerminalReader, discardLiveTerminal, freezeTerminal, readTerminal, registerTerminal } from "./terminal-resource.ts";
-import { detectInputPrompt, inputWaitNotice, type InputWaitAlert } from "./input-wait.ts";
+import { detectInputPrompt, inputWaitNotice } from "./input-wait.ts";
+import type { NoticeAlert } from "./terminal-notice.ts";
+import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
 import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monitor-subscription.ts";
 import { type CollectResult, type FinalScreenOutput, NO_OUTPUT, type NoOutput } from "./collect.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
@@ -23,11 +25,18 @@ export interface SessionSpawnOptions {
 	title: string;
 	appearance?: () => TerminalAppearance;
 	inputWait?: InputWaitOptions;
+	onProtocolAlert?: (alert: NoticeAlert) => void;
 }
 
 export interface InputWaitOptions {
 	readonly quietMs: number;
-	readonly onAlert: (alert: InputWaitAlert) => void;
+	readonly onAlert: (alert: NoticeAlert) => void;
+}
+
+interface ScreenFeed {
+	readonly chunk: Uint8Array;
+	fed: number;
+	readonly failures: unknown[];
 }
 
 export interface SessionState {
@@ -51,6 +60,7 @@ export class ExecSession {
 	/** The size the call started the terminal with; a Console that resized it restores this size on leaving. */
 	readonly size: { readonly cols: number; readonly rows: number };
 	private log: SessionLog | undefined;
+	private feeding: ScreenFeed | undefined;
 
 	private screen: TerminalScreen | undefined;
 	private terminalKey: string | undefined;
@@ -75,6 +85,7 @@ export class ExecSession {
 	};
 	private readonly exitListeners = new Set<(session: ExecSession) => void>();
 	private readonly readListeners = new Set<() => void>();
+	private readonly protocol: TerminalProtocolState;
 	private lastUsedAt: number;
 	private child!: SpawnedChild;
 
@@ -91,6 +102,18 @@ export class ExecSession {
 		this.pid = undefined; // set in `start`
 		this.logPath = join(tmpdir(), sessionLogName(id));
 		this.size = { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
+		this.protocol = new TerminalProtocolState({
+			attached: () => this.attachments > 0,
+			onWake: (body, current) => {
+				opts.onProtocolAlert?.({
+					notice: {
+						identity: { jobId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
+						body,
+					},
+					current,
+				});
+			},
+		});
 	}
 
 	static spawn(id: string, opts: SessionSpawnOptions): ExecSession {
@@ -104,6 +127,19 @@ export class ExecSession {
 				// (kill() no-ops once hasExited) and orphan the process.
 				self.recordFailure(`log stream error: ${err?.message ?? err}`);
 				self.log = undefined;
+			}, {
+				raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
+				visibleScreen: (point) => {
+					switch (point.kind) {
+						case "leave":
+							self.feedScreenTo(point.offset);
+							break;
+						case "exit":
+							break;
+					}
+					const snapshot = self.screen?.snapshot();
+					return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
+				},
 			});
 		} catch (err: any) {
 			self.markFailure(`failed to open log file ${self.logPath}: ${err?.message ?? err}`);
@@ -140,18 +176,28 @@ export class ExecSession {
 			for (const listener of self.readListeners) listener();
 		});
 		self.terminalKey = key;
+		screen.onProtocolEvent((event) => self.protocol.apply(event));
 		self.terminalFinalized = self.outputClosed.closed().then(() => freezeTerminal(key));
 		if (opts.inputWait) self.watchInputWait(screen, opts.inputWait);
 
 		self.child.onData((chunk) => {
 			self.totalOutputBytes += chunk.length;
 			self.lastOutputAtMs = Date.now();
-			self.log?.write(chunk);
-			screen.write(chunk);
+			const feeding: ScreenFeed = { chunk, fed: 0, failures: [] };
+			self.feeding = feeding;
+			try {
+				self.log?.write(chunk);
+			} finally {
+				self.feedScreenTo(chunk.length);
+				self.feeding = undefined;
+			}
 			self.outputNotify.notifyAll();
+			if (feeding.failures.length === 1) throw feeding.failures[0];
+			if (feeding.failures.length > 1) throw new AggregateError(feeding.failures, "terminal screen listeners failed");
 		});
 
 		self.child.onExit((exitCode, signal, failureMessage) => {
+			self.protocol.exited();
 			self.state = {
 				hasExited: true,
 				exitCode,
@@ -178,12 +224,25 @@ export class ExecSession {
 		return self;
 	}
 
+	private feedScreenTo(end: number): void {
+		const feeding = this.feeding;
+		const screen = this.screen;
+		if (feeding === undefined || screen === undefined || end <= feeding.fed) return;
+		const piece = feeding.chunk.subarray(feeding.fed, end);
+		feeding.fed = end;
+		try {
+			screen.write(piece);
+		} catch (error) {
+			feeding.failures.push(error);
+		}
+	}
+
 	private watchInputWait(screen: TerminalScreen, { quietMs, onAlert }: InputWaitOptions): void {
 		let quiet: NodeJS.Timeout | undefined;
 		let alerted: string | undefined;
 		const evaluate = () => {
 			quiet = undefined;
-			if (this.hasExited || this.screen !== screen || this.attachments > 0) return;
+			if (this.hasExited || this.screen !== screen || this.attachments > 0 || this.protocol.blocked()) return;
 			const probe = screen.inputProbe();
 			if (!probe || probe.presented) return;
 			const prompt = detectInputPrompt(probe);
@@ -270,11 +329,6 @@ export class ExecSession {
 		return this.screen?.snapshot();
 	}
 
-	/** The visible screen once the output read so far is parsed; undefined once the screen is released. */
-	settledSnapshot(): Promise<TerminalSnapshot | undefined> {
-		return this.screen?.settledSnapshot() ?? Promise.resolve(undefined);
-	}
-
 	styledScreen(): StyledScreen | undefined {
 		return this.screen?.styledScreen();
 	}
@@ -285,6 +339,10 @@ export class ExecSession {
 
 	screenRevision(): number | undefined {
 		return this.screen?.parsedRevision();
+	}
+
+	protocolSummary(): ProtocolSummary {
+		return this.protocol.summary();
 	}
 
 	onScreenChange(listener: () => void): () => void {
@@ -301,8 +359,8 @@ export class ExecSession {
 		if (this.hasExited || !screen) return "not_running";
 		if (listener.watchesLines) {
 			return screen.subscribeLines(() => !this.hasExited, (lines) => listener.lines(lines), (handle) => {
-				const unsubscribeClose = this.outputClosed.subscribe(async () => {
-					if (await handle.finish()) listener.end();
+				const unsubscribeClose = this.outputClosed.subscribe(() => {
+					if (handle.finish()) listener.end();
 				});
 				const source: MonitorSourceHandle = {
 					cancel: () => { unsubscribeClose(); handle.cancel(); },
@@ -323,7 +381,7 @@ export class ExecSession {
 				active = false;
 				unsubscribeClose();
 			},
-			drain: () => Promise.resolve(),
+			drain: () => {},
 		};
 		const unsubscribeClose = this.outputClosed.subscribe(async () => {
 			await this.terminalFinalized;
@@ -340,8 +398,16 @@ export class ExecSession {
 		return "accepted";
 	}
 
-	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
+	attach(): () => void {
 		this.attachments++;
+		return () => {
+			this.attachments--;
+			this.protocol.detached();
+		};
+	}
+
+	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
+		const detach = this.attach();
 		try {
 			await waitForExitOrDeadline({
 				exited: this.exited,
@@ -352,12 +418,9 @@ export class ExecSession {
 			const screen = this.screen;
 			if (!screen) return NO_OUTPUT;
 			opts.beforeObserve?.();
-			const observation = await screen.observe();
-			// Exit may land while the observation's parser barrier is pending.
-			if (this.hasExited) return this.finalScreenOutput();
-			return { kind: "screen", observation, terminalUrl: this.terminalUrl };
+			return { kind: "screen", observation: screen.observe(), terminalUrl: this.terminalUrl };
 		} finally {
-			this.attachments--;
+			detach();
 		}
 	}
 
@@ -365,7 +428,7 @@ export class ExecSession {
 		await this.terminalFinalized;
 		const key = this.terminalKey;
 		if (key === undefined) return NO_OUTPUT;
-		return { kind: "final-screen", projection: await readTerminal(key), terminalUrl: `term://${key}` };
+		return { kind: "final-screen", projection: readTerminal(key), terminalUrl: `term://${key}` };
 	}
 
 	get terminalUrl(): string | undefined {
@@ -375,13 +438,13 @@ export class ExecSession {
 	async release(): Promise<void> {
 		this.detachReader();
 		await this.terminalFinalized;
-		await this.detachScreen()?.release();
+		this.detachScreen()?.release();
 	}
 
-	async releaseForShutdown(): Promise<void> {
+	releaseForShutdown(): void {
 		this.detachReader();
 		if (this.terminalKey !== undefined && discardLiveTerminal(this.terminalKey)) this.terminalKey = undefined;
-		await this.detachScreen()?.release();
+		this.detachScreen()?.release();
 	}
 
 	/** The retained terminal outlives the session; it must not keep reporting reads to it (or keep it reachable). */

@@ -125,7 +125,7 @@ const settle = () => new Promise((r) => setTimeout(r, 400));
 
 async function readTerm(url: string): Promise<readonly string[]> {
 	const key = url.slice("term://".length);
-	const projection = await readTerminal(key);
+	const projection = readTerminal(key);
 	noteTerminalRead(key);
 	return projection.retainedLines;
 }
@@ -192,7 +192,7 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		assert.ok(await waitFor(() => !alive(bg)), "the job holding the terminal is killed");
 		await settle();
 		assert.equal(h.sent.length, before, "notice.graceReclaim defaults to off: the reclaim sends nothing");
-		assert.ok((await readTerminal(url.slice(7))).retainedLines.some((line) => line.startsWith("bg=")));
+		assert.ok((readTerminal(url.slice(7))).retainedLines.some((line) => line.startsWith("bg=")));
 	});
 
 	it("a read during the grace period keeps the terminal for another TTL", async () => {
@@ -229,7 +229,7 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		h.advance(40 * MINUTE);
 		await settle();
 		assert.deepEqual(h.sent, [], "no unread, reclaim-due or reclaimed notice");
-		assert.ok((await readTerminal(url.slice(7))).retainedLines.includes("finished-line"), "the terminal stays readable");
+		assert.ok((readTerminal(url.slice(7))).retainedLines.includes("finished-line"), "the terminal stays readable");
 		await assert.rejects(
 			h.call("write_stdin", { job_id: sid, chars: "x" }),
 			(error: Error) => error.message.includes(`unknown job_id: ${sid}; it returned normally and was reclaimed: read ${url} or log_path `),

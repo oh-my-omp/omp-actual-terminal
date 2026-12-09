@@ -72,21 +72,21 @@ indexed by concern:
 | `bash` schema and the split between omp's own bash (`ctx.invokeTool`) and a terminal | `src/bash-tool.ts` (`parseBashCall`); registration and `runTerminal` in `src/index.ts` |
 | omp's bash for approval and description, the session-shell seed, shell process, URL mounts and terminal environment | `src/terminal-host.ts` (`loadTerminalHost`) |
 | Tool-owned topics (`read help://<tool>/<topic>`) and full-description pointers for all six PTY tools | `src/tool-docs.ts`, `src/topics/*.md`; typed definitions in `src/index.ts` |
-| Session lifecycle (spawn, write, kill, log-stream) | `src/session.ts` |
+| Session lifecycle (spawn, write, kill, session-log wiring) | `src/session.ts` |
 | Session registry, LRU eviction, shutdown | `src/session-store.ts` |
-| Terminals as omp jobs: registration before spawn, the screen as the job's progress, the job's status and last screen at the return, cancels from omp's jobs page; the root agent as owner | `src/terminal-job.ts`; `runTerminal`, `terminateSessionById` and `endRuntime` in `src/index.ts`; `rootAgentOf` in `src/session-binding.ts` |
+| Terminals as omp jobs: registration before spawn, the protocol status lines and screen as the job's progress, the job's status and last screen at the return, cancels from omp's jobs page; the root agent as owner | `src/terminal-job.ts`; `runTerminal`, `terminateSessionById` and `endRuntime` in `src/index.ts`; `rootAgentOf` in `src/session-binding.ts` |
 | Per-call observation (`CollectResult`: screen, final screen or none) | `src/collect.ts`; produced by `ExecSession.collect` in `src/session.ts` |
 | Event-driven, monotonic waits: collection, shutdown and kill confirmation | `src/long-wait.ts` |
 | Human duration labels, the bash card's wall time and host UTC time | `src/format-time.ts` |
 | `on_exit: "wake"` completion scheduling (exactly-once) and monitor ownership | `src/completion.ts` (`setOnExit`, tombstones, flush) |
 | Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with title, `job_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
-| Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors, silent collection of returned terminals; a finished agent woken only by a terminal problem (`isTerminalProblem`, the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `TerminalLifecycle.collectReturned`, `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
+| Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors, silent collection of returned terminals; a finished agent woken only by a terminal problem (`isTerminalProblem` over the notice body: `abnormal_return` or a `program_status` error; the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `TerminalLifecycle.collectReturned`, `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
 | Compaction handoff PTY terminal table & notice barrier | `src/compact-handoff-wiring.ts`, `src/omomp-shared/compact-handoff.ts`, `src/omomp-shared/context-delta.ts`; `tests/compact-handoff.test.ts` |
 | Structured stop/config diagnostics and boundary-only English/Chinese rendering | `src/stop-reasons.ts`; producers in `stop-config.ts`, `stop-gate.ts` and `terminal-notice.ts`, human notifications in `src/index.ts` |
 | Terminal lifecycle: return, reads, silent linger of a normal return with no process left, TTL, grace, reclaim, reclaimed-terminal record, minute sweep; the `notice.graceReclaim` plugin setting gating the grace reclaim notice | `src/terminal-lifecycle.ts`; `src/plugin-settings.ts` (omp's `getPluginSettings`, loaded by `loadPluginSettingsReader`); reclaim, leftover-group kill and setting parsing/warnings in `src/index.ts`; `onShellExit`/`onTerminalRead`/`signalProcessGroup` in `src/session.ts` |
 | A subagent's terminals across omp's idle park: agent registry/lifecycle reader, parked runtimes, revive-then-deliver | `src/agent-park.ts`; `createRuntime`, `deliverNotice`, `endRuntime` and the `session_start`/`session_shutdown` handlers in `src/index.ts`; `finished` in `src/terminal-notice.ts`; `tests/agent-park.test.ts` |
-| Rendered terminal screen: emulator, history + screen observations, snapshots | `src/terminal-screen.ts` (owned by `ExecSession`) |
-| On-disk raw log file mirroring | `src/session.ts` (`logStream`) |
+| Rendered terminal screen: emulator, history + screen observations, snapshots, query replies, protocol events | `src/terminal-screen.ts` (owned by `ExecSession`); the libghostty-vt binding in `src/ghostty-vt.ts` over `vendor/ghostty-vt-small.wasm`; the event ADT and OSC 99 assembly in `src/terminal-protocol.ts` |
+| On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/log-archive.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
 | Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | C-style escape decoding for `chars` | `src/unescape.ts` |
@@ -101,8 +101,9 @@ indexed by concern:
 | The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals`, its language resolution — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts`; `tests/tern-plugin-language.test.ts` runs `window.luau` in `luau-web` against the language test vectors |
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
-| Input-wait alerts: prompt detection, quiet watcher, notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertInputWait` in `src/completion.ts` |
-| Session log naming, open-log tracking and seven-day gzip compression | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
+| Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
+| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `tests/protocol-wake-e2e.test.ts` |
+| Session log naming, open-log tracking and the archive scan (24 h gzip, 7-day archive retention, 256 MiB owned-directory quota) | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
 | Host session binding: the settings `bash` approval, description and schema read | `src/session-binding.ts`; `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code (`i18n.ts`, `todo-read.ts`, `internal-url.ts`, `tern-plugin.ts`), declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
@@ -170,6 +171,9 @@ omp --no-extensions -e "$PWD/src/index.ts" --mode json --no-session \
 bun test ./tests/notify.test.ts \
          ./tests/unescape.test.ts \
          ./tests/session-store.test.ts
+
+# Sanitizing, bounded session-log writer on real temp files
+bun test ./tests/session-log.test.ts
 
 # End-to-end against real bash / cat in a PTY (seconds)
 bun test ./tests/e2e.test.ts
@@ -251,7 +255,9 @@ in `src/terminal-screen.ts`, `DEFAULT_REMIND_AFTER_MS` and
 `DEFAULT_JUDGE_INTERVAL_MS` in `src/monitor-subscription.ts`,
 `JUDGE_DEADLINE_MS` in `src/screen-judge.ts`, `RECLAIM_TTL_MS`,
 `RECLAIM_GRACE_MS`, `RECLAIM_LINGER_MS` and `LIFECYCLE_SWEEP_MS` in
-`src/terminal-lifecycle.ts`, the output caps in the host's
+`src/terminal-lifecycle.ts`, `MAX_SESSION_LOG_BYTES`,
+`SESSION_LOG_TAIL_BYTES`, `LOG_ARCHIVE_AGE_MS`, `LOG_RETENTION_MS` and
+`MAX_LOG_DIR_BYTES` in `src/log-archive.ts`, the output caps in the host's
 `DEFAULT_MAX_BYTES` / `DEFAULT_MAX_LINES` (`@oh-my-pi/pi-coding-agent/tools/streaming-output`). When you touch one:
 
 1. Update the value in its owning module.
@@ -277,8 +283,9 @@ Never put an unbounded value in `content` or details and expect
 `renderResult` to hide it: model bounds must hold independently of display.
 Child bytes go through the session's `TerminalScreen` first; pass its rendered
 text through `sanitizeOutputText()` before model/session/TUI use. Only the
-on-disk log owns the exact raw stream. Keep renderer-side sanitization as
-defense for legacy results and fallback content.
+on-disk log with `OMP_ACTUAL_TERMINAL_RAW_LOG=1` holds the raw stream, capped
+at 8 MiB. Keep renderer-side sanitization as defense for legacy results and
+fallback content.
 
 ### Tune TUI rendering
 
@@ -295,10 +302,19 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 ## Debugging aids
 
 - **Per-session log files** at `omp-actual-terminal-<pid>-<job id>-*.log` in the
-  system temporary directory (`/tmp` or `%TEMP%`) capture the complete raw
-  byte stream the child wrote; after seven days with a provably gone writer
-  they become `*.log.gz` (`gzcat` or `zcat <` on macOS). Inspect them with a
-  non-executing viewer to diagnose ANSI / control-sequence issues.
+  system temporary directory (`/tmp` or `%TEMP%`) hold the child's readable,
+  sanitized output with alternate-screen markers, capped at 8 MiB (newest
+  ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). A log's
+  mtime is its last write or its close at exit (shutdown waits for that close);
+  24 hours after that, with a
+  provably gone writer, it becomes `*.log.gz` (`gzcat` or `zcat <` on macOS),
+  deleted after 7 days. When owned logs and archives together pass 256 MiB,
+  each scan deletes the oldest archives and gone writers' logs modified 24
+  hours or more ago until they fit again; open logs and logs inside their 24-hour
+  window are never deleted, so the total can stay above 256 MiB. Run omp with
+  `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
+  raw byte stream (still capped) and inspect it with a non-executing viewer to
+  diagnose ANSI / control-sequence issues.
 - **`details.output` vs `content[0].text`**: the LLM reads
   `content[0].text` (structured); the TUI renderer reads
   `details.output` (clean body). If the TUI shows a header like
@@ -452,8 +468,8 @@ Requalify root `@oh-my-pi/pi-natives.rasterizeSvg`: PNG bytes, system-font
 CJK, palette/RGB and attributes, the 16,777,216-pixel limit, and real `read`
 image blocks. Check one live session across dark/light themes, frozen
 appearance, Live outline cursor versus Frozen no cursor, and concurrent
-private PNG paths. Successful screenshots rely on OS temporary-file cleanup,
-like logs, because the path-only host API supplies no read-complete callback.
+private PNG paths. Successful screenshots rely on OS temporary-file cleanup
+because the path-only host API supplies no read-complete callback.
 Upgrading an already running text-only handler requires one omp restart;
 reloads of the same version do not.
 
@@ -501,7 +517,15 @@ notice on its own, and a delivered match must restart its clock. Without any
 monitor, a real whiptail/debconf dialog (`ucf --debconf-ok` on a modified file
 in a Debian container through a `bash` terminal) and an apt `[Y/n]` prompt must
 each enqueue one `input_wait` notice that triggers a turn, and none while an
-attached call shows the prompt. For the lifecycle, a real `read term://` of a
+attached call shows the prompt. A terminal that prints OSC 7501 `blocked`
+must wake the agent with one `program_status` notice and no `input_wait`, and
+an OSC 9 notification with one `terminal_notification`, while `working`,
+OSC 9;4 progress and OSC 7 only change the status lines and `protocol` details
+in `list_sessions` and the job's progress text; neither wakes for a report
+printed while the `bash` call that started the terminal or a `write_stdin`
+call (including a report printed in reaction to its input) holds the
+terminal, before or after that call returns.
+For the lifecycle, a real `read term://` of a
 returned terminal must mark it read (`list_sessions` `lifecycle.read`), and an
 idle agent must be woken by a reclaim-due notice; after the grace its terminal
 must leave `list_sessions` with its background jobs gone, with no further
@@ -525,7 +549,7 @@ running terminal's `on_exit: "wake"` exit must start no turn while its
 non-zero exit starts one with `abnormal_return`; an answer that leaves work
 open must deliver one merged notice; a notice raised during a long tool call
 must reach the model right after that call's result, in the same run;
-`stop: off` must drop lifecycle notices and keep monitor ones; and `judge`,
+`stop: off` must drop lifecycle notices and keep monitor and protocol ones; and `judge`,
 `llm` and `todo` must each decide when chosen explicitly.
 
 ### Judge monitors
@@ -656,7 +680,8 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 ```
 
 `files` in `package.json` includes `src` (with `src/topics/*.md`),
-`tern-plugin/` (the Tern plugin the factory installs), `README.md`, `LICENSE`
+`tern-plugin/` (the Tern plugin the factory installs), `vendor/` (the
+libghostty-vt Wasm module the terminal screen loads), `README.md`, `LICENSE`
 and `CHANGELOG.md` (the `omomp.changelog` declaration). Keep required runtime
 files inside that package set.
 

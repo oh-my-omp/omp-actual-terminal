@@ -74,7 +74,7 @@ describe("term:// registration", () => {
 			expect(byId.content).toContain("hello-term-bg_77");
 		} finally {
 			terminalRegistry.resources.delete(key);
-			await screen.release();
+			screen.release();
 		}
 
 		const calls = [];

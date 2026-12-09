@@ -121,7 +121,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 				throw new Error(writeOnlyReadError(host, path));
 			}
 			const key = resolveTerminalKey(host);
-			const projection = await readTerminal(key);
+			const projection = readTerminal(key);
 			const target = parseTerminalTarget(path);
 			const content = sanitizeOutputText(terminalText(projection, target));
 			noteTerminalRead(key);
@@ -133,7 +133,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 			if (!host || path !== "/screen.png") return null;
 			const key = resolveTerminalKey(host);
 			const resource = getTerminalResource(key);
-			const projection = resource.kind === "live" ? await resource.screen.project() : resource.projection;
+			const projection = resource.kind === "live" ? resource.screen.project() : resource.projection;
 			const image = await writeTerminalImage(projection, resource.kind === "live");
 			noteTerminalRead(key);
 			return image;

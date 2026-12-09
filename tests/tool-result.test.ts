@@ -176,9 +176,9 @@ describe("bounded tool results", () => {
 		const screen = new TerminalScreen(20, 5, () => {});
 		t.after(() => screen.release());
 		screen.write(encoder.encode(Array.from({ length: 12 }, (_, i) => String(i + 1)).join("\r\n") + "\r\n"));
-		await screen.observe();
-		assert.equal((await screen.observe()).kind, "unchanged");
-		const projection = await screen.project();
+		screen.observe();
+		assert.equal((screen.observe()).kind, "unchanged");
+		const projection = screen.project();
 		const details = finalizeProcessResult({
 			operation: "bash",
 			wallTimeSec: 0.1,
