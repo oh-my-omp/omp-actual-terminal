@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, createReadStream, createWriteStream, ftruncate, openSync, read as readFd, type Stats, write as writeFd, writev } from "node:fs";
+import { closeSync, constants, createReadStream, createWriteStream, ftruncate, futimesSync, openSync, read as readFd, type Stats, write as writeFd, writev } from "node:fs";
 import { link, lstat, open, readdir, unlink, utimes, type FileHandle } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
@@ -92,7 +92,7 @@ function lineAlignedTail(window: Buffer, hasPreviousByte: boolean): Buffer {
 	if (!hasPreviousByte) return window;
 	if (window[0] === NEWLINE) return window.subarray(1);
 	const cut = window.indexOf(NEWLINE, 1);
-	if (cut >= 0) return window.subarray(cut + 1);
+	if (cut >= 0 && cut + 1 < window.length) return window.subarray(cut + 1);
 	let start = 1;
 	while (start < window.length && (window[start]! & 0xc0) === 0x80) start++;
 	return window.subarray(start);
@@ -736,6 +736,15 @@ export class SessionLog {
 	private close(): void {
 		this.closed = true;
 		this.clearIdleFlush();
+		try {
+			const closedAt = new Date();
+			futimesSync(this.fd, closedAt, closedAt);
+		} finally {
+			this.closeFd();
+		}
+	}
+
+	private closeFd(): void {
 		try {
 			closeSync(this.fd);
 		} finally {

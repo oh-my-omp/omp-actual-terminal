@@ -1026,22 +1026,30 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 - **Logs** live in the temp directory (`/tmp` or `%TEMP%`) as
   `omp-actual-terminal-<omp pid>-<job id>-<random>.log`. A log holds the
   session's readable output, not the raw byte stream: control sequences are
-  stripped, `\r` progress overwrites are folded to their final text, and a
+  stripped, `\r` progress overwrites are folded to their final text (an
+  unterminated line that nothing has overwritten yet is written as it stands
+  after 100 ms without output, and a later overwrite of it starts a new line),
+  and a
   full-screen (alternate-screen) program's redraws are replaced by
   `[alternate screen entered]`, an optional final screen snapshot and
   `[alternate screen left]` (`[alternate screen left at exit]` when the
   process ends inside it). Each log is capped at 8 MiB; past that the file
-  keeps its newest ~4 MiB from a line boundary under a first line
-  `[log truncated: earlier <N> bytes omitted]`. Setting
+  keeps its newest ~4 MiB under a first line
+  `[log truncated: earlier <N> bytes omitted]`, starting at a line boundary,
+  or at a character boundary when the kept part holds no complete earlier
+  line. Setting
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` in omp's environment writes the raw byte
   stream instead, still capped at 8 MiB; inspect raw logs with a
-  non-executing viewer, not `cat`. A log last written more than 24 hours ago
-  is replaced by a standard gzip `<log_path>.gz` with the same modification
-  time, once its writer is provably gone: this process closed it, the omp pid
-  in its name no longer exists, or it was last written before the last boot.
-  Archives older than 7 days are deleted, and when owned logs and archives
-  exceed 256 MiB in total, the oldest archives and the finished logs last
-  written more than 24 hours ago are deleted first. The package deletes only
+  non-executing viewer, not `cat`. A log's modification time is its last
+  write, or the moment its writer closed it when the process exited, so the
+  original path stays readable for 24 hours after the exit. A log whose
+  modification time is 24 hours or more ago is replaced by a standard gzip
+  `<log_path>.gz` with the same modification time, once its writer is provably
+  gone: this process closed it, the omp pid in its name no longer exists, or
+  it was last modified before the last boot. Archives 7 days or older are
+  deleted, and when owned logs and archives exceed 256 MiB in total, the oldest
+  archives and the finished logs modified 24 hours or more ago are deleted
+  first. The package deletes only
   its own `omp-actual-terminal-*.log` and `.log.gz` files, never another
   user's, a symlink, an open log, a live writer's log or a log inside its
   24 hours, so the total can stay above 256 MiB. omp checks when the extension

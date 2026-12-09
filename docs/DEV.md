@@ -303,11 +303,12 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 - **Per-session log files** at `omp-actual-terminal-<pid>-<job id>-*.log` in the
   system temporary directory (`/tmp` or `%TEMP%`) hold the child's readable,
   sanitized output with alternate-screen markers, capped at 8 MiB (newest
-  ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). After 24
-  hours with a provably gone writer they become `*.log.gz` (`gzcat` or `zcat <`
-  on macOS), deleted after 7 days. When owned logs and archives together pass
-  256 MiB, each scan deletes the oldest archives and gone writers' logs older
-  than 24 hours until they fit again; open logs and logs inside their 24-hour
+  ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). A log's
+  mtime is its last write or its close at exit; 24 hours after that, with a
+  provably gone writer, it becomes `*.log.gz` (`gzcat` or `zcat <` on macOS),
+  deleted after 7 days. When owned logs and archives together pass 256 MiB,
+  each scan deletes the oldest archives and gone writers' logs modified 24
+  hours or more ago until they fit again; open logs and logs inside their 24-hour
   window are never deleted, so the total can stay above 256 MiB. Run omp with
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
   raw byte stream (still capped) and inspect it with a non-executing viewer to

@@ -143,19 +143,43 @@ describe("session log cap", () => {
 		}
 	});
 
-	it("starts a newline-free tail at a character boundary", async () => {
-		const path = join(dir, "no-newline.log");
-		const errors: Error[] = [];
-		const log = SessionLog.open(path, (error) => errors.push(error), logOptions(true));
-		const block = encoder.encode("界".repeat(1024 * 1024));
-		for (let count = 0; count < 3; count++) log.write(block);
-		await log.end();
+	it("keeps the end of a finished final line longer than the tail", async () => {
+		for (const raw of [false, true]) {
+			const path = join(dir, `long-final-${raw}.log`);
+			const errors: Error[] = [];
+			const log = SessionLog.open(path, (error) => errors.push(error), logOptions(raw));
+			let head = "";
+			let index = 0;
+			while (head.length < 5 * 1024 * 1024) head += numberedLine(index++);
+			const finalLine = `${"z".repeat(SESSION_LOG_TAIL_BYTES)}\n`;
+			log.write(encoder.encode(head));
+			log.write(encoder.encode(finalLine));
+			await log.end();
 
-		assert.deepEqual(errors, []);
-		const file = await readFile(path, "utf8");
-		const kept = file.slice(file.indexOf("\n") + 1);
-		assert.ok(kept.length > 0);
-		assert.equal(kept.replaceAll("界", ""), "", "only whole characters are kept");
+			assert.deepEqual(errors, []);
+			const file = await readFile(path, "utf8");
+			const firstNewline = file.indexOf("\n");
+			assert.match(file.slice(0, firstNewline), NOTICE_LINE, `raw=${raw}`);
+			const kept = file.slice(firstNewline + 1);
+			assert.equal(kept, finalLine.slice(-SESSION_LOG_TAIL_BYTES), `raw=${raw}: the newest tail bytes of the final line are kept`);
+		}
+	});
+
+	it("starts a newline-free tail at a character boundary", async () => {
+		for (const raw of [false, true]) {
+			const path = join(dir, `no-newline-${raw}.log`);
+			const errors: Error[] = [];
+			const log = SessionLog.open(path, (error) => errors.push(error), logOptions(raw));
+			const block = encoder.encode("界".repeat(1024 * 1024));
+			for (let count = 0; count < 3; count++) log.write(block);
+			await log.end();
+
+			assert.deepEqual(errors, []);
+			const file = await readFile(path, "utf8");
+			const kept = file.slice(file.indexOf("\n") + 1);
+			assert.ok(kept.length > 0, `raw=${raw}`);
+			assert.equal(kept.replaceAll(/[界\n]/g, ""), "", `raw=${raw}: only whole characters are kept`);
+		}
 	});
 
 	it("keeps escape bytes in raw mode and still caps the file", async () => {

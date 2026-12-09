@@ -112,6 +112,26 @@ describe("log archive", () => {
 		assert.equal(await readFile(future, "utf8"), "future");
 	});
 
+	it("starts a log's 24 hours when its writer closes it, also after more than a day of silence", async () => {
+		const name = `omp-actual-terminal-${OTHER}-bg_1-0000000e.log`;
+		const path = join(dir, name);
+		const errors: Error[] = [];
+		const log = SessionLog.open(path, (error) => errors.push(error), { raw: false, visibleScreen: () => undefined });
+		log.write(Buffer.from("before a long silence\n"));
+		while (log.backlogBytes > 0) await new Promise((resolve) => setImmediate(resolve));
+		const silentSince = Date.now() - 2 * DAY;
+		await utimes(path, new Date(silentSince), new Date(silentSince));
+		await log.end();
+		const pressure = await writeSparse(`omp-actual-terminal-${OTHER}-bg_2-0000000f.log.gz`, MAX_LOG_DIR_BYTES, Date.now() - 3 * DAY);
+
+		const results = await archiveLogs(dir, policy({ now: Date.now(), bootTime: silentSince - DAY }));
+
+		assert.deepEqual(errors, []);
+		assert.equal(outcomes(results)[name], "recent");
+		assert.equal(await readFile(path, "utf8"), "before a long silence\n");
+		assert.equal(await exists(pressure), false, "the quota was over and removed the old archive instead");
+	});
+
 	it("keeps this process's open logs and archives its closed ones", async () => {
 		const old = NOW - 3 * DAY;
 		const open = await writeLog(`omp-actual-terminal-${SELF}-bg_1-0000000a.log`, "open", old);
