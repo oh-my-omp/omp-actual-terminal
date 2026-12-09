@@ -70,6 +70,7 @@ const JOB_ID_DESCRIPTION = "Job id (named from the command, e.g. `npm-test`) fro
 const EARLY_EXIT_GRACE_PERIOD_MS = 150;
 const SHUTDOWN_TERM_GRACE_MS = 1000;
 const SHUTDOWN_KILL_GRACE_MS = 500;
+const SHUTDOWN_LOG_CLOSE_GRACE_MS = 500;
 const MAX_SESSIONS = 64;
 const WARNING_SESSIONS = 60;
 const LRU_PROTECTED_COUNT = 8;
@@ -1053,6 +1054,12 @@ async function endRuntime(ctx: ExtensionCtx, opts: { notifyShutdown?: boolean } 
 		for (const s of survivors) s.kill("SIGKILL");
 		await Promise.all(survivors.map((s) => waitForExitOrDeadline({ exited: s.exited, durationMs: SHUTDOWN_KILL_GRACE_MS })));
 	}
+	const logsClosed = new AbortController();
+	await Promise.race([
+		Promise.all(drained.filter((s) => s.hasExited).map((s) => s.outputClosed.closed())),
+		sleep(SHUTDOWN_LOG_CLOSE_GRACE_MS, logsClosed.signal),
+	]);
+	logsClosed.abort();
 	if (notifyShutdown && drained.length && ctx.ui) {
 		const leftover = drained.filter((s) => !s.hasExited).length;
 		ctx.ui.notify(

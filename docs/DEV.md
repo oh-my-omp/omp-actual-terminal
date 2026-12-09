@@ -304,7 +304,8 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
   system temporary directory (`/tmp` or `%TEMP%`) hold the child's readable,
   sanitized output with alternate-screen markers, capped at 8 MiB (newest
   ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). A log's
-  mtime is its last write or its close at exit; 24 hours after that, with a
+  mtime is its last write or its close at exit (shutdown waits for that close);
+  24 hours after that, with a
   provably gone writer, it becomes `*.log.gz` (`gzcat` or `zcat <` on macOS),
   deleted after 7 days. When owned logs and archives together pass 256 MiB,
   each scan deletes the oldest archives and gone writers' logs modified 24

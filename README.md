@@ -1041,8 +1041,9 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` in omp's environment writes the raw byte
   stream instead, still capped at 8 MiB; inspect raw logs with a
   non-executing viewer, not `cat`. A log's modification time is its last
-  write, or the moment its writer closed it when the process exited, so the
-  original path stays readable for 24 hours after the exit. A log whose
+  write until the terminal's process exits, including when omp quits and ends
+  it; the log is then closed and stamped with that moment, so the original path
+  stays readable for 24 hours after the exit. A log whose
   modification time is 24 hours or more ago is replaced by a standard gzip
   `<log_path>.gz` with the same modification time, once its writer is provably
   gone: this process closed it, the omp pid in its name no longer exists, or
