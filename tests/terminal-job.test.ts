@@ -75,6 +75,12 @@ async function start(h: Harness, command: string): Promise<string> {
 	return id;
 }
 
+async function progressWhen(h: Harness, id: string, ready: (text: string) => boolean): Promise<string> {
+	const deadline = Date.now() + 8000;
+	while (Date.now() < deadline && !ready(h.jobs.getJob(id)?.progressText ?? "")) await delay(25);
+	return h.jobs.getJob(id)?.progressText ?? "";
+}
+
 describe("terminals as omp jobs", () => {
 	it("registers each terminal as an acknowledged job of the root agent under its title", async () => {
 		const h = await makeHarness();
@@ -133,6 +139,7 @@ describe("terminals as omp jobs", () => {
 				pids: () => [],
 				cancelled: () => { reentered++; },
 				screen: () => undefined,
+				status: () => [],
 			},
 		);
 		job.cancel();
@@ -166,6 +173,44 @@ describe("terminals as omp jobs", () => {
 		assert.equal(h.jobs.getJob(ok)?.progressText, "done here\n\nreturned normally");
 		assert.match(h.jobs.getJob(bad)?.errorText ?? "", /^started\nbroke here\n\nreturned abnormally \(/);
 		assert.equal(h.jobs.getJob(bad)?.progressText, h.jobs.getJob(bad)?.errorText);
+	});
+
+	it("shows the protocol status, progress and cwd ahead of the screen, and a prompt start drops the transient ones", async () => {
+		const h = await makeHarness();
+		const id = await start(
+			h,
+			"stty -echo; printf 'screen line\\n'; read a; printf '\\033]7501;state=working:id=build:app=make\\007\\033]9;4;1;42\\007\\033]7;file:///tmp/work\\007'; read b; printf '\\033]133;A\\007'; sleep 30",
+		);
+		assert.equal(await progressWhen(h, id, (text) => text === "screen line"), "screen line");
+		await h.call("write_stdin", { job_id: id, chars: "a\n" });
+		assert.equal(
+			await progressWhen(h, id, (text) => text.includes("cwd: /tmp/work")),
+			"status: make working [id=build]\nprogress: 42%\ncwd: /tmp/work\n\nscreen line",
+		);
+		await h.call("write_stdin", { job_id: id, chars: "b\n" });
+		assert.equal(await progressWhen(h, id, (text) => !text.includes("status:")), "cwd: /tmp/work\n\nscreen line");
+	});
+
+	it("refreshes the progress when only the protocol state changes", async () => {
+		const h = await makeHarness();
+		const id = await start(
+			h,
+			"stty -echo; printf 'screen line\\n'; read a; printf '\\033]7501;state=working:id=build:app=make\\007'; read b; printf '\\033]9;4;1;42\\007'; sleep 30",
+		);
+		assert.equal(await progressWhen(h, id, (text) => text === "screen line"), "screen line");
+		await h.call("write_stdin", { job_id: id, chars: "a\n" });
+		const withStatus = await progressWhen(h, id, (text) => text !== "screen line");
+		assert.equal(withStatus, "status: make working [id=build]\n\nscreen line");
+		await h.call("write_stdin", { job_id: id, chars: "b\n" });
+		assert.equal(await progressWhen(h, id, (text) => text !== withStatus), "status: make working [id=build]\nprogress: 42%\n\nscreen line");
+	});
+
+	it("settles with the program's final status ahead of the screen and how it returned", async () => {
+		const h = await makeHarness();
+		const id = await start(h, "sleep 0.4; printf 'finished\\n'; printf '\\033]7501;state=done:app=claude\\007'; exit 0");
+		assert.equal(await statusOf(h.jobs, id, "completed"), "completed");
+		assert.equal(h.jobs.getJob(id)?.resultText, "status: claude done\n\nfinished\n\nreturned normally");
+		assert.equal(h.jobs.getJob(id)?.progressText, h.jobs.getJob(id)?.resultText);
 	});
 
 	it("gives the write card the same failed or done as the terminal's job for one return", async () => {
@@ -230,6 +275,7 @@ describe("terminals as omp jobs", () => {
 					pids: () => [],
 					cancelled: () => {},
 					screen: () => undefined,
+					status: () => [],
 				},
 			);
 			job.returned({ exitCode: 0, signal: null }, null);

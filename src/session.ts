@@ -3,7 +3,9 @@ import { join } from "node:path";
 
 import { SessionLog, sessionLogName } from "./log-archive.ts";
 import { detachTerminalReader, discardLiveTerminal, freezeTerminal, readTerminal, registerTerminal } from "./terminal-resource.ts";
-import { detectInputPrompt, inputWaitNotice, type InputWaitAlert } from "./input-wait.ts";
+import { detectInputPrompt, inputWaitNotice } from "./input-wait.ts";
+import type { NoticeAlert } from "./terminal-notice.ts";
+import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
 import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monitor-subscription.ts";
 import { type CollectResult, type FinalScreenOutput, NO_OUTPUT, type NoOutput } from "./collect.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
@@ -23,11 +25,12 @@ export interface SessionSpawnOptions {
 	title: string;
 	appearance?: () => TerminalAppearance;
 	inputWait?: InputWaitOptions;
+	onProtocolAlert?: (alert: NoticeAlert) => void;
 }
 
 export interface InputWaitOptions {
 	readonly quietMs: number;
-	readonly onAlert: (alert: InputWaitAlert) => void;
+	readonly onAlert: (alert: NoticeAlert) => void;
 }
 
 interface ScreenFeed {
@@ -82,6 +85,7 @@ export class ExecSession {
 	};
 	private readonly exitListeners = new Set<(session: ExecSession) => void>();
 	private readonly readListeners = new Set<() => void>();
+	private readonly protocol: TerminalProtocolState;
 	private lastUsedAt: number;
 	private child!: SpawnedChild;
 
@@ -98,6 +102,18 @@ export class ExecSession {
 		this.pid = undefined; // set in `start`
 		this.logPath = join(tmpdir(), sessionLogName(id));
 		this.size = { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
+		this.protocol = new TerminalProtocolState({
+			attached: () => this.attachments > 0,
+			onWake: (body, current) => {
+				opts.onProtocolAlert?.({
+					notice: {
+						identity: { jobId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
+						body,
+					},
+					current,
+				});
+			},
+		});
 	}
 
 	static spawn(id: string, opts: SessionSpawnOptions): ExecSession {
@@ -160,6 +176,7 @@ export class ExecSession {
 			for (const listener of self.readListeners) listener();
 		});
 		self.terminalKey = key;
+		screen.onProtocolEvent((event) => self.protocol.apply(event));
 		self.terminalFinalized = self.outputClosed.closed().then(() => freezeTerminal(key));
 		if (opts.inputWait) self.watchInputWait(screen, opts.inputWait);
 
@@ -180,6 +197,7 @@ export class ExecSession {
 		});
 
 		self.child.onExit((exitCode, signal, failureMessage) => {
+			self.protocol.exited();
 			self.state = {
 				hasExited: true,
 				exitCode,
@@ -224,7 +242,7 @@ export class ExecSession {
 		let alerted: string | undefined;
 		const evaluate = () => {
 			quiet = undefined;
-			if (this.hasExited || this.screen !== screen || this.attachments > 0) return;
+			if (this.hasExited || this.screen !== screen || this.attachments > 0 || this.protocol.blocked()) return;
 			const probe = screen.inputProbe();
 			if (!probe || probe.presented) return;
 			const prompt = detectInputPrompt(probe);
@@ -323,6 +341,10 @@ export class ExecSession {
 		return this.screen?.parsedRevision();
 	}
 
+	protocolSummary(): ProtocolSummary {
+		return this.protocol.summary();
+	}
+
 	onScreenChange(listener: () => void): () => void {
 		return this.screen?.onChange(listener) ?? (() => {});
 	}
@@ -376,8 +398,16 @@ export class ExecSession {
 		return "accepted";
 	}
 
-	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
+	attach(): () => void {
 		this.attachments++;
+		return () => {
+			this.attachments--;
+			this.protocol.detached();
+		};
+	}
+
+	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
+		const detach = this.attach();
 		try {
 			await waitForExitOrDeadline({
 				exited: this.exited,
@@ -390,7 +420,7 @@ export class ExecSession {
 			opts.beforeObserve?.();
 			return { kind: "screen", observation: screen.observe(), terminalUrl: this.terminalUrl };
 		} finally {
-			this.attachments--;
+			detach();
 		}
 	}
 

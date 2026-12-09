@@ -2,8 +2,8 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { detectInputPrompt, inputWaitNotice, type InputPrompt, type InputWaitAlert } from "../src/input-wait.ts";
-import { buildNoticeMessage, NoticeDispatcher, type NoticeMessage } from "../src/terminal-notice.ts";
+import { detectInputPrompt, inputWaitNotice, type InputPrompt } from "../src/input-wait.ts";
+import { buildNoticeMessage, NoticeDispatcher, type NoticeAlert, type NoticeMessage } from "../src/terminal-notice.ts";
 import { CompletionCoordinator } from "../src/completion.ts";
 import { ExecSession } from "../src/session.ts";
 import { TerminalScreen } from "../src/terminal-screen.ts";
@@ -90,7 +90,7 @@ const PROMPTER = [
 	"process.stdin.on('data', () => setTimeout(() => process.stdout.write('\\r\\nNext? [y/N] '), 50));",
 ].join("");
 
-function prompter(id: string, alerts: InputWaitAlert[]): ExecSession {
+function prompter(id: string, alerts: NoticeAlert[]): ExecSession {
 	return ExecSession.spawn(id, { title: "Test terminal", shell: "node", command: [process.execPath, "-e", PROMPTER],
 		cwd: process.cwd(), env: { ...process.env },
 		inputWait: { quietMs: 150, onAlert: (alert) => alerts.push(alert) }, });
@@ -104,7 +104,7 @@ async function close(session: ExecSession): Promise<void> {
 
 describe("session input-wait alerts", () => {
 	it("alerts once for an unseen prompt, again for a new prompt, and goes stale once a result shows it", async (t) => {
-		const alerts: InputWaitAlert[] = [];
+		const alerts: NoticeAlert[] = [];
 		const session = prompter("bg_9201", alerts);
 		t.after(() => close(session));
 		await delay(600);
@@ -130,7 +130,7 @@ describe("session input-wait alerts", () => {
 	});
 
 	it("stays silent when the attached tool result shows the prompt", async (t) => {
-		const alerts: InputWaitAlert[] = [];
+		const alerts: NoticeAlert[] = [];
 		const session = prompter("bg_9202", alerts);
 		t.after(() => close(session));
 		const result = await session.collect({ deadlineMs: Date.now() + 500 });
@@ -140,12 +140,45 @@ describe("session input-wait alerts", () => {
 		assert.equal(alerts.length, 0);
 	});
 
+	it("leaves a prompt to the blocked status that announced it, and alerts again once the status is cleared", async (t) => {
+		const inputAlerts: NoticeAlert[] = [];
+		const protocolAlerts: NoticeAlert[] = [];
+		const program = [
+			"process.stdin.setRawMode(true);",
+			"process.stdout.write('\\x1b]7501;state=blocked:kind=question:app=claude\\x07Continue? [Y/n] ');",
+			"process.stdin.on('data', () => process.stdout.write('\\x1b]7501;state=clear\\x07\\r\\nOverwrite? [Y/n] '));",
+		].join("");
+		const session = ExecSession.spawn("bg_9204", { title: "Test terminal", shell: "node", command: [process.execPath, "-e", program],
+			cwd: process.cwd(), env: { ...process.env },
+			inputWait: { quietMs: 150, onAlert: (alert) => inputAlerts.push(alert) },
+			onProtocolAlert: (alert) => protocolAlerts.push(alert), });
+		t.after(() => close(session));
+		await delay(800);
+		assert.equal(inputAlerts.length, 0, "the blocked status owns the screen");
+		assert.deepEqual(protocolAlerts.map(({ notice }) => notice.body.kind), ["program_status"]);
+		const [status] = protocolAlerts;
+		assert.ok(status!.notice.body.kind === "program_status");
+		assert.equal(status!.notice.body.state, "blocked");
+		assert.equal(status!.notice.body.statusKind, "question");
+		assert.equal(status!.notice.body.app, "claude");
+		assert.deepEqual(session.protocolSummary().statuses.map(({ app, state, statusKind }) => ({ app, state, statusKind })),
+			[{ app: "claude", state: "blocked", statusKind: "question" }]);
+
+		session.write(encoder.encode("y"));
+		await delay(800);
+		assert.deepEqual(session.protocolSummary().statuses, []);
+		assert.equal(inputAlerts.length, 1, "once cleared, the heuristic alerts for the new prompt");
+		assert.ok(inputAlerts[0]!.notice.body.kind === "input_wait");
+		assert.deepEqual(inputAlerts[0]!.notice.body.lines.at(-1), "Overwrite? [Y/n]");
+		assert.equal(protocolAlerts.length, 1, "no second protocol alert for the same program");
+	});
+
 	it("alerts through the coordinator while a non-matching monitor watches the same session", async (t) => {
 		const delivered: NoticeMessage[] = [];
 		const coordinator = new CompletionCoordinator({ notices: new NoticeDispatcher({ send: (message) => { delivered.push(message); }, debounceMs: 5 }) });
 		const session = ExecSession.spawn("bg_9203", { title: "Test terminal", shell: "node", command: [process.execPath, "-e", PROMPTER],
 			cwd: process.cwd(), env: { ...process.env },
-			inputWait: { quietMs: 150, onAlert: (alert) => coordinator.alertInputWait(alert) }, });
+			inputWait: { quietMs: 150, onAlert: (alert) => coordinator.alertNotice(alert) }, });
 		t.after(async () => { coordinator.shutdown(); await close(session); });
 		await coordinator.startMonitor(session, { condition: "NEVER_PRINTED" });
 		await delay(600);
@@ -176,7 +209,7 @@ describe("input-wait delivery", () => {
 			terminalUrl: `term://bg_${id}`, logPath: "/tmp/x.log",
 		});
 		let current = true;
-		coordinator.alertInputWait({ notice: notice(1), current: () => true });
+		coordinator.alertNotice({ notice: notice(1), current: () => true });
 		coordinator.flushPending();
 		assert.equal(errors.length, 1);
 		coordinator.flushPending();
@@ -187,7 +220,7 @@ describe("input-wait delivery", () => {
 		assert.equal(sent.length, 1, "a delivered alert is not sent again");
 
 		fail = true;
-		coordinator.alertInputWait({ notice: notice(2), current: () => current });
+		coordinator.alertNotice({ notice: notice(2), current: () => current });
 		coordinator.flushPending();
 		assert.equal(errors.length, 2);
 		current = false;

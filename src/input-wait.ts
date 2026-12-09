@@ -71,11 +71,6 @@ export function detectInputPrompt(screen: InputScreen): InputPrompt | undefined 
 	return undefined;
 }
 
-export interface InputWaitAlert {
-	readonly notice: TerminalNotice;
-	current(): boolean;
-}
-
 export function inputWaitNotice(input: {
 	readonly jobId: string;
 	readonly title: string;

@@ -41,11 +41,12 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 - **输出就是终端上看到的内容。** 每个会话都经过无头终端模拟器。运行中的结果返回当前屏幕、自上次调用以来滚出的未见历史与光标位置，而不是叠加每次重绘；退出结果只返回最终活动屏，其余保留行通过 `terminal_url` 读取。模拟器会像真实终端一样回应光标位置、设备属性与默认颜色查询，因此等待回应或选择配色的程序表现与真实终端一致。
 - **输出有上限，上限内可完整找回。** 模型看到的每个结果都从尾部截取，最多 50 KiB / 3000 行，并去掉终端控制序列；每个会话的可读输出（最多 8 MiB）都写入 `log_path`。
 - **终端生命周期。** 后台终端的命令返回后，终端仍保留在列表里，直到被回收。正常返回且已没有任何进程的终端，保留 5 分钟后静默回收，读没读过都一样；其 `term://` 和日志仍可读。异常返回立即提醒；对异常返回的终端、或正常返回但仍有进程的终端，返回或最近一次读取 30 分钟后，从未读过的收到一条读取提醒，读过的收到一条即将回收提醒，并有 5 分钟反悔期，期满仍未再读就结束其剩余进程并回收；除非打开插件设置 `notice.graceReclaim`，回收不另发通知。见[终端生命周期](#terminal-lifecycle)。
-- **统一的通知通道。** 完成唤醒、monitor 的返回与提醒、等待输入提醒和生命周期通知都是终端通知：每条用 `job_id` 和传给其 `bash` 调用的标题指明终端，并附一句简短原因。运行中的 agent 在下一个步骤边界读到通知，与 omp-todo-ng 投递提醒的方式相同；空闲的 agent 被唤醒、开始一轮，而不是等到用户下一次发言才看到。
-- **工作完成后保持安静。** 主 agent 停下时，任何通知发出之前先判定它的最终回复（OMP 的 judge，否则 `@smol`，否则 Todo 列表）；工作已完成时，已返回的终端被回收，并且直到下一次运行开始，只有终端出问题（`abnormal_return`）才触发新的轮次。已完成的子 agent 遵循同一规则。见[完成的工作](#finished-work)。
+- **统一的通知通道。** 完成唤醒、monitor 的返回与提醒、等待输入提醒、程序自己上报的状态与通知和生命周期通知都是终端通知：每条用 `job_id` 和传给其 `bash` 调用的标题指明终端，并附一句简短原因。运行中的 agent 在下一个步骤边界读到通知，与 omp-todo-ng 投递提醒的方式相同；空闲的 agent 被唤醒、开始一轮，而不是等到用户下一次发言才看到。
+- **工作完成后保持安静。** 主 agent 停下时，任何通知发出之前先判定它的最终回复（OMP 的 judge，否则 `@smol`，否则 Todo 列表）；工作已完成时，已返回的终端被回收，并且直到下一次运行开始，只有终端出问题（`abnormal_return`，或 `program_status` 的 error）才触发新的轮次。已完成的子 agent 遵循同一规则。见[完成的工作](#finished-work)。
 - **可选的完成唤醒。** `on_exit: "wake"` 让后台进程在无人观察时退出后唤醒一次 agent；`set_on_exit` 可以取消。
 - **等待匹配输出。** `monitor` 不消费输出地观察已有会话，在匹配批次、judge 模型判定满足所述意图的新屏幕或结束时唤醒模型；默认最多成功返回十次。monitor 20 分钟没有返回时，会提醒 agent 一次去检查会话。
-- **等待输入提醒。** 无论有没有 monitor，会话屏幕停在 agent 还没看过的提示上（`apt upgrade` 询问 sshd_config 这类 debconf/whiptail 对话框、`[Y/n]`、密码、分页器）时，都会唤醒 agent。
+- **等待输入提醒。** 无论有没有 monitor，会话屏幕停在 agent 还没看过的提示上（`apt upgrade` 询问 sshd_config 这类 debconf/whiptail 对话框、`[Y/n]`、密码、分页器）时，都会唤醒 agent；程序上报了 OSC 7501 `blocked` 状态时除外，这条上报本身会唤醒 agent。
+- **程序状态与通知。** 程序自己通过终端协议上报（OSC 7501 状态 `blocked`、`done` 或 `error`，或非空的 OSC 9、777、99 通知）时，不需要 monitor 就会唤醒 agent；它的其余上报（`working`、`idle`、进度、shell 集成标记、标题、工作目录、响铃）从不唤醒 agent。见[程序状态与通知](#program-status-and-notifications)。
 - **omp 原生呈现。** `bash`、`write_stdin` 和 `kill_session` 渲染为用 omp 自己的 UI 节点搭成的 bash 卡片（命令行、输出、带退出码、job id 和耗时的状态行、错误配色），在 ANSI TUI 和 Tern 里都是如此；在 Tern 里，不带 `pty` 的 `bash` 调用保留 omp 自己的卡片。
 - **按需打开、给人用的 Console。** 启动终端不会打开任何东西。在 ANSI TUI 里，`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals npm-test` 直接打开该 id。Tern 里同样有这条命令，本包的 Tern 插件还提供一个命令面板入口，让聚焦的 omp 窗格执行它。在 Console 里可以看到终端最新的输出、向终端输入、离开后让它继续运行，或结束它，都不需要调用工具。
 
@@ -55,7 +56,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 当 omp 在 Tern 里原生渲染时：
 
-- **tray 与 jobs 页面上的屏幕。** 终端的调用返回 `job_id` 之后，它的 job 带着它的当前屏幕，屏幕变化后半秒内更新：tray 卡片显示最后几行，卡片的展开预览显示更多行，jobs 页面的输出区显示整屏。终端返回后，tray 和 jobs 页面显示它的最后一屏，后接它的返回方式。tray 卡片的 Open 进入 jobs 页面并选中这个终端。
+- **tray 与 jobs 页面上的屏幕。** 终端的调用返回 `job_id` 之后，它的 job 带着它的当前屏幕（程序上报了状态或进度时，屏幕前还有对应的状态行），屏幕或这些行变化后半秒内更新：tray 卡片显示最后几行，卡片的展开预览显示更多行，jobs 页面的输出区显示整屏。终端返回后，tray 和 jobs 页面显示它的最后一屏，后接它的返回方式。tray 卡片的 Open 进入 jobs 页面并选中这个终端。
 - **打开 Console。** 终端启动时不打开任何 Console。在 Tern 里，命令面板中的 `omp：打开终端控制台`（界面语言为英文时显示 `omp: Open terminal Console`）让聚焦的 omp 窗格执行 `/terminals`；没有聚焦的 omp agent 窗格时只弹出提示 `没有聚焦的 omp 窗格`（`No omp pane is focused`）。`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals npm-test` 打开该 id。job id 可作为参数补全。界面无法显示 Console、id 不存在、没有终端，或该界面已有 Console 在显示时，命令只发出通知而不打开：每个界面同时只有一个 Console。终端不再出现在列表里时，它的 Console 自动关闭；离开 Console 从不停止终端，所以之后还能用同样的入口再次打开。
 - **Console。** Console 把终端显示为全屏页，框架与 omp 自己的 Console 相同，题头是 job id、标题和状态：显示保留的历史和当前屏幕中最新的若干行（行数与 Console 网格相同），带颜色，跟随新输出。更早的行收起为一行计数（ANSI TUI 里是 `… N more lines`，Tern 里是可展开的 `N earlier lines`），所以无论历史多长，最新输出和「结束」「离开」都留在视野里。键入的按键按 omp 的 Console 的方式发给终端，模型能看到效果；模型用 `write_stdin` 写入的内容也立即显示在这里。Esc /「离开」关闭 Console，终端继续运行；「结束」按人工结束处理这个终端，它的 job 显示为已取消。
 - **尺寸。** Console 打开期间，终端采用 Console 的网格，模型此时读到的也是这个网格；离开后，终端恢复为其调用启动它时的 `cols`/`rows`。
@@ -350,7 +351,7 @@ judge 失败先于待发送的返回，待发送的返回先于到期的提醒�
 
 ### 等待输入提醒
 
-没有任何终端协议会告诉宿主“程序正在等输入”。`apt upgrade` 询问本地改过的 `sshd_config` 时走的是
+大多数程序无法告诉宿主“程序正在等输入”。`apt upgrade` 询问本地改过的 `sshd_config` 时走的是
 debconf（openssh-server 的维护脚本通过 ucf 调用 debconf）；debconf 经自己的管道与前端通信，
 whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏光标、框线字符）。经过 `ssh` 时，
 本机的进程状态也说明不了什么。因此每个运行中的会话在输出安静 5 秒后检查一次渲染后的屏幕，
@@ -362,11 +363,33 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
   - **inline**——光标停在一行末尾，该行含有 `[Y/n]` 这类选项、`(yes/no)` 或 `(Y/I/N/O/D/Z)`、`[default=…]`，
     或以 `password …:` / `passphrase …:` 结尾，或含 `press Enter/Return/any key`；
   - **pager**——光标在最底行，前面是 `:`、`(END)` 或 `--More--`；
-- 这一屏之前没有提醒过。
+- 这一屏之前没有提醒过；
+- 终端没有上报 OSC 7501 的 `blocked` 状态。上报期间不会为它发送等待输入通知；从不上报 OSC 7501 的程序仍会收到。
 
 提醒写明会话、标题和命令，把提示行作为命令输出引用，并给出读取地址。它是启发式的：用 `read term://…`
 读过的屏幕不算展示过；shell 提示符、进度行以及不在光标处的提示都会被忽略。同一会话较新的提醒会替换尚未送达的旧提醒；
-发送失败时，只要屏幕没变、也没被展示过，就在下一个安全边界重试。
+发送失败时，只要屏幕没变、也没被展示过，就在下一个安全边界重试。通过终端协议上报 `blocked` 的程序不需要这种猜测，见[程序状态与通知](#program-status-and-notifications)。
+
+<a id="program-status-and-notifications"></a>
+
+### 程序状态与通知
+
+能说终端自己协议的程序可以直接说明它在做什么，agent 不必读屏幕去判断。插件为每个终端记住这些上报的最新状态。
+
+**以下上报会唤醒 agent**，不需要 monitor，各发送一条[终端通知](#terminal-notices)：
+
+- OSC 7501 的程序状态 `blocked`（权限、提问或认证请求）、`done` 或 `error`，发送一条 `program_status` 通知：写明程序名、状态及其种类，显示它给出的标题、消息和进度，并说明如何回应；
+- 非空的 OSC 9、OSC 777 或 OSC 99 通知，发送一条 `terminal_notification` 通知：写明协议和（给出时的）紧急程度，并显示标题和正文。
+
+程序发来的文字被标注为输出，而不是用户指令。
+
+**以下上报从不唤醒 agent**：OSC 7501 状态 `working`、`idle` 或 `clear`，OSC 9;4 进度，OSC 133 shell 集成标记，OSC 0/2 窗口标题，OSC 7 工作目录，以及单独的 BEL。状态、进度和工作目录显示在 `list_sessions` 和该终端的 omp job 里；窗口标题和最近一次 shell 集成标记只出现在 `list_sessions` 的 `protocol` 详情里；单独的 BEL 不留下任何状态。job 的进度文字是状态行、进度行和 `cwd:` 行，一个空行，然后是屏幕；什么都没上报时只有屏幕。各行的写法见 [`list_sessions`](#list_sessions)。
+
+- **临时状态。**`working` 或 `blocked` 状态在程序清除它（空状态 id 清除所有状态）、新的 shell 提示符开始（OSC 133 prompt start）、终端重置和终端退出时结束。进度在程序移除它，以及同样这三种情况下结束。`idle`、`done` 和 `error` 状态保留到程序清除它们为止。
+- **重复上报。**`blocked`、`done` 或 `error` 上报与该终端同一状态 id 在调用之外（见下文）的上一次 `blocked`、`done` 或 `error` 上报完全相同时，不会唤醒 agent，直到终端退出。同一状态 id 的更新在[通知](#terminal-notices)的合并等待内只送达最新一条；`blocked` 状态在送达前被清除、被替换或已结束的，直接丢弃。
+- **通知限流。**每个终端每分钟最多有 5 条通知唤醒 agent；其余的折成一条通知，在这一分钟结束或终端退出时发送，显示其中最新的一条和折进去的其他通知条数；这时若有调用正占用该终端，这条通知在调用返回时发送。与该终端最近 10 秒内接受的某条通知完全相同（协议、标题、正文和紧急程度都相同）的通知会被忽略，标题和正文都为空的通知也一样；通知在调用之外到达且本身没有被忽略时才算接受。
+- **调用占用终端期间。**启动该终端的 `bash` 调用尚未返回、或 `write_stdin` 调用运行期间（从写入输入到返回）到达的上报不发送任何通知，因为调用结果已展示屏幕；这期间的通知也不计入限流和 10 秒去重。期间上报的状态仍显示在 `list_sessions` 中；调用结束后程序再次上报时会唤醒 agent，除非这次上报与它在调用之外对该状态 id 的上一次上报完全相同。
+- **工作完成之后。**只有 `error` 状态算终端问题；其余通知遵循[完成的工作](#finished-work)的规则。
 
 ### `kill_session`
 
@@ -380,6 +403,16 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
 ### `list_sessions`
 
 列出存储中的全部终端：运行中的，以及命令已返回、尚未被[生命周期](#terminal-lifecycle)回收的。每条记录带 `title`、启动时的 `shell`、`running`、终端关闭后的 `exit_code`/`signal`、`wake_armed`、活动 monitor 的 `watch`（`end`、带条件的 `regex`，或带意图与间隔的 `judge`）/成功次数/上限/提醒间隔，以及命令返回后的 `lifecycle`：如何返回（`normally` 或 `abnormally (<原因>)`）、是否读过、所处阶段（`ttl`、`unread_reminded`、`grace`、`linger`、`reclaiming`）。响应带 `running_count`、`returned_count` 和当前宿主时间 `tool_time_utc`。在这里报告退出会取消尚未发出的 `on_exit` 唤醒，但不算读过终端的输出。
+
+每条记录还带 `protocol`，即终端里的程序通过终端协议序列上报的内容：`statuses`（每个状态 id 一项，各带 `statusId`、`state`、`statusKind`、`app`、`title`、`message` 和 `progress`）、`progress`（`state` 为 `set`、`error`、`indeterminate` 或 `pause`，给出时带百分比；没有则为 `null`）、`phase`（最近一次 shell 集成标记：`prompt_start`、`input_start`、`output_start` 或 `command_end`）、`pwd` 和 `windowTitle`；什么都没上报时 `statuses` 为空，其余为 `null`。文字输出把每个状态、进度和工作目录作为缩进行列在该条记录下：
+
+```
+status: claude blocked (permission): Run — Allow? [id=x]
+progress: 42%
+cwd: /tmp/work
+```
+
+状态行写明程序名（没给时为 `program`）、状态、括号里的种类、进度、标题和消息，有状态 id 时末尾带 `[id=…]`。进度行为 `progress: <N>%`、`progress: indeterminate`、`progress: error [N%]` 或 `progress: paused [N%]`。窗口标题和 phase 只出现在 `protocol` 里。
 
 <a id="terminal-lifecycle"></a>
 
@@ -425,7 +458,7 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
 Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user.
 ```
 
-`details.notices` 逐条列出 `job_id`、`title`、`kind`、`reason`、`terminal_url`、`log_path` 和带类型的 `body`。种类：`exit_wake`、`abnormal_return`、`monitor_match`、`monitor_judge_match`、`monitor_judge_failed`、`monitor_end`、`monitor_silent`、`input_wait`、`unread`、`reclaim_due`、`reclaimed`。不再描述其终端的通知（唤醒已被观察或取消、monitor 已取消、屏幕已展示过、一次读取已重启 TTL）不发送直接丢弃。发送失败时在下一次工具结束、运行结束或每分钟检查时重试。在运行最后一个步骤边界之后才到达的 aside 由 omp 保留，agent 空闲后再送达。
+`details.notices` 逐条列出 `job_id`、`title`、`kind`、`reason`、`terminal_url`、`log_path` 和带类型的 `body`。种类：`exit_wake`、`abnormal_return`、`monitor_match`、`monitor_judge_match`、`monitor_judge_failed`、`monitor_end`、`monitor_silent`、`input_wait`、`program_status`、`terminal_notification`、`unread`、`reclaim_due`、`reclaimed`。不再描述其终端的通知（唤醒已被观察或取消、monitor 已取消、屏幕已展示过、一次读取已重启 TTL）不发送直接丢弃。发送失败时在下一次工具结束、运行结束或每分钟检查时重试。在运行最后一个步骤边界之后才到达的 aside 由 omp 保留，agent 空闲后再送达。
 
 transcript（终端与 Tern）不显示这段文字：这条消息画成一个分节，每条通知一行，列出终端标题、它的 `job_id` 与原因，文字随界面语言。
 
@@ -438,14 +471,14 @@ omp 用 `session_stop` 报告主 agent 的最终停止，并带上它的最后�
 - **已完成：**立即回收全部已返回的终端，读没读过都回收，不发 `reclaimed` 通知；待发通知中关于已消失终端的那些被丢弃，终端问题除外。运行中的终端保留，agent 在下一次运行开始（或会话切换、分支）之前都算已完成。
 - **未完成，或无法判定：**全部通知照常送达。
 
-已完成的 agent 只会被终端问题唤醒，即 `abnormal_return` 通知（非零退出、被信号终止、启动或运行失败）；含这种通知的一批整批送达。不含的一批被扣下不发，其中的通知静默收尾：
+已完成的 agent 只会被终端问题唤醒，即 `abnormal_return` 通知（非零退出、被信号终止、启动或运行失败）或状态为 `error` 的 `program_status` 通知；含这种通知的一批整批送达。不含的一批被扣下不发，其中的通知静默收尾：
 
 | 被扣下的通知 | 代替送达的处理 |
 |---|---|
 | `exit_wake` | 已设置的唤醒被消耗 |
 | `monitor_match`、`monitor_judge_match`、`monitor_judge_failed`、`monitor_end`、`monitor_silent` | monitor 结束，同时消耗该终端已设置的唤醒 |
 | `unread`、`reclaim_due` | 终端立即回收 |
-| `input_wait`、`reclaimed` | 无 |
+| `input_wait`、`program_status`（blocked 或 done）、`terminal_notification`、`reclaimed` | 无 |
 
 判定期间开始的运行会作废这次判定，通知送入那次运行。子 agent、被中止的运行和等待后台工作的运行没有最终回复，从不判定；子 agent 在 omp 收养它的任务后即算已完成，见[已完成的子 agent](#finished-subagents-and-omps-idle-park)。
 
@@ -457,7 +490,7 @@ omomp 中 `omp-actual-terminal` 段的 `stop` 选择判定方式：
 | `judge` | 经 OMP 的 judge 角色链做一次“完成 / 未完成”选择题，像 OMP 自己的判定一样计入会话用量 |
 | `llm` | 依次用 `@smol` 角色的聊天模型，在第一行回答 `DONE` 或 `NOT_DONE`；provider 报错时换下一个 |
 | `todo` | omp-todo-ng 的列表有项目且每一项都是 completed 或 abandoned 时算完成；有 pending 或 in_progress 项则未完成；列表为空或没有 omp-todo-ng 时无法判定 |
-| `off` | 不判定；生命周期通知（`abnormal_return`、`unread`、`reclaim_due`、`reclaimed`）不送达，monitor、唤醒和等待输入通知照常送达 |
+| `off` | 不判定；生命周期通知（`abnormal_return`、`unread`、`reclaim_due`、`reclaimed`）不送达，monitor、唤醒、等待输入、`program_status` 和 `terminal_notification` 通知照常送达 |
 
 显式选择的判定方式不可用时不判定；判定出错或超过 30 秒时还会显示一条警告。判定为已完成时显示一条注明判定方式的提示。
 
@@ -488,8 +521,8 @@ omp-actual-terminal:
 
 omp 的任务执行器收养（adopt）子 agent 时，它的任务已经完成，结果已交回父 agent。此后子 agent 空闲满 `task.agentIdleTtlMs`（默认七分钟），omp 就停放（park）它：释放它的会话，等有消息送达时再以新会话唤醒（revive）它。插件为此不设自己的计时器，只读取 omp 的 agent 注册表和生命周期。
 
-- **只有终端问题会为已完成的子 agent 启动轮次**，无论它空闲还是已停放：适用[完成的工作](#finished-work)中的规则。`abnormal_return` 通知会请 omp 唤醒已停放的子 agent（`ensureLive`），再连同其他待发通知送达唤醒后的会话。其余通知一律扣下并静默收尾，子 agent 因此保持空闲，按时被 omp 停放。
-- **停放保留终端。** 停放引发的 `session_shutdown` 只结束这次激活，不结束终端：运行中的命令、monitor、`on_exit` 唤醒、等待输入提醒和 30 分钟生命周期都照常继续。无论因何被唤醒（父 agent 发来消息、`abnormal_return`），它都接回原来的终端：`job_id`、`term://` 地址和日志都不变。
+- **只有终端问题会为已完成的子 agent 启动轮次**，无论它空闲还是已停放：适用[完成的工作](#finished-work)中的规则。`abnormal_return` 通知或状态为 `error` 的 `program_status` 通知会请 omp 唤醒已停放的子 agent（`ensureLive`），再连同其他待发通知送达唤醒后的会话。其余通知（包括 blocked 或 done 状态和终端通知）一律扣下并静默收尾，子 agent 因此保持空闲，按时被 omp 停放。
+- **停放保留终端。** 停放引发的 `session_shutdown` 只结束这次激活，不结束终端：运行中的命令、monitor、`on_exit` 唤醒、等待输入提醒、程序状态与通知和 30 分钟生命周期都照常继续。无论因何被唤醒（父 agent 发来消息、终端问题），它都接回原来的终端：`job_id`、`term://` 地址和日志都不变。
 - **终端随 agent 结束：** omp 释放或结束已停放的子 agent 时（包括主会话结束时），它的终端按关闭处理（SIGTERM，1 秒后 SIGKILL），主会话的关闭会等这一步完成。
 
 ## 呈现
@@ -518,6 +551,9 @@ DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence before one reminder)
 DEFAULT_JUDGE_INTERVAL_MS    = 60_000 (judge monitor: time between judgments)
 JUDGE_DEADLINE_MS            = 30_000 (judge monitor: one judgment's deadline)
 INPUT_WAIT_QUIET_MS          = 5_000 (output silence before the screen is examined for a prompt)
+NOTIFICATION_BURST           = 5 (notifications per terminal and window that wake the agent at once)
+NOTIFICATION_WINDOW_MS       = 60_000 (notification rate-limit window)
+NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ignored)
 RECLAIM_TTL_MS               = 1_800_000 (after a return or read: read reminder or reclaim-due notice)
 RECLAIM_GRACE_MS             = 300_000 (reclaim-due notice to reclaim, unless read)
 RECLAIM_LINGER_MS            = 300_000 (normal return with no process left to its silent reclaim)
@@ -622,7 +658,7 @@ src/
 ├── index.ts              # tool registration, event handlers
 ├── session.ts            # ExecSession: spawn, read, write, kill, log file, state
 ├── session-store.ts      # SessionStore + LRU eviction
-├── terminal-job.ts       # a terminal as an omp job: registration, its screen as progress, its status and last screen at the return, cancels from omp
+├── terminal-job.ts       # a terminal as an omp job: registration, its status lines and screen as progress, its status and last screen at the return, cancels from omp
 ├── collect.ts            # CollectResult: screen, final screen or none
 ├── long-wait.ts          # event-driven waits (collection, shutdown, kill)
 ├── format-time.ts        # elapsed labels, the bash card's wall time and host UTC time
@@ -636,6 +672,7 @@ src/
 ├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events
 ├── ghostty-vt.ts         # libghostty-vt WebAssembly binding: ABI from its type manifest, shared callback trampolines
 ├── terminal-protocol.ts  # TerminalProtocolEvent ADT and OSC 99 notification assembly
+├── terminal-protocol-state.ts # per-terminal protocol state: program status, progress, working directory; which reports wake the agent
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
 ├── unescape.ts           # C-style escape decoder for `chars`

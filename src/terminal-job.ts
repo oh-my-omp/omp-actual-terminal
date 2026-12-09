@@ -28,6 +28,7 @@ export interface TerminalJobSpec {
 	readonly cancelled: () => void;
 	/** The terminal's visible screen as parsed so far; undefined before it starts and after its screen is released. */
 	readonly screen: () => TerminalSnapshot | undefined;
+	readonly status: () => readonly string[];
 }
 
 type JobEnd = { readonly kind: "completed" } | { readonly kind: "failed"; readonly reason: string };
@@ -44,6 +45,12 @@ export function screenText(snapshot: TerminalSnapshot | undefined): string {
 
 function withScreen(screen: string, ending: string): string {
 	return screen === "" ? ending : `${screen}\n\n${ending}`;
+}
+
+function progressText(status: readonly string[], screen: string): string {
+	const lines = status.join("\n");
+	if (lines === "") return screen;
+	return screen === "" ? lines : `${lines}\n\n${screen}`;
 }
 
 type JobState =
@@ -66,6 +73,7 @@ export class TerminalJob {
 		settle: (end: JobEnd) => void,
 		private readonly report: ReportProgress | undefined,
 		private readonly screen: () => TerminalSnapshot | undefined,
+		private readonly status: () => readonly string[],
 	) {
 		this.state = { kind: "running", settle };
 	}
@@ -88,7 +96,7 @@ export class TerminalJob {
 			const end = await ended.promise;
 			// Once settled, the jobs page shows this text: the last screen and how the terminal returned. The
 			// tray shows a job's progress ahead of its result, so the progress becomes the same text.
-			const screen = screenText(spec.screen());
+			const screen = progressText(spec.status(), screenText(spec.screen()));
 			const text = end.kind === "completed"
 				? withScreen(screen, "returned normally")
 				: withScreen(screen, `returned abnormally (${end.reason})`);
@@ -100,7 +108,7 @@ export class TerminalJob {
 			process: { command: spec.command, cwd: spec.cwd, pids: spec.pids },
 			foreground: true,
 		});
-		job = new TerminalJob(id, host.manager, ended.resolve, report, spec.screen);
+		job = new TerminalJob(id, host.manager, ended.resolve, report, spec.screen, spec.status);
 		return job;
 	}
 
@@ -124,7 +132,7 @@ export class TerminalJob {
 		this.reportTimer = setTimeout(() => {
 			this.reportTimer = undefined;
 			if (this.state.kind === "settled") return;
-			const text = screenText(this.screen());
+			const text = progressText(this.status(), screenText(this.screen()));
 			if (text === this.reported) return;
 			this.reported = text;
 			void this.report?.(text);

@@ -48,6 +48,7 @@ import type { MonitorScriptResult } from "./script-result.ts";
 import { ExecSession } from "./session.ts";
 import { SessionStore } from "./session-store.ts";
 import { type JobHost, TerminalJob } from "./terminal-job.ts";
+import { protocolSummaryLines } from "./terminal-protocol-state.ts";
 import { buildShellCommand, chooseShell, IS_WINDOWS, resolveBinary, resolveWindowsShell, type TerminalShell } from "./shell.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import {
@@ -392,6 +393,7 @@ async function runTerminal(
 				void terminateSessionById(ctx, target.id, "SIGTERM", { kind: "human" }).then(() => updateRunningSessionsUi(ctx));
 			},
 			screen: () => spawned?.liveSnapshot(),
+			status: () => spawned ? protocolSummaryLines(spawned.protocolSummary()) : [],
 		});
 	} catch (error) {
 		if (source !== undefined) await rm(source, { force: true });
@@ -408,7 +410,8 @@ async function runTerminal(
 		displayCommand: request.command,
 		title: request.title,
 		appearance: ctx.appearance,
-		inputWait: { quietMs: INPUT_WAIT_QUIET_MS, onAlert: (alert) => ctx.coordinator.alertInputWait(alert) },
+		inputWait: { quietMs: INPUT_WAIT_QUIET_MS, onAlert: (alert) => ctx.coordinator.alertNotice(alert) },
+		onProtocolAlert: (alert) => ctx.coordinator.alertNotice(alert),
 	});
 	spawned = session;
 	session.onScreenChange(() => job.screenChanged());
@@ -418,7 +421,10 @@ async function runTerminal(
 		job.returned(exit, session.failureMessage);
 	};
 	session.onShellExit(settleJob);
-	session.onExit(() => settleJob(session.shellExit ?? { exitCode: session.exitCode, signal: session.signal }));
+	session.onExit(() => {
+		settleJob(session.shellExit ?? { exitCode: session.exitCode, signal: session.signal });
+		ctx.notices.forgetJob(session.id);
+	});
 	// The shell process sources the prelude when it starts; the file goes with the terminal.
 	if (source !== undefined) {
 		const prelude = source;
@@ -449,6 +455,7 @@ async function runTerminal(
 		session.onExit(() => clearTimeout(timer));
 	}
 
+	const detachCall = session.attach();
 	ctx.pendingSessions.add(session);
 	try {
 		const start = Date.now();
@@ -593,6 +600,7 @@ async function runTerminal(
 			},
 		});
 	} finally {
+		detachCall();
 		ctx.pendingSessions.delete(session);
 		if (ctx.store.get(session.id) === session) job.background();
 		else {
@@ -641,6 +649,7 @@ async function runWriteStdin(
 	session.touch();
 
 	ctx.coordinator.beginObservation(session.id, toolCallId);
+	const detachCall = session.attach();
 	try {
 		let writeFailure: string | null = null;
 		if (writeBytes) {
@@ -725,6 +734,8 @@ async function runWriteStdin(
 	} catch (err) {
 		ctx.coordinator.releaseObservation(session.id, toolCallId);
 		throw err;
+	} finally {
+		detachCall();
 	}
 }
 
@@ -1717,6 +1728,7 @@ export function activate(
 						output_bytes_total: s.totalBytesSeen,
 						log_path: s.logPath,
 						terminal_url: s.terminalUrl,
+						protocol: s.protocolSummary(),
 					};
 				});
 			const runningCount = sessions.filter((s) => s.running).length;
@@ -1730,7 +1742,7 @@ export function activate(
 						const life = s.lifecycle ? `  [returned ${s.lifecycle.returned}; ${s.lifecycle.read ? "read" : "unread"}; ${s.lifecycle.phase}]` : "";
 						const wake = s.wake_armed ? " [wake]" : "";
 						const monitor = s.monitor ? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]` : "";
-						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}`;
+						return `  ${s.job_id.padStart(6)}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${((s.elapsed_ms / 1000).toFixed(1) + "s").padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}${exited}${life}\n        shell: ${sanitizeMeta(s.shell ?? "")}\n        log: ${s.log_path}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(s.protocol).map((line) => `\n        ${line}`).join("")}`;
 					})
 				: ["  (no terminals)"];
 			const header = `omp-actual-terminal terminals (${runningCount} running, ${returnedCount} returned):`;
