@@ -190,7 +190,7 @@ alias omp='omp --hide-thinking'
 
 #### 终端输出
 
-每个会话把子进程写出的每个字节按顺序送进一个尺寸为会话 `cols`×`rows` 的无头终端模拟器（[`@xterm/headless`](https://www.npmjs.com/package/@xterm/headless)），每次结果报告的是这个终端显示的内容，而不是原始输出流。因此每次读取都受屏幕尺寸约束；原始输出流只写入 `log_path`。
+每个会话把子进程写出的每个字节按顺序送进一个尺寸为会话 `cols`×`rows` 的无头终端模拟器（官方 [`libghostty-vt`](https://github.com/ghostty-org/ghostty) WebAssembly 构建，随包放在 `vendor/` 下），每次结果报告的是这个终端显示的内容，而不是原始输出流。因此每次读取都受屏幕尺寸约束；原始输出流只写入 `log_path`。
 
 - **运行中历史加屏幕。** 先给出自上次调用以来从顶部滚出、且尚未报告过的行，再给出完整的当前屏幕。回车刷新的进度条和重绘只显示最终状态。
 - **运行中屏幕未变。** 屏幕、光标和历史都没变化时，结果带 `screen_changed: false` 和 `(no output)`。
@@ -198,7 +198,7 @@ alias omp='omp --hide-thinking'
 - **全屏程序**（备用屏幕，比如 `top`、编辑器、`tmux`）报告为 `terminal: alternate screen …`；退出后恢复普通屏幕。
 - **子进程看到的是 `TERM=xterm-256color`**，即它实际绘制所在的终端，与 omp 自身运行在哪个终端里无关；命令仍可自行设置 `TERM`。
 - **工具结果只有纯文本和光标。** exec/write/kill 文本里没有颜色；Tern 的 Console 和显式 `read term://…/screen.png` 会显示颜色。
-- **终端查询会被回应**，回应写到子进程的输入上：光标位置、设备属性，以及默认前景色/背景色（OSC 10/11）。颜色跟随 omp 的主题（浅色或深色，在 Tern 里跟随 Tern 的外观）。
+- **终端查询会被回应**，回应写到子进程的输入上：光标位置、设备属性（DA1/DA2）、XTVERSION、模式报告（DECRQM，包括同步输出 2026 和配色方案 2031）、Kitty 键盘标志、OSC 7501 程序状态与 OSC 99 通知能力查询，以及默认前景色/背景色（OSC 10/11）。颜色和配色方案报告跟随 omp 的主题（浅色或深色，在 Tern 里跟随 Tern 的外观）；程序打开模式 2031 后，主题变化会在它下一次有输出时报告给它。OSC 52/5522 剪贴板访问一律拒绝，Kitty 图像从不存储。
 - 两次调用之间的历史受单元格预算限制（`TERMINAL_HISTORY_CELLS` 除以 `cols` 得到行数）。在被报告之前就超出预算的行会使结果带上 `history_may_be_truncated: true`；这些行只存在于日志中。
 
 #### 在 omp 中读取保留终端
@@ -628,7 +628,9 @@ src/
 ├── terminal-host.ts      # omp's bash, session-shell seed, shell process and URL mounts, loaded at factory time
 ├── shell.ts              # shell choice (session shell, explicit shell, refused cmd) and argv; omp's POSIX-shell test
 ├── output-safety.ts      # terminal-control stripping and the one-line clamp for titles, commands and metadata
-├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers
+├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events
+├── ghostty-vt.ts         # libghostty-vt WebAssembly binding: ABI from its type manifest, shared callback trampolines
+├── terminal-protocol.ts  # TerminalProtocolEvent ADT and OSC 99 notification assembly
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
 ├── unescape.ts           # C-style escape decoder for `chars`
@@ -662,6 +664,9 @@ src/
 tern-plugin/
 ├── plugin.toml           # the Tern plugin's manifest: id, version, `window.luau`
 └── window.luau           # the palette entry that runs `/terminals` in the focused omp pane
+vendor/
+├── ghostty-vt-small.wasm # official libghostty-vt 1.0.2 small WebAssembly build
+└── LICENSE-libghostty-vt # its MIT license
 docs/
 └── DEV.md                # maintainer guide
 ```

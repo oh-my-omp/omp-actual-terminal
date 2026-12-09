@@ -155,8 +155,8 @@ export class CompletionCoordinator {
 
 	monitorStatus(jobId: string): MonitorStatus | undefined { return this.monitors.get(jobId)?.status(); }
 
-	detachMonitor(jobId: string): Promise<void> {
-		return this.monitors.get(jobId)?.detach() ?? Promise.resolve();
+	detachMonitor(jobId: string): void {
+		this.monitors.get(jobId)?.detach();
 	}
 
 	cancelMonitor(jobId: string): boolean {

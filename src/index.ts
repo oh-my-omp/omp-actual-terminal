@@ -391,7 +391,6 @@ async function runTerminal(
 				void terminateSessionById(ctx, target.id, "SIGTERM", { kind: "human" }).then(() => updateRunningSessionsUi(ctx));
 			},
 			screen: () => spawned?.liveSnapshot(),
-			settledScreen: () => spawned?.settledSnapshot() ?? Promise.resolve(undefined),
 		});
 	} catch (error) {
 		if (source !== undefined) await rm(source, { force: true });
@@ -537,7 +536,7 @@ async function runTerminal(
 		const collected = await session.collect({
 			deadlineMs,
 			externalAbort: signal === undefined ? notifyMatched.signal : AbortSignal.any([signal, notifyMatched.signal]),
-			beforeObserve: () => void ctx.coordinator.detachMonitor(session.id),
+			beforeObserve: () => ctx.coordinator.detachMonitor(session.id),
 		});
 		pollStream.stop();
 
@@ -1035,7 +1034,7 @@ async function endRuntime(ctx: ExtensionCtx, opts: { notifyShutdown?: boolean } 
 	ctx.jobs.clear();
 	const drained = ctx.store.terminateAll();
 	for (const s of ctx.pendingSessions) {
-		void s.releaseForShutdown();
+		s.releaseForShutdown();
 		if (!s.hasExited) {
 			s.terminate();
 			drained.push(s);

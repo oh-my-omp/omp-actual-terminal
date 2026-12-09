@@ -270,11 +270,6 @@ export class ExecSession {
 		return this.screen?.snapshot();
 	}
 
-	/** The visible screen once the output read so far is parsed; undefined once the screen is released. */
-	settledSnapshot(): Promise<TerminalSnapshot | undefined> {
-		return this.screen?.settledSnapshot() ?? Promise.resolve(undefined);
-	}
-
 	styledScreen(): StyledScreen | undefined {
 		return this.screen?.styledScreen();
 	}
@@ -301,8 +296,8 @@ export class ExecSession {
 		if (this.hasExited || !screen) return "not_running";
 		if (listener.watchesLines) {
 			return screen.subscribeLines(() => !this.hasExited, (lines) => listener.lines(lines), (handle) => {
-				const unsubscribeClose = this.outputClosed.subscribe(async () => {
-					if (await handle.finish()) listener.end();
+				const unsubscribeClose = this.outputClosed.subscribe(() => {
+					if (handle.finish()) listener.end();
 				});
 				const source: MonitorSourceHandle = {
 					cancel: () => { unsubscribeClose(); handle.cancel(); },
@@ -323,7 +318,7 @@ export class ExecSession {
 				active = false;
 				unsubscribeClose();
 			},
-			drain: () => Promise.resolve(),
+			drain: () => {},
 		};
 		const unsubscribeClose = this.outputClosed.subscribe(async () => {
 			await this.terminalFinalized;
@@ -352,10 +347,7 @@ export class ExecSession {
 			const screen = this.screen;
 			if (!screen) return NO_OUTPUT;
 			opts.beforeObserve?.();
-			const observation = await screen.observe();
-			// Exit may land while the observation's parser barrier is pending.
-			if (this.hasExited) return this.finalScreenOutput();
-			return { kind: "screen", observation, terminalUrl: this.terminalUrl };
+			return { kind: "screen", observation: screen.observe(), terminalUrl: this.terminalUrl };
 		} finally {
 			this.attachments--;
 		}
@@ -365,7 +357,7 @@ export class ExecSession {
 		await this.terminalFinalized;
 		const key = this.terminalKey;
 		if (key === undefined) return NO_OUTPUT;
-		return { kind: "final-screen", projection: await readTerminal(key), terminalUrl: `term://${key}` };
+		return { kind: "final-screen", projection: readTerminal(key), terminalUrl: `term://${key}` };
 	}
 
 	get terminalUrl(): string | undefined {
@@ -375,13 +367,13 @@ export class ExecSession {
 	async release(): Promise<void> {
 		this.detachReader();
 		await this.terminalFinalized;
-		await this.detachScreen()?.release();
+		this.detachScreen()?.release();
 	}
 
-	async releaseForShutdown(): Promise<void> {
+	releaseForShutdown(): void {
 		this.detachReader();
 		if (this.terminalKey !== undefined && discardLiveTerminal(this.terminalKey)) this.terminalKey = undefined;
-		await this.detachScreen()?.release();
+		this.detachScreen()?.release();
 	}
 
 	/** The retained terminal outlives the session; it must not keep reporting reads to it (or keep it reachable). */

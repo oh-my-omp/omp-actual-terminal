@@ -65,7 +65,7 @@ export function getTerminalResource(idOrKey: string): TerminalResource {
 	return resource;
 }
 
-export async function readTerminal(idOrKey: string): Promise<TerminalProjection> {
+export function readTerminal(idOrKey: string): TerminalProjection {
 	const resource = getTerminalResource(idOrKey);
 	switch (resource.kind) {
 		case "live": return resource.screen.project();
@@ -73,14 +73,10 @@ export async function readTerminal(idOrKey: string): Promise<TerminalProjection>
 	}
 }
 
-export async function freezeTerminal(key: string): Promise<void> {
+export function freezeTerminal(key: string): void {
 	const live = terminalRegistry.resources.get(key);
 	if (!live || live.kind === "frozen") return;
-	const projection = await live.screen.project();
-	const current = terminalRegistry.resources.get(key);
-	if (current?.kind === "live" && current.screen === live.screen) {
-		terminalRegistry.resources.set(key, { kind: "frozen", id: current.id, projection, onRead: current.onRead });
-	}
+	terminalRegistry.resources.set(key, { kind: "frozen", id: live.id, projection: live.screen.project(), onRead: live.onRead });
 }
 
 /**

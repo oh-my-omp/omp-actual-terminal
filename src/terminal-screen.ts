@@ -1,15 +1,26 @@
-import xtermHeadless from "@xterm/headless";
-import type { IBufferCell, IDisposable, IMarker } from "@xterm/headless";
-
+import { type VtCell, type VtColor, type VtStop, type VtStopCodes, type VtStyle, VtTerminal, type VtTracked, vtStopCodes } from "./ghostty-vt.ts";
 import type { InputScreen } from "./input-wait.ts";
 import type { MonitorStart } from "./monitor-subscription.ts";
-
-const { Terminal } = xtermHeadless;
-type Terminal = InstanceType<typeof Terminal>;
+import { Osc99Assembler, type TerminalProtocolEvent } from "./terminal-protocol.ts";
 
 const CR = 0x0d;
 const LF = 0x0a;
-const NO_BYTES = new Uint8Array(0);
+const ESC = 0x1b;
+const CAN = 0x18;
+const SUB = 0x1a;
+const CSI_INTRODUCER = 0x5b;
+const C1_CSI = 0x9b;
+const BACKSLASH = 0x5c;
+const PRIVATE_MARKER = 0x3f;
+const SET_MODE = 0x68;
+const RESET_MODE = 0x6c;
+const OSC_CAPTURE_BYTES = 16 * 1024;
+const encoder = new TextEncoder();
+const COLOR_RESET = encoder.encode("\x1b]110\x07\x1b]111\x07");
+const COLOR_RESET_AFTER_ESC = encoder.encode("\\\x1b]110\x07\x1b]111\x07\x1b");
+const LEAVE_ALTERNATE = encoder.encode("\x18\x1b[?1049l");
+const OSC_NUMBER = /^(?:0|[1-9][0-9]*)$/;
+const decoder = new TextDecoder();
 
 export const TERMINAL_HISTORY_CELLS = 240_000;
 
@@ -37,17 +48,11 @@ export interface TerminalSnapshot {
 	readonly text: string;
 }
 
-export type TerminalColor =
-	| { readonly kind: "default" }
-	| { readonly kind: "palette"; readonly value: number }
-	| { readonly kind: "rgb"; readonly value: number };
-
-/** Copied values only: xterm reuses both its line and cell objects. */
 export interface TerminalCell {
 	readonly chars: string;
 	readonly width: 0 | 1 | 2;
-	readonly foreground: TerminalColor;
-	readonly background: TerminalColor;
+	readonly foreground: VtColor;
+	readonly background: VtColor;
 	readonly bold: boolean;
 	readonly dim: boolean;
 	readonly italic: boolean;
@@ -70,12 +75,26 @@ const PALETTE = 1 << 24;
 const RGB = 2 << 24;
 const COLOR_VALUE = 0xffffff;
 
-function unpackColor(word: number): TerminalColor {
+function unpackColor(word: number): VtColor {
 	switch (word & ~COLOR_VALUE) {
 		case PALETTE: return { kind: "palette", value: word & COLOR_VALUE };
 		case RGB: return { kind: "rgb", value: word & COLOR_VALUE };
 		default: return { kind: "default" };
 	}
+}
+
+function packColor(color: VtColor): number {
+	switch (color.kind) {
+		case "palette": return PALETTE | color.value;
+		case "rgb": return RGB | color.value;
+		case "default": return 0;
+	}
+}
+
+function packStyle(style: VtStyle): number {
+	return (style.bold ? BOLD : 0) | (style.dim ? DIM : 0) | (style.italic ? ITALIC : 0) |
+		(style.underline ? UNDERLINE : 0) | (style.inverse ? INVERSE : 0) |
+		(style.invisible ? INVISIBLE : 0) | (style.strikethrough ? STRIKETHROUGH : 0);
 }
 
 export class TerminalGrid {
@@ -122,8 +141,8 @@ export interface StyledScreen {
 
 export interface TerminalLineSubscription {
 	cancel(): void;
-	finish(): Promise<boolean>;
-	drain(): Promise<void>;
+	finish(): boolean;
+	drain(): void;
 }
 
 interface Row {
@@ -131,12 +150,22 @@ interface Row {
 	readonly wrapped: boolean;
 }
 
+const EMPTY_ROW: Row = Object.freeze({ text: "", wrapped: false });
+
 interface ObservedScreen {
 	readonly screen: TerminalScreenKind;
 	readonly rows: readonly Row[];
 	readonly cursorRow: number;
 	readonly cursorCol: number;
 	readonly altEpoch: number;
+}
+
+function rowText(cells: readonly VtCell[]): string {
+	let text = "";
+	for (const cell of cells) {
+		if (cell.width !== 0) text += cell.chars === "" ? " " : cell.chars;
+	}
+	return text;
 }
 
 function sameRows(a: readonly Row[], b: readonly Row[]): boolean {
@@ -163,6 +192,12 @@ function toLines(rows: readonly Row[], splitRow = 0): { lines: string[]; started
 	return { lines: trimmed, startedBefore: Math.min(startedBefore, trimmed.length) };
 }
 
+function physicalLines(rows: readonly Row[]): readonly string[] {
+	const lines = rows.map((row) => row.text.trimEnd());
+	while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+	return Object.freeze(lines);
+}
+
 function paletteColor(color: number, base: number, brightBase: number, extended: number): string {
 	if (color < 8) return String(base + color);
 	if (color < 16) return String(brightBase + color - 8);
@@ -173,30 +208,33 @@ function rgbColor(color: number, extended: number): string {
 	return `${extended};2;${(color >> 16) & 0xff};${(color >> 8) & 0xff};${color & 0xff}`;
 }
 
-function cellSgr(cell: IBufferCell): string {
-	if (cell.isAttributeDefault()) return "";
+function styleSgr(style: VtStyle): string {
 	const params: string[] = [];
-	if (cell.isBold()) params.push("1");
-	if (cell.isDim()) params.push("2");
-	if (cell.isItalic()) params.push("3");
-	if (cell.isUnderline()) params.push("4");
-	if (cell.isBlink()) params.push("5");
-	if (cell.isInverse()) params.push("7");
-	if (cell.isInvisible()) params.push("8");
-	if (cell.isStrikethrough()) params.push("9");
-	if (cell.isOverline()) params.push("53");
-	if (cell.isFgPalette()) params.push(paletteColor(cell.getFgColor(), 30, 90, 38));
-	else if (cell.isFgRGB()) params.push(rgbColor(cell.getFgColor(), 38));
-	if (cell.isBgPalette()) params.push(paletteColor(cell.getBgColor(), 40, 100, 48));
-	else if (cell.isBgRGB()) params.push(rgbColor(cell.getBgColor(), 48));
+	if (style.bold) params.push("1");
+	if (style.dim) params.push("2");
+	if (style.italic) params.push("3");
+	if (style.underline) params.push("4");
+	if (style.blink) params.push("5");
+	if (style.inverse) params.push("7");
+	if (style.invisible) params.push("8");
+	if (style.strikethrough) params.push("9");
+	if (style.overline) params.push("53");
+	if (style.foreground.kind === "palette") params.push(paletteColor(style.foreground.value, 30, 90, 38));
+	else if (style.foreground.kind === "rgb") params.push(rgbColor(style.foreground.value, 38));
+	if (style.background.kind === "palette") params.push(paletteColor(style.background.value, 40, 100, 48));
+	else if (style.background.kind === "rgb") params.push(rgbColor(style.background.value, 48));
 	return params.join(";");
+}
+
+function isBlankCell(cell: VtCell): boolean {
+	return (cell.chars === "" || cell.chars === " ") && cell.style.background.kind === "default" && !cell.style.inverse;
 }
 
 export type TerminalAppearance = "dark" | "light";
 
-const DEFAULT_COLORS: Readonly<Record<TerminalAppearance, { readonly fg: string; readonly bg: string }>> = {
-	dark: { fg: "rgb:ffff/ffff/ffff", bg: "rgb:0000/0000/0000" },
-	light: { fg: "rgb:0000/0000/0000", bg: "rgb:ffff/ffff/ffff" },
+const DEFAULT_COLORS: Readonly<Record<TerminalAppearance, { readonly fg: number; readonly bg: number }>> = {
+	dark: { fg: 0xffffff, bg: 0x000000 },
+	light: { fg: 0x000000, bg: 0xffffff },
 };
 
 /** History rows a `cols`-wide grid keeps within `TERMINAL_HISTORY_CELLS`, at least one screen. */
@@ -204,28 +242,187 @@ function historyRows(cols: number, rows: number): number {
 	return Math.max(rows, Math.floor(TERMINAL_HISTORY_CELLS / cols));
 }
 
+function engineScrollback(history: number): number {
+	return history + Math.ceil(history / 2);
+}
+
+type Cut =
+	| { readonly at: number; readonly kind: "sample" }
+	| { readonly at: number; readonly kind: "mode_switched" };
+
+const CURSOR_MOVE_FINALS = new Set([..."ABDEFGHdf"].map((final) => final.charCodeAt(0)));
+const ALTERNATE_MODES = new Set([47, 1047, 1049]);
+
+class ControlScanner {
+	private state: "ground" | "escape" | "csi" = "ground";
+	private prefix = 0;
+	private intermediate = false;
+	private param = 0;
+	private alternateParam = false;
+	private pendingCarriageReturn = false;
+
+	scan(bytes: Uint8Array, sampling: boolean): Cut[] {
+		const cuts: Cut[] = [];
+		if (this.pendingCarriageReturn && sampling && bytes[0] !== LF && bytes[0] !== CR) cuts.push({ at: 0, kind: "sample" });
+		this.pendingCarriageReturn = false;
+		for (let index = 0; index < bytes.length; index++) {
+			const byte = bytes[index]!;
+			if (byte === CAN || byte === SUB) {
+				this.state = "ground";
+				continue;
+			}
+			if (byte === ESC) {
+				this.state = "escape";
+				this.intermediate = false;
+				continue;
+			}
+			if (this.state !== "ground" && byte >= 0x80 && byte <= 0x9f) {
+				if (byte === C1_CSI) this.startCsi();
+				else this.state = "ground";
+				continue;
+			}
+			switch (this.state) {
+				case "ground":
+					if (byte !== CR) break;
+					if (index + 1 === bytes.length) this.pendingCarriageReturn = true;
+					else if (sampling && bytes[index + 1] !== LF && bytes[index + 1] !== CR) cuts.push({ at: index + 1, kind: "sample" });
+					break;
+				case "escape":
+					if (byte === CSI_INTRODUCER && !this.intermediate) this.startCsi();
+					else if (byte >= 0x20 && byte <= 0x2f) this.intermediate = true;
+					else if (byte >= 0x30 && byte <= 0x7e) this.state = "ground";
+					break;
+				case "csi":
+					this.csiByte(byte, index, sampling, cuts);
+					break;
+			}
+		}
+		return cuts;
+	}
+
+	private startCsi(): void {
+		this.state = "csi";
+		this.prefix = 0;
+		this.intermediate = false;
+		this.param = 0;
+		this.alternateParam = false;
+	}
+
+	private csiByte(byte: number, index: number, sampling: boolean, cuts: Cut[]): void {
+		if (byte >= 0x30 && byte <= 0x39) {
+			this.param = Math.min(this.param * 10 + byte - 0x30, 100_000);
+		} else if (byte === 0x3a || byte === 0x3b) {
+			this.endParam();
+		} else if (byte >= 0x3c && byte <= 0x3f) {
+			this.prefix = byte;
+		} else if (byte >= 0x20 && byte <= 0x2f) {
+			this.intermediate = true;
+		} else if (byte >= 0x40 && byte <= 0x7e) {
+			this.state = "ground";
+			this.endParam();
+			if (this.intermediate) return;
+			if (this.prefix === PRIVATE_MARKER && (byte === SET_MODE || byte === RESET_MODE) && this.alternateParam) {
+				cuts.push({ at: index + 1, kind: "mode_switched" });
+			} else if (this.prefix === 0 && sampling && CURSOR_MOVE_FINALS.has(byte)) {
+				cuts.push({ at: index, kind: "sample" });
+			}
+		}
+	}
+
+	private endParam(): void {
+		if (ALTERNATE_MODES.has(this.param)) this.alternateParam = true;
+		this.param = 0;
+	}
+}
+
+class OscCapture {
+	private readonly parts: Uint8Array[] = [];
+	private size = 0;
+	private overflow = false;
+
+	append(bytes: Uint8Array): void {
+		if (this.overflow) return;
+		const kept = bytes.filter((byte) => byte >= 0x20);
+		if (kept.length === 0) return;
+		if (this.size + kept.length > OSC_CAPTURE_BYTES) {
+			this.overflow = true;
+			return;
+		}
+		this.parts.push(kept);
+		this.size += kept.length;
+	}
+
+	finish(): EndedOsc | undefined {
+		if (this.overflow) return undefined;
+		const joined = new Uint8Array(this.size);
+		let offset = 0;
+		for (const part of this.parts) {
+			joined.set(part, offset);
+			offset += part.length;
+		}
+		const text = decoder.decode(joined);
+		const separator = text.indexOf(";");
+		const digits = separator < 0 ? text : text.slice(0, separator);
+		return OSC_NUMBER.test(digits) ? { number: Number(digits), body: separator < 0 ? undefined : text.slice(separator + 1) } : undefined;
+	}
+}
+
+interface EndedOsc {
+	readonly number: number;
+	readonly body: string | undefined;
+}
+
+class RowMarker {
+	constructor(
+		private tracked: VtTracked | undefined,
+		private readonly offset: () => number,
+		private readonly registry: Set<RowMarker>,
+	) {
+		registry.add(this);
+	}
+
+	line(): number | undefined {
+		const y = this.tracked?.row();
+		const line = y === undefined ? undefined : y - this.offset();
+		if (line === undefined || line < 0) {
+			this.dispose();
+			return undefined;
+		}
+		return line;
+	}
+
+	dispose(): void {
+		this.tracked?.free();
+		this.tracked = undefined;
+		this.registry.delete(this);
+	}
+}
+
 interface MarkedRow {
 	readonly row: Row;
-	readonly marker: IMarker;
+	readonly marker: RowMarker;
 }
 
 interface NormalCursor {
 	readonly rows: readonly MarkedRow[];
-	readonly frontier: IMarker | undefined;
+	readonly frontier: RowMarker | undefined;
 }
 
 interface LineSource {
-	readonly term: Terminal;
 	readonly rows: number;
-	readonly carriageReturnListeners: Set<() => void>;
+	released(): boolean;
+	alternate(): boolean;
 	altEpoch(): number;
+	history(): number;
+	cursorY(): number;
+	wrapped(line: number): boolean;
 	readRows(kind: TerminalScreenKind, start: number, end: number): Row[];
+	mark(line: number): RowMarker | undefined;
 	onChange(listener: () => void): () => void;
-	serialized<T>(work: () => Promise<T>): Promise<T>;
-	parsed(): Promise<void>;
+	onReset(listener: () => void): () => void;
+	onScreenSwitch(listener: (kind: TerminalScreenKind) => void): () => void;
+	onSample(listener: () => void): () => void;
 }
-
-const CURSOR_MOVE_FINALS = ["A", "B", "D", "E", "F", "G", "H", "d", "f"];
 
 function changedLines(rows: readonly Row[], changed: readonly boolean[]): string[] {
 	const lines: string[] = [];
@@ -254,78 +451,71 @@ class LineSubscription implements TerminalLineSubscription {
 	private quiet: NodeJS.Timeout | undefined;
 	private maximum: NodeJS.Timeout | undefined;
 	private changedAt = 0;
-	private readonly reset: IDisposable;
-	private readonly bufferSwitch: IDisposable;
-	private readonly unsubscribe: () => void;
-	private readonly cursorMoves: IDisposable[];
+	private readonly unsubscribeReset: () => void;
+	private readonly unsubscribeSwitch: () => void;
+	private readonly unsubscribeChange: () => void;
+	private readonly unsubscribeSample: () => void;
 
 	constructor(source: LineSource, onLines: (lines: readonly string[]) => void) {
 		this.source = source;
 		this.onLines = onLines;
-		const term = source.term;
-		this.normal = term.buffer.active.type === "normal" ? this.baseline() : undefined;
+		this.normal = source.alternate() ? undefined : this.baseline();
 		this.previousAlt = source.readRows("alternate", 0, source.rows);
 		this.previousEpoch = source.altEpoch();
-		this.reset = term.parser.registerEscHandler({ final: "c" }, () => {
+		this.unsubscribeReset = source.onReset(() => {
 			this.disposeNormal();
 			this.normal = undefined;
 			this.previousAlt = [];
-			return false;
 		});
-		this.bufferSwitch = term.buffer.onBufferChange((buffer) => {
-			if (buffer.type === "normal" && this.normal === undefined) this.normal = this.baseline();
+		this.unsubscribeSwitch = source.onScreenSwitch((kind) => {
+			if (kind === "normal" && this.normal === undefined) this.normal = this.baseline();
 		});
-		this.unsubscribe = source.onChange(() => {
+		this.unsubscribeChange = source.onChange(() => {
 			this.changedAt = performance.now();
 			this.quiet ??= setTimeout(this.settle, 50);
 			this.maximum ??= setTimeout(this.evaluate, 250);
 		});
-		source.carriageReturnListeners.add(this.sampleCursorRow);
-		this.cursorMoves = CURSOR_MOVE_FINALS.map((final) =>
-			term.parser.registerCsiHandler({ final }, () => { this.sampleCursorRow(); return false; }));
+		this.unsubscribeSample = source.onSample(this.sampleCursorRow);
 	}
 
 	cancel(): void {
 		this.active = false;
 		this.clearTimers();
-		this.unsubscribe();
-		this.stopSampling();
-		this.bufferSwitch.dispose();
-		this.reset.dispose();
+		this.unsubscribeChange();
+		this.unsubscribeSample();
+		this.unsubscribeSwitch();
+		this.unsubscribeReset();
 		this.disposeNormal();
 	}
 
-	async finish(): Promise<boolean> {
+	finish(): boolean {
 		this.clearTimers();
-		this.unsubscribe();
-		await this.drain();
-		this.stopSampling();
-		this.bufferSwitch.dispose();
+		this.unsubscribeChange();
+		this.drain();
+		this.unsubscribeSample();
+		this.unsubscribeSwitch();
 		if (!this.active) return false;
 		this.active = false;
-		this.reset.dispose();
+		this.unsubscribeReset();
 		this.disposeNormal();
 		return true;
 	}
 
 	private logicalStart(): number {
-		const buffer = this.source.term.buffer.normal;
-		let start = buffer.baseY;
-		while (start > 0 && buffer.getLine(start)?.isWrapped) start--;
+		let start = this.source.history();
+		while (start > 0 && this.source.wrapped(start)) start--;
 		return start;
 	}
 
-	private markerAt(line: number): IMarker {
-		const term = this.source.term;
-		const buffer = term.buffer.normal;
-		const marker = term.registerMarker(line - buffer.baseY - buffer.cursorY);
+	private markerAt(line: number): RowMarker {
+		const marker = this.source.mark(line);
 		if (!marker) throw new Error("normal terminal monitor marker unavailable");
 		return marker;
 	}
 
 	private capture(start: number, rows: readonly Row[], prior: ReadonlyMap<number, MarkedRow>, old?: NormalCursor): NormalCursor {
 		const frontierLine = start - 1;
-		const frontier = old?.frontier && !old.frontier.isDisposed && old.frontier.line === frontierLine
+		const frontier = old?.frontier?.line() === frontierLine
 			? old.frontier : frontierLine >= 0 ? this.markerAt(frontierLine) : undefined;
 		if (old?.frontier !== frontier) old?.frontier?.dispose();
 		const marked = rows.map((row, index): MarkedRow => {
@@ -340,7 +530,7 @@ class LineSubscription implements TerminalLineSubscription {
 
 	private baseline(): NormalCursor {
 		const start = this.logicalStart();
-		return this.capture(start, this.source.readRows("normal", start, this.source.term.buffer.normal.baseY + this.source.rows), new Map());
+		return this.capture(start, this.source.readRows("normal", start, this.source.history() + this.source.rows), new Map());
 	}
 
 	private disposeNormal(): void {
@@ -354,14 +544,10 @@ class LineSubscription implements TerminalLineSubscription {
 		this.quiet = this.maximum = undefined;
 	}
 
-	drain(): Promise<void> {
-		return this.source.serialized(async () => {
-			if (!this.active) return;
-			await this.source.parsed();
-			if (!this.active) return;
-			const changed = this.source.term.buffer.active.type === "alternate" ? this.drainAlternate() : this.drainNormal();
-			if (changed.length) this.onLines(changed);
-		});
+	drain(): void {
+		if (!this.active || this.source.released()) return;
+		const changed = this.source.alternate() ? this.drainAlternate() : this.drainNormal();
+		if (changed.length) this.onLines(changed);
 	}
 
 	private drainAlternate(): string[] {
@@ -377,22 +563,26 @@ class LineSubscription implements TerminalLineSubscription {
 	}
 
 	private drainNormal(): string[] {
-		const buffer = this.source.term.buffer.active;
+		const history = this.source.history();
+		const cursorY = this.source.cursorY();
 		const normal = this.normal;
 		const prior = new Map<number, MarkedRow>();
-		for (const row of normal?.rows ?? []) if (!row.marker.isDisposed) prior.set(row.marker.line, row);
-		const frontier = normal?.frontier;
-		const start = frontier && !frontier.isDisposed ? frontier.line + 1 : 0;
-		const rows = this.source.readRows("normal", start, buffer.baseY + this.source.rows);
+		for (const row of normal?.rows ?? []) {
+			const line = row.marker.line();
+			if (line !== undefined) prior.set(line, row);
+		}
+		const frontierLine = normal?.frontier?.line();
+		const start = frontierLine !== undefined ? frontierLine + 1 : 0;
+		const rows = this.source.readRows("normal", start, history + this.source.rows);
 		const oldScreenStart = (normal?.rows.length ?? 0) - this.source.rows;
 		const differences = rows.map((row, index) => {
 			const line = start + index;
-			const positional = normal?.rows[oldScreenStart + line - buffer.baseY];
+			const positional = normal?.rows[oldScreenStart + line - history];
 			const previous = prior.get(line)?.row ??
-				(line >= buffer.baseY && positional?.marker.isDisposed && ((frontier && !frontier.isDisposed) || buffer.baseY === 0)
+				(line >= history && positional !== undefined && positional.marker.line() === undefined && (frontierLine !== undefined || history === 0)
 					? positional.row : undefined);
 			if (previous) return row.text !== previous.text || row.wrapped !== previous.wrapped;
-			return row.text.trimEnd() !== "" || line <= buffer.baseY + buffer.cursorY;
+			return row.text.trimEnd() !== "" || line <= history + cursorY;
 		});
 		const changed = changedLines(rows, differences);
 		const nextStart = this.logicalStart();
@@ -402,7 +592,7 @@ class LineSubscription implements TerminalLineSubscription {
 
 	private readonly evaluate = (): void => {
 		this.clearTimers();
-		void this.drain();
+		this.drain();
 	};
 
 	private readonly settle = (): void => {
@@ -412,17 +602,16 @@ class LineSubscription implements TerminalLineSubscription {
 	};
 
 	private readonly sampleCursorRow = (): void => {
-		if (!this.active) return;
-		const buffer = this.source.term.buffer.active;
-		if (buffer.type !== "alternate") return;
+		if (!this.active || !this.source.alternate()) return;
 		if (this.previousEpoch !== this.source.altEpoch()) {
 			this.previousAlt = [];
 			this.previousEpoch = this.source.altEpoch();
 		}
-		let start = buffer.cursorY;
-		while (start > 0 && buffer.getLine(start)?.isWrapped) start--;
-		let end = buffer.cursorY + 1;
-		while (end < this.source.rows && buffer.getLine(end)?.isWrapped) end++;
+		const cursorY = this.source.cursorY();
+		let start = cursorY;
+		while (start > 0 && this.source.wrapped(start)) start--;
+		let end = cursorY + 1;
+		while (end < this.source.rows && this.source.wrapped(end)) end++;
 		const rows = this.source.readRows("alternate", start, end);
 		const previousAlt = this.previousAlt;
 		const changed = rows.some((row, index) =>
@@ -432,40 +621,56 @@ class LineSubscription implements TerminalLineSubscription {
 		rows.forEach((row, index) => { previousAlt[start + index] = row; });
 		this.onLines([rows.map((row) => row.text).join("").trimEnd()]);
 	};
-
-	private stopSampling(): void {
-		this.source.carriageReturnListeners.delete(this.sampleCursorRow);
-		for (const move of this.cursorMoves) move.dispose();
-	}
 }
 
-function isBlankCell(cell: IBufferCell): boolean {
-	const chars = cell.getChars();
-	return (chars === "" || chars === " ") && cell.isBgDefault() && !cell.isInverse();
+interface WindowRows {
+	readonly rows: readonly Row[];
+	readonly history: number;
+}
+
+type Outgoing =
+	| { readonly kind: "reply"; readonly bytes: Uint8Array }
+	| { readonly kind: "event"; readonly event: TerminalProtocolEvent };
+
+type StepOutput = Outgoing | { readonly kind: "desktop"; readonly title: string; readonly body: string };
+
+function subscribe<T>(listeners: Set<T>, listener: T): () => void {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
 }
 
 export class TerminalScreen {
 	private size: { cols: number; rows: number };
-	/** The size the last `resize` asked for; it becomes `size` once the writes queued before it are parsed. */
-	private requested: { cols: number; rows: number };
-	/** History rows the cell budget allows at the current width. */
-	private scrollback: number;
-	private readonly term: Terminal;
-	private pendingWrites = 0;
-	private flushWaiters: Array<() => void> = [];
-	private observeChain: Promise<unknown> = Promise.resolve();
+	private history: number;
+	private readonly vt: VtTerminal;
+	private readonly codes: VtStopCodes;
+	private readonly reply: (bytes: Uint8Array) => void;
+	private readonly appearance: () => TerminalAppearance;
+	private colors: TerminalAppearance | undefined;
+	private readonly scanner = new ControlScanner();
+	private osc99 = new Osc99Assembler();
+	private osc: OscCapture | undefined;
+	private endedOsc: EndedOsc | undefined;
+	private colorReset = false;
+	private resetPending = false;
+	private stepOutput: StepOutput[] = [];
+	private outbox: Outgoing[] = [];
+	private failures: unknown[] = [];
+	private alternate = false;
 	private altEpoch = 0;
 	private lastNormal: ObservedScreen | undefined;
 	private lastAlt: ObservedScreen | undefined;
 	private lastScreen: TerminalScreenKind | undefined;
-	private observedTop: IMarker | undefined;
+	private observedTop: RowMarker | undefined;
 	private disposed = false;
-	private readonly changeListeners = new Set<() => void>();
-	private readonly carriageReturnListeners = new Set<() => void>();
-	private pendingCarriageReturn = false;
-	private readonly appearance: () => TerminalAppearance;
 	private revision = 0;
 	private presentedRevision = 0;
+	private readonly markers = new Set<RowMarker>();
+	private readonly changeListeners = new Set<() => void>();
+	private readonly sampleListeners = new Set<() => void>();
+	private readonly resetListeners = new Set<() => void>();
+	private readonly switchListeners = new Set<(kind: TerminalScreenKind) => void>();
+	private readonly protocolListeners = new Set<(event: TerminalProtocolEvent) => void>();
 	private readonly lineSource: LineSource;
 
 	constructor(
@@ -475,54 +680,239 @@ export class TerminalScreen {
 		appearance: () => TerminalAppearance = () => "dark",
 	) {
 		this.size = { cols, rows };
-		this.requested = this.size;
+		this.history = historyRows(cols, rows);
+		this.reply = reply;
 		this.appearance = appearance;
-		this.scrollback = historyRows(cols, rows);
-		this.term = new Terminal({ cols, rows, scrollback: this.scrollback, allowProposedApi: true });
-		const encoder = new TextEncoder();
-		this.term.onData((data) => reply(encoder.encode(data)));
-		for (const [osc, slot] of [[10, "fg"], [11, "bg"]] as const) {
-			this.term.parser.registerOscHandler(osc, (data) => {
-				if (data !== "?") return false;
-				reply(encoder.encode(`\x1b]${osc};${DEFAULT_COLORS[appearance()][slot]}\x07`));
-				return true;
-			});
-		}
-		this.term.buffer.onBufferChange((buffer) => {
-			if (buffer.type === "alternate") this.altEpoch++;
+		this.codes = vtStopCodes();
+		this.vt = VtTerminal.create(cols, rows, {
+			writePty: (bytes) => { this.stepOutput.push({ kind: "reply", bytes }); },
+			titleChanged: (title) => this.queue({ kind: "title_changed", title }),
+			pwdChanged: (pwd) => this.queue({ kind: "pwd_changed", pwd }),
+			reset: () => { this.resetPending = true; },
+			desktopNotification: (title, body) => { this.stepOutput.push({ kind: "desktop", title, body }); },
+			progressReport: (state, progress) => this.queue({ kind: "progress", state, progress }),
+			programStatus: (report) => this.queue({ kind: "program_status", ...report }),
+			semanticPrompt: (action, exitCode) => this.queue({ kind: "semantic_prompt", action, exitCode }),
+			renderHold: (held) => this.queue({ kind: "render_hold", held }),
+			colorScheme: () => this.colors ?? "dark",
 		});
+		try {
+			this.scoped(() => {
+				this.vt.setScrollbackLines(engineScrollback(this.history));
+				this.syncAppearance();
+			});
+		} catch (error) {
+			this.vt.free();
+			throw error;
+		}
 		const self = this;
 		this.lineSource = {
-			term: this.term,
 			get rows() {
 				return self.rows;
 			},
-			carriageReturnListeners: this.carriageReturnListeners,
+			released: () => this.disposed,
+			alternate: () => this.alternate,
 			altEpoch: () => this.altEpoch,
+			history: () => this.window().history,
+			cursorY: () => this.vt.cursorY,
+			wrapped: (line) => this.vt.wrapped(line + this.window().offset),
 			readRows: (kind, start, end) => this.readRows(kind, start, end),
+			mark: (line) => this.mark(line),
 			onChange: (listener) => this.onChange(listener),
-			serialized: (work) => this.serialized(work),
-			parsed: () => this.parsed(),
+			onReset: (listener) => subscribe(this.resetListeners, listener),
+			onScreenSwitch: (listener) => subscribe(this.switchListeners, listener),
+			onSample: (listener) => subscribe(this.sampleListeners, listener),
 		};
 	}
 
 	write(chunk: Uint8Array): void {
-		if (this.disposed) return;
-		if (chunk.length === 0) return;
-		const pending = this.pendingCarriageReturn;
-		this.pendingCarriageReturn = chunk[chunk.length - 1] === CR;
-		if (this.carriageReturnListeners.size === 0) {
-			this.enqueue(chunk, this.notifyChange);
+		if (this.disposed || chunk.length === 0) return;
+		this.scoped(() => {
+			this.syncAppearance();
+			const cuts = this.scanner.scan(chunk, this.sampleListeners.size > 0);
+			try {
+				this.feed(chunk, cuts);
+			} catch (error) {
+				this.failures.push(error);
+			}
+			this.dispatch();
+		});
+	}
+
+	private feed(chunk: Uint8Array, cuts: readonly Cut[]): void {
+		this.vt.feed(chunk, (step) => {
+			let position = 0;
+			const advance = (limit: number): void => {
+				while (position < limit) {
+					const stop = step(this.codes.oscStart | this.codes.oscEnd | (this.colorReset ? this.codes.ground : 0), limit);
+					this.trackOsc(chunk, stop);
+					position = stop.start + stop.consumed;
+					this.afterStep(stop);
+					if (this.colorReset && (stop.reached & this.codes.oscEnd) !== 0 && stop.end === this.codes.stEsc && chunk[position] !== BACKSLASH) {
+						this.colorReset = false;
+						this.inject(COLOR_RESET_AFTER_ESC);
+					}
+				}
+			};
+			for (const cut of cuts) {
+				advance(cut.at);
+				this.applyCut(cut);
+			}
+			advance(chunk.length);
+		});
+	}
+
+	private dispatch(): void {
+		const outbox = this.outbox;
+		this.outbox = [];
+		for (const out of outbox) {
+			switch (out.kind) {
+				case "reply":
+					this.guard(() => this.reply(out.bytes));
+					break;
+				case "event":
+					for (const listener of this.protocolListeners) this.guard(() => listener(out.event));
+					break;
+			}
+		}
+		this.notifyChange();
+	}
+
+	private queue(event: TerminalProtocolEvent): void {
+		this.stepOutput.push({ kind: "event", event });
+	}
+
+	private guard(run: () => void): void {
+		try {
+			run();
+		} catch (error) {
+			this.failures.push(error);
+		}
+	}
+
+	private scoped(run: () => void): void {
+		const outer = { failures: this.failures, outbox: this.outbox, stepOutput: this.stepOutput };
+		this.failures = [];
+		this.outbox = [];
+		this.stepOutput = [];
+		try {
+			run();
+		} catch (error) {
+			this.failures.push(error);
+		}
+		const failures = this.failures;
+		this.failures = outer.failures;
+		this.outbox = outer.outbox;
+		this.stepOutput = outer.stepOutput;
+		if (failures.length === 1) throw failures[0];
+		if (failures.length > 1) throw new AggregateError(failures, "terminal screen listeners failed");
+	}
+
+	private trackOsc(chunk: Uint8Array, stop: VtStop): void {
+		const bytes = chunk.subarray(stop.start, stop.start + stop.consumed);
+		if (stop.reached & this.codes.oscEnd) {
+			const osc = this.osc;
+			this.osc = undefined;
+			osc?.append(bytes.subarray(0, bytes.length - 1));
+			if (osc && stop.end !== this.codes.cancelled && stop.end !== this.codes.aborted) this.endedOsc = osc.finish();
+		} else {
+			this.osc?.append(bytes);
+		}
+		if (stop.reached & this.codes.oscStart) this.osc = new OscCapture();
+	}
+
+	private afterStep(stop: VtStop): void {
+		if (this.colorReset && (stop.reached & this.codes.ground) !== 0) {
+			this.colorReset = false;
+			this.inject(COLOR_RESET);
+		}
+		const osc = this.endedOsc;
+		this.endedOsc = undefined;
+		this.takeStepOutput(osc?.number === 777 ? "osc777" : "osc9");
+		if (osc) this.handleOsc(osc);
+		if (this.resetPending) {
+			this.resetPending = false;
+			this.osc99 = new Osc99Assembler();
+			for (const listener of this.resetListeners) this.guard(listener);
+		}
+		this.checkAlternate();
+	}
+
+	private takeStepOutput(protocol: "osc9" | "osc777"): void {
+		for (const entry of this.stepOutput) {
+			this.outbox.push(entry.kind === "desktop"
+				? { kind: "event", event: { kind: "desktop_notification", protocol, title: entry.title, body: entry.body, urgency: undefined } }
+				: entry);
+		}
+		this.stepOutput = [];
+	}
+
+	private handleOsc(osc: EndedOsc): void {
+		if (osc.number === 99) {
+			const result = this.osc99.accept(osc.body ?? "");
+			switch (result.kind) {
+				case "none": return;
+				case "query": this.outbox.push({ kind: "reply", bytes: encoder.encode(result.reply) }); return;
+				case "notification":
+					this.outbox.push({ kind: "event", event: { kind: "desktop_notification", protocol: "osc99", title: result.title, body: result.body, urgency: result.urgency } });
+					return;
+			}
+		}
+		if ((osc.number === 10 || osc.number === 11) && osc.body !== undefined && osc.body.split(";").some((part) => part !== "?")) {
+			this.colorReset = true;
+		}
+	}
+
+	private inject(bytes: Uint8Array): void {
+		try {
+			this.feedWhole(this.vt, bytes);
+		} catch (error) {
+			this.failures.push(error);
+		}
+	}
+
+	private feedWhole(vt: VtTerminal, bytes: Uint8Array): void {
+		vt.feed(bytes, (step) => {
+			let position = 0;
+			while (position < bytes.length) {
+				const stop = step(this.codes.oscEnd, bytes.length);
+				position = stop.start + stop.consumed;
+			}
+		});
+	}
+
+	private applyCut(cut: Cut): void {
+		switch (cut.kind) {
+			case "sample":
+				for (const listener of this.sampleListeners) this.guard(listener);
+				return;
+			case "mode_switched":
+				return;
+		}
+	}
+
+	private checkAlternate(): void {
+		const alternate = this.vt.alternate;
+		if (alternate === this.alternate) return;
+		this.alternate = alternate;
+		if (alternate) this.altEpoch++;
+		for (const listener of this.switchListeners) this.guard(() => listener(alternate ? "alternate" : "normal"));
+	}
+
+	private syncAppearance(): void {
+		let appearance: TerminalAppearance;
+		try {
+			appearance = this.appearance();
+		} catch (error) {
+			this.failures.push(error);
 			return;
 		}
-		if (pending && chunk[0] !== LF && chunk[0] !== CR) this.enqueue(NO_BYTES, this.notifyCarriageReturn);
-		let start = 0;
-		for (let index = 0; index + 1 < chunk.length; index++) {
-			if (chunk[index] !== CR || chunk[index + 1] === LF || chunk[index + 1] === CR) continue;
-			this.enqueue(chunk.subarray(start, index + 1), this.notifyCarriageReturn);
-			start = index + 1;
-		}
-		this.enqueue(chunk.subarray(start), this.notifyChange);
+		if (appearance === this.colors) return;
+		const changed = this.colors !== undefined;
+		this.colors = appearance;
+		const colors = DEFAULT_COLORS[appearance];
+		this.vt.setDefaultColors(colors.fg, colors.bg);
+		if (changed && this.vt.mode(2031)) this.outbox.push({ kind: "reply", bytes: this.vt.colorSchemeReport(appearance) });
 	}
 
 	get cols(): number {
@@ -533,122 +923,112 @@ export class TerminalScreen {
 		return this.size.rows;
 	}
 
-	/**
-	 * Reflows the grid to `cols`×`rows`, keeping history within the cell budget at the new width;
-	 * queued after pending writes so they parse at the size they were written for.
-	 */
 	resize(cols: number, rows: number): void {
-		if (this.disposed || (cols === this.requested.cols && rows === this.requested.rows)) return;
-		const size = { cols, rows };
-		this.requested = size;
-		this.enqueue(NO_BYTES, () => {
-			if (this.disposed) return;
-			this.size = size;
-			this.term.resize(cols, rows);
-			this.scrollback = historyRows(cols, rows);
-			this.term.options.scrollback = this.scrollback;
-			this.notifyChange();
+		if (this.disposed || (cols === this.cols && rows === this.rows)) return;
+		this.scoped(() => {
+			this.vt.resize(cols, rows);
+			this.failures.push(...this.vt.takeFailures());
+			this.size = { cols, rows };
+			this.history = historyRows(cols, rows);
+			this.vt.setScrollbackLines(engineScrollback(this.history));
+			this.takeStepOutput("osc9");
+			this.dispatch();
 		});
 	}
 
 	/** Whether the program asked for application cursor keys (DECCKM); arrow keys a person types must follow it. */
 	applicationCursorKeys(): boolean {
-		return this.term.modes.applicationCursorKeysMode;
+		return !this.disposed && this.vt.mode(1);
 	}
 
 	onChange(listener: () => void): () => void {
-		this.changeListeners.add(listener);
-		return () => this.changeListeners.delete(listener);
+		return subscribe(this.changeListeners, listener);
 	}
 
-	private readonly notifyChange = (): void => {
-		this.revision++;
-		for (const listener of this.changeListeners) listener();
-	};
+	onProtocolEvent(listener: (event: TerminalProtocolEvent) => void): () => void {
+		return subscribe(this.protocolListeners, listener);
+	}
 
-	private readonly notifyCarriageReturn = (): void => {
-		for (const listener of this.carriageReturnListeners) listener();
-	};
+	private notifyChange(): void {
+		this.revision++;
+		for (const listener of this.changeListeners) this.guard(listener);
+	}
 
 	parsedRevision(): number {
 		return this.revision;
 	}
 
-	private enqueue(data: Uint8Array | string, parsed?: () => void): void {
-		this.pendingWrites++;
-		this.term.write(data, () => {
-			this.pendingWrites--;
-			if (this.pendingWrites === 0) {
-				const waiters = this.flushWaiters;
-				this.flushWaiters = [];
-				for (const resolve of waiters) resolve();
-			}
-			parsed?.();
-		});
+	private window(vt: VtTerminal = this.vt): { readonly offset: number; readonly history: number } {
+		const scrollback = vt.scrollbackRows;
+		const history = Math.min(scrollback, this.history);
+		return { offset: scrollback - history, history };
 	}
 
-	private flushed(): Promise<void> {
-		if (this.pendingWrites === 0) return Promise.resolve();
-		const { promise, resolve } = Promise.withResolvers<void>();
-		this.flushWaiters.push(resolve);
-		return promise;
+	private windowRows(vt: VtTerminal): WindowRows {
+		const { offset, history } = this.window(vt);
+		const rows: Row[] = [];
+		for (let line = 0; line < history + this.rows; line++) {
+			const row = vt.row(line + offset, this.cols);
+			rows.push(row ? { text: rowText(row.cells), wrapped: row.wrapped } : EMPTY_ROW);
+		}
+		return { rows, history };
 	}
 
-	private serialized<T>(work: () => Promise<T>): Promise<T> {
-		const run = this.observeChain.then(work);
-		this.observeChain = run.catch(() => undefined);
-		return run;
+	private primaryRows(): WindowRows {
+		const clone = this.vt.clone();
+		try {
+			this.feedWhole(clone, LEAVE_ALTERNATE);
+			return this.windowRows(clone);
+		} finally {
+			clone.free();
+		}
 	}
 
-	private parsed(): Promise<void> {
-		return new Promise<void>((resolve) => this.term.write("", resolve));
-	}
-
-	private view(): TerminalView {
-		const buffer = this.term.buffer.active;
-		return {
-			screen: buffer.type,
-			cols: this.cols,
-			rows: this.rows,
-			cursor: { row: buffer.cursorY + 1, col: Math.min(buffer.cursorX, this.cols - 1) + 1 },
-		};
+	private mark(line: number): RowMarker | undefined {
+		const tracked = this.vt.track(line + this.window().offset);
+		return tracked ? new RowMarker(tracked, () => this.window().offset, this.markers) : undefined;
 	}
 
 	private readRows(kind: TerminalScreenKind, start: number, end: number): Row[] {
-		const buffer = kind === "normal" ? this.term.buffer.normal : this.term.buffer.alternate;
 		const rows: Row[] = [];
-		for (let y = start; y < end; y++) {
-			const line = buffer.getLine(y);
-			rows.push({ text: line?.translateToString(false) ?? "", wrapped: line?.isWrapped ?? false });
+		if ((kind === "alternate") !== this.alternate) {
+			const other = kind === "normal" ? this.primaryRows().rows : [];
+			for (let line = start; line < end; line++) rows.push(other[line] ?? EMPTY_ROW);
+			return rows;
+		}
+		const { offset } = this.window();
+		for (let line = start; line < end; line++) {
+			const row = this.vt.row(line + offset, this.cols);
+			rows.push(row ? { text: rowText(row.cells), wrapped: row.wrapped } : EMPTY_ROW);
 		}
 		return rows;
 	}
 
-	snapshot(): TerminalSnapshot {
-		const buffer = this.term.buffer.active;
-		const rows = this.readRows(buffer.type, buffer.baseY, buffer.baseY + this.rows);
-		return { view: this.view(), text: toLines(rows).lines.join("\n") };
+	private view(): TerminalView {
+		return {
+			screen: this.alternate ? "alternate" : "normal",
+			cols: this.cols,
+			rows: this.rows,
+			cursor: { row: this.vt.cursorY + 1, col: Math.min(this.vt.cursorX, this.cols - 1) + 1 },
+		};
 	}
 
-	/** The visible screen once every write so far is parsed; undefined after release. */
-	settledSnapshot(): Promise<TerminalSnapshot | undefined> {
-		const run = this.observeChain.then(async () => {
-			if (this.disposed) return undefined;
-			await this.flushed();
-			return this.snapshot();
-		});
-		this.observeChain = run.catch(() => undefined);
-		return run;
+	private visibleRows(): Row[] {
+		const history = this.window().history;
+		return this.readRows(this.alternate ? "alternate" : "normal", history, history + this.rows);
+	}
+
+	snapshot(): TerminalSnapshot {
+		return { view: this.view(), text: toLines(this.visibleRows()).lines.join("\n") };
 	}
 
 	inputProbe(): (InputScreen & { readonly revision: number; readonly presented: boolean }) | undefined {
-		if (this.disposed || this.pendingWrites > 0) return undefined;
-		const buffer = this.term.buffer.active;
+		if (this.disposed) return undefined;
 		return {
-			kind: buffer.type,
-			rows: this.readRows(buffer.type, buffer.baseY, buffer.baseY + this.rows),
-			cursorRow: buffer.cursorY,
-			cursorCol: Math.min(buffer.cursorX, this.cols),
+			kind: this.alternate ? "alternate" : "normal",
+			rows: this.visibleRows(),
+			cursorRow: this.vt.cursorY,
+			cursorCol: this.vt.pendingWrap ? this.cols : this.vt.cursorX,
 			revision: this.revision,
 			presented: this.presentedRevision === this.revision,
 		};
@@ -658,76 +1038,65 @@ export class TerminalScreen {
 		return !this.disposed && revision === this.revision && this.presentedRevision !== revision;
 	}
 
-	project(): Promise<TerminalProjection> {
-		const run = this.observeChain.then(async () => {
-			if (this.disposed) throw new Error("terminal screen read after release");
-			await new Promise<void>((resolve) => this.term.write("", resolve));
-			const normal = this.term.buffer.normal;
-			const active = this.term.buffer.active;
-			const physicalLines = (kind: TerminalScreenKind, start: number, end: number): readonly string[] => {
-				const lines = this.readRows(kind, start, end).map((row) => row.text.trimEnd());
-				while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-				return Object.freeze(lines);
-			};
-			const cell = active.getNullCell();
-			const words = new Uint32Array(this.rows * this.cols * 3);
-			const chars: string[] = new Array(this.rows * this.cols).fill("");
-			for (let y = 0; y < this.rows; y++) {
-				const line = active.getLine(active.baseY + y);
-				for (let x = 0; x < this.cols; x++) {
-					if (!line?.getCell(x, cell)) continue;
-					const width = cell.getWidth();
-					if (width !== 0 && width !== 1 && width !== 2) throw new Error(`unexpected terminal cell width: ${width}`);
-					const index = y * this.cols + x;
-					chars[index] = cell.getChars();
-					words[index * 3] = cell.isFgPalette() ? PALETTE | cell.getFgColor() : cell.isFgRGB() ? RGB | cell.getFgColor() : 0;
-					words[index * 3 + 1] = cell.isBgPalette() ? PALETTE | cell.getBgColor() : cell.isBgRGB() ? RGB | cell.getBgColor() : 0;
-					words[index * 3 + 2] = PRESENT | (width << WIDTH_SHIFT) |
-						(cell.isBold() ? BOLD : 0) | (cell.isDim() ? DIM : 0) | (cell.isItalic() ? ITALIC : 0) |
-						(cell.isUnderline() ? UNDERLINE : 0) | (cell.isInverse() ? INVERSE : 0) |
-						(cell.isInvisible() ? INVISIBLE : 0) | (cell.isStrikethrough() ? STRIKETHROUGH : 0);
-				}
+	project(): TerminalProjection {
+		if (this.disposed) throw new Error("terminal screen read after release");
+		const { offset, history } = this.window();
+		const words = new Uint32Array(this.rows * this.cols * 3);
+		const chars: string[] = new Array(this.rows * this.cols).fill("");
+		const screen: Row[] = [];
+		for (let y = 0; y < this.rows; y++) {
+			const row = this.vt.row(history + y + offset, this.cols);
+			if (!row) {
+				screen.push(EMPTY_ROW);
+				continue;
 			}
-			const view = this.view();
-			return Object.freeze({
-				view: Object.freeze({ ...view, cursor: Object.freeze(view.cursor) }),
-				retainedLines: physicalLines("normal", 0, normal.baseY + this.rows),
-				screenLines: physicalLines(active.type, active.baseY, active.baseY + this.rows),
-				grid: new TerminalGrid(this.rows, this.cols, words, chars),
-				appearance: this.appearance(),
-				historyMayBeTruncated: normal.baseY >= this.scrollback,
+			screen.push({ text: rowText(row.cells), wrapped: row.wrapped });
+			row.cells.forEach((cell, x) => {
+				const index = y * this.cols + x;
+				chars[index] = cell.chars;
+				words[index * 3] = packColor(cell.style.foreground);
+				words[index * 3 + 1] = packColor(cell.style.background);
+				words[index * 3 + 2] = PRESENT | (cell.width << WIDTH_SHIFT) | packStyle(cell.style);
 			});
+		}
+		const retained = this.alternate
+			? this.primaryRows()
+			: { rows: [...this.readRows("normal", 0, history), ...screen], history };
+		const view = this.view();
+		return Object.freeze({
+			view: Object.freeze({ ...view, cursor: Object.freeze(view.cursor) }),
+			retainedLines: physicalLines(retained.rows),
+			screenLines: physicalLines(screen),
+			grid: new TerminalGrid(this.rows, this.cols, words, chars),
+			appearance: this.appearance(),
+			historyMayBeTruncated: retained.history >= this.history,
 		});
-		this.observeChain = run.catch(() => undefined);
-		return run;
 	}
-	/**
-	 * Must not be called after release.
-	 */
+
 	styledScreen(): StyledScreen {
-		const buffer = this.term.buffer.active;
-		const cell = buffer.getNullCell();
+		const { offset, history } = this.window();
 		const lines: string[] = [];
-		for (let y = 0; y < buffer.baseY + this.rows; y++) {
-			const line = buffer.getLine(y);
-			if (!line) {
+		for (let y = 0; y < history + this.rows; y++) {
+			const row = this.vt.row(y + offset, this.cols);
+			if (!row) {
 				lines.push("");
 				continue;
 			}
 			let end = 0;
-			for (let x = 0; x < this.cols; x++) {
-				if (line.getCell(x, cell) && !isBlankCell(cell)) end = x + 1;
-			}
+			row.cells.forEach((cell, x) => {
+				if (!isBlankCell(cell)) end = x + 1;
+			});
 			let out = "";
 			let current = "";
 			for (let x = 0; x < end; x++) {
-				if (!line.getCell(x, cell) || cell.getWidth() === 0) continue;
-				const sgr = cellSgr(cell);
+				const cell = row.cells[x]!;
+				if (cell.width === 0) continue;
+				const sgr = styleSgr(cell.style);
 				if (sgr !== current) {
 					out += sgr === "" ? "\x1b[0m" : `\x1b[0;${sgr}m`;
 					current = sgr;
 				}
-				out += cell.getChars() || " ";
+				out += cell.chars || " ";
 			}
 			lines.push(current === "" ? out : `${out}\x1b[0m`);
 		}
@@ -740,36 +1109,28 @@ export class TerminalScreen {
 		onLines: (lines: readonly string[]) => void,
 		accept: (handle: TerminalLineSubscription) => boolean,
 		signal?: AbortSignal,
-	): Promise<MonitorStart> {
-		return this.serialized(async (): Promise<MonitorStart> => {
-			await this.parsed();
-			if (signal?.aborted || this.disposed) return "cancelled";
-			if (!isRunning()) return "not_running";
-			const handle = new LineSubscription(this.lineSource, onLines);
-			try {
-				if (!accept(handle)) { handle.cancel(); return "cancelled"; }
-			} catch (error) {
+	): MonitorStart {
+		if (signal?.aborted || this.disposed) return "cancelled";
+		if (!isRunning()) return "not_running";
+		const handle = new LineSubscription(this.lineSource, onLines);
+		try {
+			if (!accept(handle)) {
 				handle.cancel();
-				throw error;
+				return "cancelled";
 			}
-			return "accepted";
-		});
+		} catch (error) {
+			handle.cancel();
+			throw error;
+		}
+		return "accepted";
 	}
 
-	observe(): Promise<TerminalObservation> {
-		const run = this.observeChain.then(() => this.observeNow());
-		this.observeChain = run.catch(() => undefined);
-		return run;
-	}
-
-	private async observeNow(): Promise<TerminalObservation> {
+	observe(): TerminalObservation {
 		if (this.disposed) throw new Error("terminal screen observed after release");
-		await new Promise<void>((resolve) => this.term.write("", resolve));
 		this.presentedRevision = this.revision;
 		const view = this.view();
-		const buffer = this.term.buffer.active;
 
-		if (buffer.type === "alternate") {
+		if (this.alternate) {
 			const rows = this.readRows("alternate", 0, this.rows);
 			const current: ObservedScreen = {
 				screen: "alternate",
@@ -799,9 +1160,9 @@ export class TerminalScreen {
 			};
 		}
 
-		const baseY = buffer.baseY;
-		const top = this.observedTop;
-		const start = top && !top.isDisposed ? Math.min(top.line, baseY) : 0;
+		const baseY = this.window().history;
+		const topLine = this.observedTop?.line();
+		const start = topLine !== undefined ? Math.min(topLine, baseY) : 0;
 		const history = this.readRows("normal", start, baseY);
 		const screen = this.readRows("normal", baseY, baseY + this.rows);
 		const previous = this.lastNormal;
@@ -809,7 +1170,6 @@ export class TerminalScreen {
 		this.lastNormal = { screen: "normal", rows: screen, cursorRow: view.cursor.row, cursorCol: view.cursor.col, altEpoch: 0 };
 		this.lastScreen = "normal";
 
-		// Never start inside a wrapped logical line.
 		const priorRows = previous?.rows ?? [];
 		let skip = 0;
 		while (
@@ -822,10 +1182,10 @@ export class TerminalScreen {
 		}
 		while (skip > 0 && (skip < history.length ? history[skip]! : screen[0])?.wrapped) skip--;
 		const newHistory = history.slice(skip);
-		const historyMayBeTruncated = (top === undefined || top.isDisposed) && baseY >= this.scrollback;
+		const historyMayBeTruncated = topLine === undefined && baseY >= this.history;
 
-		top?.dispose();
-		this.observedTop = this.term.registerMarker(-buffer.cursorY);
+		this.observedTop?.dispose();
+		this.observedTop = this.mark(baseY);
 
 		if (
 			previous &&
@@ -847,15 +1207,15 @@ export class TerminalScreen {
 		};
 	}
 
-	release(): Promise<void> {
+	release(): void {
+		if (this.disposed) return;
+		this.disposed = true;
 		this.changeListeners.clear();
-		const run = this.observeChain.then(async () => {
-			if (this.disposed) return;
-			await this.flushed();
-			this.disposed = true;
-			this.term.dispose();
-		});
-		this.observeChain = run.catch(() => undefined);
-		return run;
+		this.protocolListeners.clear();
+		this.sampleListeners.clear();
+		this.resetListeners.clear();
+		this.switchListeners.clear();
+		for (const marker of [...this.markers]) marker.dispose();
+		this.vt.free();
 	}
 }

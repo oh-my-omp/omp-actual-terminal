@@ -27,6 +27,7 @@
 	"files": [
 		"src",
 		"tern-plugin",
+		"vendor",
 		"README.md",
 		"LICENSE",
 		"CHANGELOG.md"
@@ -87,8 +88,5 @@
 		"@types/node": "latest",
 		"luau-web": "latest",
 		"typescript": "latest"
-	},
-	"dependencies": {
-		"@xterm/headless": "latest"
 	}
 }

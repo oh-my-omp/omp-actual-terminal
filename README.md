@@ -413,8 +413,9 @@ alias omp='omp --hide-thinking'
 #### Terminal output
 
 Every session feeds every byte its child writes, in order, into a headless
-terminal emulator ([`@xterm/headless`](https://www.npmjs.com/package/@xterm/headless))
-of the session's `cols`×`rows`, and each result reports what that terminal
+terminal emulator (the official
+[`libghostty-vt`](https://github.com/ghostty-org/ghostty) WebAssembly build,
+bundled under `vendor/`) of the session's `cols`×`rows`, and each result reports what that terminal
 shows rather than the raw stream. Every read is therefore bounded by the screen
 size; the raw stream goes only to `log_path`.
 
@@ -436,10 +437,15 @@ size; the raw stream goes only to `log_path`.
   whatever terminal omp itself runs in; a command can still set its own `TERM`.
 - **Plain text and cursor in tool results.** Colours stay out of exec/write/kill
   text; Tern's Console and explicit `read term://…/screen.png` show them.
-- **Terminal queries are answered** on the child's input: cursor position and
-  device attributes, and the default foreground/background colours (OSC 10/11).
-  The colours follow omp's theme (light or dark, which in Tern follows
-  Tern's appearance).
+- **Terminal queries are answered** on the child's input: cursor position,
+  device attributes (DA1/DA2), XTVERSION, mode reports (DECRQM, including
+  synchronized output 2026 and colour-scheme 2031), Kitty keyboard flags, the
+  OSC 7501 program-status and OSC 99 notification capability queries, and the
+  default foreground/background colours (OSC 10/11). The colours and the
+  colour-scheme reports follow omp's theme (light or dark, which in Tern
+  follows Tern's appearance); once a program turns mode 2031 on, a theme change
+  is reported to it when its next output arrives. OSC 52/5522 clipboard
+  access is refused and Kitty graphics are never stored.
 - History between calls is bounded by a cell budget (`TERMINAL_HISTORY_CELLS`
   divided by `cols` rows). Lines scrolled past it before a call reports them
   set `history_may_be_truncated: true`; they are only in the log.
@@ -1126,7 +1132,9 @@ src/
 ├── terminal-host.ts      # omp's bash, session-shell seed, shell process and URL mounts, loaded at factory time
 ├── shell.ts              # shell choice (session shell, explicit shell, refused cmd) and argv; omp's POSIX-shell test
 ├── output-safety.ts      # terminal-control stripping and the one-line clamp for titles, commands and metadata
-├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers
+├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events
+├── ghostty-vt.ts         # libghostty-vt WebAssembly binding: ABI from its type manifest, shared callback trampolines
+├── terminal-protocol.ts  # TerminalProtocolEvent ADT and OSC 99 notification assembly
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
 ├── unescape.ts           # C-style escape decoder for `chars`
@@ -1160,6 +1168,9 @@ src/
 tern-plugin/
 ├── plugin.toml           # the Tern plugin's manifest: id, version, `window.luau`
 └── window.luau           # the palette entry that runs `/terminals` in the focused omp pane
+vendor/
+├── ghostty-vt-small.wasm # official libghostty-vt 1.0.2 small WebAssembly build
+└── LICENSE-libghostty-vt # its MIT license
 docs/
 └── DEV.md                # maintainer guide
 ```
