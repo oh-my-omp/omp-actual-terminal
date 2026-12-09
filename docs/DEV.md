@@ -139,7 +139,9 @@ omp --no-extensions -e "$PWD/src/index.ts" --no-session
 Ask the model to start a long-running command through `bash` with
 `pty: true`, drive input with `write_stdin`, and terminate it with
 `kill_session`. Bash/write/kill must draw bash cards whose state matches the
-call's exit and the terminal's job in the tray (a non-zero exit fails both);
+call's exit and, once a call has returned the `job_id`, the terminal's job in
+the tray (a non-zero exit fails both); a call that returned the exit leaves no
+job in the tray or on the jobs page;
 in the ANSI TUI the card's first row is a head row with that state, `Bash` and
 the command. In Tern a `bash` call without `pty` must look exactly as without
 the plugin; monitor/set-on-exit/list use omp's default cards. Running
@@ -458,12 +460,14 @@ reloads of the same version do not.
 ### Terminal jobs
 
 `@oh-my-pi/pi-coding-agent/async/job-manager` must still export
-`AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process})`
+`AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process, foreground})`
 returns the job id (named from `process.command`, e.g. `npm-test`), calls
 `run` with an abort `signal` and a `reportProgress(text)` that sets the job's
 `progressText`, and throws its own
 error at the running-job limit; `run`'s returned text must become the job's
-`resultText` and its thrown message its `errorText`;
+`resultText` and its thrown message its `errorText`; `backgroundJob(id)` must
+promote a foreground job and `releaseForegroundJob(id)` must drop one whose
+result returned inline; `watchJobs(ids)` / `unwatchJobs(ids)` and
 `acknowledgeDeliveries(ids)` must keep a job's result out of delivery and out
 of the run's awaited work, and `cancel(id)` must abort `run` and keep the job
 `cancelled` whatever `run` returns, and
@@ -477,8 +481,10 @@ exit 0 must show the job
 completed, a non-zero exit failed and `kill_session` cancelled, each with the
 last screen above how it returned on the jobs page and the tray card, whose
 `progressText` takes that text too; cancelling the job from the jobs page must
-end the terminal as the Console's End does; and a running terminal alone must
-not keep the run awaiting background work.
+end the terminal as the Console's End does; a call that returned the
+terminal's exit must leave no job on the jobs page, in `read proc://` or in
+`wait`'s `Finished earlier:` list; and a running terminal alone must not keep
+the run awaiting background work.
 
 ### Notice delivery, monitors, input waits and lifecycle
 

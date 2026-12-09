@@ -426,6 +426,7 @@ async function runTerminal(
 	}
 
 	if (session.failureMessage) {
+		job.release();
 		if (source !== undefined) await rm(source, { force: true });
 		return finalizeResponse({
 			wallTimeSec: 0,
@@ -593,7 +594,11 @@ async function runTerminal(
 		});
 	} finally {
 		ctx.pendingSessions.delete(session);
-		if (ctx.store.get(session.id) !== session) void session.release();
+		if (ctx.store.get(session.id) === session) job.background();
+		else {
+			job.release();
+			void session.release();
+		}
 	}
 }
 

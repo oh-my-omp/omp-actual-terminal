@@ -7,7 +7,10 @@ import type { TerminalSnapshot } from "./terminal-screen.ts";
 const SCREEN_REPORT_MS = 500;
 
 /** The part of omp's job manager a terminal's job uses. */
-export type TerminalJobs = Pick<AsyncJobManagerApi, "register" | "acknowledgeDeliveries" | "cancel">;
+export type TerminalJobs = Pick<
+	AsyncJobManagerApi,
+	"register" | "acknowledgeDeliveries" | "cancel" | "backgroundJob" | "releaseForegroundJob" | "watchJobs" | "unwatchJobs"
+>;
 
 /** Where a session's terminals become jobs: the root's manager, owned by the root agent of the session's tree. */
 export interface JobHost {
@@ -97,10 +100,24 @@ export class TerminalJob {
 		}, {
 			ownerId: host.ownerId,
 			process: { command: spec.command, cwd: spec.cwd, pids: spec.pids },
+			foreground: true,
 		});
-		host.manager.acknowledgeDeliveries([id]);
 		job = new TerminalJob(id, host.manager, ended.resolve, report, spec.screen);
 		return job;
+	}
+
+	background(): void {
+		this.manager.watchJobs([this.id]);
+		try {
+			this.manager.backgroundJob(this.id);
+			this.manager.acknowledgeDeliveries([this.id]);
+		} finally {
+			this.manager.unwatchJobs([this.id]);
+		}
+	}
+
+	release(): void {
+		this.manager.releaseForegroundJob(this.id);
 	}
 
 	/** The terminal's screen changed: omp's tray and jobs page show it within {@link SCREEN_REPORT_MS}. */

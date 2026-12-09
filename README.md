@@ -67,13 +67,16 @@ results remain in English.
   for events or completion. Cancelling a call never kills the process. A
   terminal has no deadline unless the call sets `timeout`, and a process that
   exits is never restarted.
-- **Terminals are omp jobs.** Each terminal is registered as an omp background
-  job before its process starts, and the job id omp names from its command
+- **Terminals are omp jobs.** Each terminal is registered as an omp job
+  before its process starts, and the job id omp names from its command
   (`npm test` becomes `npm-test`, a second one `npm-test-2`) is its only id in
-  every tool, result, notice, log name and `term://` address. omp's jobs page
-  lists it, a subagent's under its main agent; cancelling the job there ends
-  the terminal the way the Console's End does. The job ends when the terminal
-  returns: exit 0 completes it, a non-zero exit, signal, `timeout` or failure
+  every tool, result, notice, log name and `term://` address. Once its call
+  returns that `job_id`, omp's jobs page lists it, a subagent's under its main
+  agent; cancelling the job there ends the terminal the way the Console's End
+  does. A call that returns the terminal's exit itself leaves no job behind:
+  neither the jobs page nor `wait` reports that terminal afterwards, also not
+  as a result never read. The job ends when the terminal returns: exit 0
+  completes it, a non-zero exit, signal, `timeout` or failure
   fails it, and `kill_session` or a human's kill cancels it. It never delivers
   a job result to the model (terminal notices report the terminal), and a
   running terminal does not keep a run awaiting background work; an explicit
@@ -152,9 +155,10 @@ results remain in English.
 
 When omp renders natively in Tern:
 
-- **The screen in the tray and on the jobs page.** Each terminal's job
-  carries its current screen, updated within half a second of a change: the
-  tray card shows its last lines, the card's closer look more of them, and
+- **The screen in the tray and on the jobs page.** Once a terminal's call
+  returns its `job_id`, its job carries its current screen, updated within
+  half a second of a change: the tray card shows its last lines, the card's
+  closer look more of them, and
   the jobs page's output pane the whole screen. Once the terminal returns,
   the tray and the jobs page show its last screen followed by how it
   returned. The tray card's Open goes to the jobs page with that terminal
