@@ -148,7 +148,7 @@ describe("OSC protocol notices wake the agent", () => {
 		const h = makeHarness();
 		const { jobId, terminalUrl } = await start(h, [
 			"sleep 1",
-			osc(`7501;state=blocked:kind=permission:app=claude:title=${b64("Run")}:msg=${b64("Allow edit?")}`, "st"),
+			osc(`7501;state=blocked:kind=permission:id=gate:app=claude:title=${b64("Run")}:msg=${b64("Allow edit?")}`, "st"),
 			"sleep 30",
 		].join("; "));
 		assert.ok(await waitFor(() => h.sentMessages.length === 1), "expected one wake");
@@ -160,19 +160,28 @@ describe("OSC protocol notices wake the agent", () => {
 		const notice = notices[0]!;
 		assert.equal(notice.kind, "program_status");
 		assert.equal(notice.job_id, jobId);
+		assert.match(terminalUrl, /^term:\/\/./);
 		assert.equal(notice.terminal_url, terminalUrl);
-		assert.equal(typeof notice.log_path, "string");
+		assert.ok(notice.log_path !== undefined, "log_path missing");
+		assert.ok(existsSync(notice.log_path), notice.log_path);
 		assert.ok(notice.body.kind === "program_status");
 		assert.deepEqual(
-			{ state: notice.body.state, statusKind: notice.body.statusKind, app: notice.body.app, title: notice.body.title, message: notice.body.message },
-			{ state: "blocked", statusKind: "permission", app: "claude", title: "Run", message: "Allow edit?" },
+			{
+				state: notice.body.state,
+				statusKind: notice.body.statusKind,
+				statusId: notice.body.statusId,
+				app: notice.body.app,
+				title: notice.body.title,
+				message: notice.body.message,
+			},
+			{ state: "blocked", statusKind: "permission", statusId: "gate", app: "claude", title: "Run", message: "Allow edit?" },
 		);
 		assert.ok(message.content.includes("claude reports blocked (permission)"), message.content);
 	});
 
 	it("OSC 7501 done and error statuses each wake with their state and message", async () => {
 		const h = makeHarness();
-		const { jobId } = await start(h, [
+		await start(h, [
 			"sleep 1",
 			osc("7501;state=done:app=claude"),
 			"sleep 1",
@@ -191,20 +200,22 @@ describe("OSC protocol notices wake the agent", () => {
 		]);
 	});
 
-	it("non-empty OSC 9 and OSC 777 notifications wake as terminal_notification, an empty OSC 9 does not", async () => {
+	it("non-empty OSC 9, OSC 777 and OSC 99 notifications wake as terminal_notification with their urgency, an empty OSC 9 does not", async () => {
 		const h = makeHarness();
-		const { jobId } = await start(h, [
+		await start(h, [
 			"sleep 1",
 			osc("9;"),
 			"sleep 0.5",
 			osc("9;build finished"),
 			"sleep 0.5",
 			osc("777;notify;Deploy;Succeeded"),
+			"sleep 0.5",
+			osc("99;i=disk:u=2;Disk full", "st"),
 			"sleep 30",
 		].join("; "));
-		assert.ok(await waitFor(() => noticesOfKind(h, "terminal_notification").length === 2), "expected two notification wakes");
+		assert.ok(await waitFor(() => noticesOfKind(h, "terminal_notification").length === 3), "expected three notification wakes");
 		await sleep(1000);
-		assert.equal(noticesOf(h).length, 2);
+		assert.equal(noticesOf(h).length, 3);
 		const bodies = noticesOfKind(h, "terminal_notification").map((notice) => {
 			assert.ok(notice.body.kind === "terminal_notification");
 			return { protocol: notice.body.protocol, title: notice.body.title, body: notice.body.body, urgency: notice.body.urgency };
@@ -212,6 +223,7 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.deepEqual(bodies, [
 			{ protocol: "osc9", title: "", body: "build finished", urgency: null },
 			{ protocol: "osc777", title: "Deploy", body: "Succeeded", urgency: null },
+			{ protocol: "osc99", title: "Disk full", body: "", urgency: "critical" },
 		]);
 	});
 
@@ -269,6 +281,7 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.deepEqual(cleared.session.protocol.statuses, []);
 		assert.equal(cleared.session.protocol.progress, null);
 		assert.equal(cleared.session.protocol.pwd, "/tmp/work");
+		await sleep(1000);
 		assert.equal(h.sentMessages.length, 0);
 	});
 
@@ -291,7 +304,7 @@ describe("OSC protocol notices wake the agent", () => {
 	it("the identical blocked payload printed twice wakes once", async () => {
 		const h = makeHarness();
 		const payload = `7501;state=blocked:kind=question:app=claude:title=${b64("Pick")}:msg=${b64("Which one?")}`;
-		const { jobId } = await start(h, ["sleep 1", osc(payload), "sleep 1", osc(payload), "sleep 30"].join("; "));
+		await start(h, ["sleep 1", osc(payload), "sleep 1", osc(payload), "sleep 30"].join("; "));
 		assert.ok(await waitFor(() => noticesOfKind(h, "program_status").length === 1), "expected the first wake");
 		await sleep(2000);
 		assert.equal(noticesOf(h).length, 1);
@@ -299,7 +312,7 @@ describe("OSC protocol notices wake the agent", () => {
 
 	it("blocked then error with the same id printed back to back deliver one notice with state error", async () => {
 		const h = makeHarness();
-		const { jobId } = await start(h, [
+		await start(h, [
 			"sleep 1",
 			`printf '\\033]7501;state=blocked:app=claude\\007\\033]7501;state=error:app=claude:msg=${b64("Crashed")}\\007'`,
 			"sleep 30",
@@ -359,5 +372,45 @@ describe("OSC protocol notices wake the agent", () => {
 		await sleep(1000);
 		assert.equal(h.sentMessages.length, 0, JSON.stringify(noticesOf(h)));
 		assert.match((await listing(h, jobId)).text, /^\s+status: claude blocked \(permission\)$/m);
+	});
+
+	it("notifications printed during the bash call that started the terminal never wake, and the same notification printed after the call does", { timeout: 15_000 }, async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		const printed = marker("burst-printed");
+		const again = marker("again");
+		const exitMarker = marker("attached-exit");
+		const r = await h.call("bash", {
+			pty: true,
+			title: "Protocol notices",
+			yield_time_ms: 3000,
+			command: [
+				"for i in $(seq 1 7); do printf '\\033]9;note %s\\007' $i; done",
+				`touch "${printed}"`,
+				waitMarker(again),
+				osc("9;note 1"),
+				waitMarker(exitMarker),
+			].join("; "),
+		});
+		const returnedAt = Date.now();
+		const jobId: string = r.details.job_id;
+		assert.equal(typeof jobId, "string", JSON.stringify(r.details));
+		h.jobs.push(jobId);
+		assert.ok(existsSync(printed), "the burst must have been printed while bash was collecting");
+		assert.ok(statSync(printed).mtimeMs <= returnedAt);
+		await h.finalizeTool(r.toolCallId);
+		await sleep(1000);
+		assert.equal(h.sentMessages.length, 0, JSON.stringify(noticesOf(h)));
+
+		writeFileSync(again, "");
+		assert.ok(await waitFor(() => noticesOf(h).length === 1), "the notification printed after the call should wake");
+		const body = noticesOf(h)[0]!.body;
+		assert.ok(body.kind === "terminal_notification");
+		assert.deepEqual([body.body, body.folded], ["note 1", 0]);
+
+		writeFileSync(exitMarker, "");
+		assert.ok(await waitFor(async () => (await listing(h, jobId)).session?.running === false), "process should exit");
+		await sleep(1000);
+		assert.equal(noticesOf(h).length, 1, JSON.stringify(noticesOf(h)));
 	});
 });

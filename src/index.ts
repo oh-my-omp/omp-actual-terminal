@@ -455,6 +455,7 @@ async function runTerminal(
 		session.onExit(() => clearTimeout(timer));
 	}
 
+	const detachCall = session.attach();
 	ctx.pendingSessions.add(session);
 	try {
 		const start = Date.now();
@@ -599,6 +600,7 @@ async function runTerminal(
 			},
 		});
 	} finally {
+		detachCall();
 		ctx.pendingSessions.delete(session);
 		if (ctx.store.get(session.id) === session) job.background();
 		else {

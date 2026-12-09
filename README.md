@@ -139,13 +139,13 @@ results remain in English.
 - **Input-wait alerts.** With or without a monitor, a session whose screen
   settles on a prompt the agent has not seen (a debconf/whiptail dialog such as
   the sshd_config question during `apt upgrade`, `[Y/n]`, a password, a pager)
-  wakes the agent.
+  wakes the agent, unless its program reports an OSC 7501 `blocked` status,
+  which wakes the agent by itself.
 - **Program status and notifications.** A program that reports through the
   terminal protocol itself (OSC 7501 status `blocked`, `done` or `error`, or a
   non-empty OSC 9, 777 or 99 notification) wakes the agent without a monitor;
   its other reports (`working`, `idle`, progress, shell-integration marks,
-  title, working directory, bell) only update the state `list_sessions` and the
-  terminal's omp job show. See
+  title, working directory, bell) never wake it. See
   [Program status and notifications](#program-status-and-notifications).
 - **omp-native presentation.** `bash`, `write_stdin` and `kill_session`
   render as bash cards built from omp's own UI nodes (command line, output,
@@ -167,7 +167,7 @@ When omp renders natively in Tern:
 - **The screen in the tray and on the jobs page.** Once a terminal's call
   returns its `job_id`, its job carries its current screen, preceded by its
   program status and progress lines when the program reports any, updated
-  within half a second of a change: the tray card shows its last lines, the
+  within half a second of a change to the screen or those lines: the tray card shows its last lines, the
   card's closer look more of them, and
   the jobs page's output pane the whole screen. Once the terminal returns,
   the tray and the jobs page show its last screen followed by how it
@@ -701,8 +701,8 @@ command output, and gives the read address. It is heuristic: a screen read throu
 `read term://…` does not count as shown, and shells, progress lines and
 prompts away from the cursor are ignored. A newer alert for the same session
 replaces an undelivered one; a failed send is retried at the next safe
-boundary while the screen is unchanged and unseen. A program that reports its
-state through the terminal protocol needs no such guess; see
+boundary while the screen is unchanged and unseen. A program that reports
+`blocked` through the terminal protocol needs no such guess; see
 [Program status and notifications](#program-status-and-notifications).
 
 ### Program status and notifications
@@ -724,10 +724,12 @@ these reports for every terminal.
 
 Text a program sends is labelled as output, not as user instructions.
 
-**They never wake the agent** and only update the state that `list_sessions`
-and the terminal's omp job show: an OSC 7501 status of `working`, `idle` or
+**They never wake the agent**: an OSC 7501 status of `working`, `idle` or
 `clear`, OSC 9;4 progress, OSC 133 shell-integration marks, OSC 0/2 window
-titles, OSC 7 working directories and a bare BEL. The job's progress is the
+titles, OSC 7 working directories and a bare BEL. Statuses, progress and the
+working directory show in `list_sessions` and in the terminal's omp job; the
+window title and the last shell-integration mark show only in the `protocol`
+details of `list_sessions`; a bare BEL leaves nothing. The job's progress is the
 status, progress and `cwd:` lines, a blank line, then the screen; with nothing
 reported it is the screen alone. See [`list_sessions`](#list_sessions) for the
 lines.
@@ -747,13 +749,17 @@ lines.
 - **Notification limit.** Each terminal wakes the agent for at most 5
   notifications per minute; the rest are folded into one notice, sent when the
   minute ends or the terminal exits, that shows the latest of them and the
-  number of other notifications folded into it. An identical notification
-  (same protocol, title, body and urgency) within 10 seconds of the last one
-  is ignored, and so is one with neither title nor body.
-- **While a call collects output.** Nothing extra is sent while a `bash` or
-  `write_stdin` call is collecting that terminal's output, because its result
-  shows the screen. The report still shows in `list_sessions`; the program
-  reporting it again after the call wakes the agent.
+  number of other notifications folded into it. A notification identical
+  (same protocol, title, body and urgency) to one that woke the agent or was
+  folded in the last 10 seconds is ignored, and so is one with neither title
+  nor body.
+- **While a call has the terminal.** Nothing is sent for a report that arrives
+  while the `bash` call that started the terminal has not returned, or while a
+  `write_stdin` call is collecting its output, because the call's result shows
+  the screen; such a notification does not count toward the limit or the
+  10-second repeat either. A status reported then still shows in
+  `list_sessions`, and the program reporting it again after the call wakes the
+  agent.
 - **After finished work.** Only an `error` status counts as a terminal problem;
   the other notices follow the [Finished work](#finished-work) rules.
 

@@ -45,8 +45,8 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 - **工作完成后保持安静。** 主 agent 停下时，任何通知发出之前先判定它的最终回复（OMP 的 judge，否则 `@smol`，否则 Todo 列表）；工作已完成时，已返回的终端被回收，并且直到下一次运行开始，只有终端出问题（`abnormal_return`，或 `program_status` 的 error）才触发新的轮次。已完成的子 agent 遵循同一规则。见[完成的工作](#finished-work)。
 - **可选的完成唤醒。** `on_exit: "wake"` 让后台进程在无人观察时退出后唤醒一次 agent；`set_on_exit` 可以取消。
 - **等待匹配输出。** `monitor` 不消费输出地观察已有会话，在匹配批次、judge 模型判定满足所述意图的新屏幕或结束时唤醒模型；默认最多成功返回十次。monitor 20 分钟没有返回时，会提醒 agent 一次去检查会话。
-- **等待输入提醒。** 无论有没有 monitor，会话屏幕停在 agent 还没看过的提示上（`apt upgrade` 询问 sshd_config 这类 debconf/whiptail 对话框、`[Y/n]`、密码、分页器）时，都会唤醒 agent。
-- **程序状态与通知。** 程序自己通过终端协议上报（OSC 7501 状态 `blocked`、`done` 或 `error`，或非空的 OSC 9、777、99 通知）时，不需要 monitor 就会唤醒 agent；它的其余上报（`working`、`idle`、进度、shell 集成标记、标题、工作目录、响铃）只更新 `list_sessions` 和该终端的 omp job 显示的状态。见[程序状态与通知](#program-status-and-notifications)。
+- **等待输入提醒。** 无论有没有 monitor，会话屏幕停在 agent 还没看过的提示上（`apt upgrade` 询问 sshd_config 这类 debconf/whiptail 对话框、`[Y/n]`、密码、分页器）时，都会唤醒 agent；程序上报了 OSC 7501 `blocked` 状态时除外，这条上报本身会唤醒 agent。
+- **程序状态与通知。** 程序自己通过终端协议上报（OSC 7501 状态 `blocked`、`done` 或 `error`，或非空的 OSC 9、777、99 通知）时，不需要 monitor 就会唤醒 agent；它的其余上报（`working`、`idle`、进度、shell 集成标记、标题、工作目录、响铃）从不唤醒 agent。见[程序状态与通知](#program-status-and-notifications)。
 - **omp 原生呈现。** `bash`、`write_stdin` 和 `kill_session` 渲染为用 omp 自己的 UI 节点搭成的 bash 卡片（命令行、输出、带退出码、job id 和耗时的状态行、错误配色），在 ANSI TUI 和 Tern 里都是如此；在 Tern 里，不带 `pty` 的 `bash` 调用保留 omp 自己的卡片。
 - **按需打开、给人用的 Console。** 启动终端不会打开任何东西。在 ANSI TUI 里，`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals npm-test` 直接打开该 id。Tern 里同样有这条命令，本包的 Tern 插件还提供一个命令面板入口，让聚焦的 omp 窗格执行它。在 Console 里可以看到终端最新的输出、向终端输入、离开后让它继续运行，或结束它，都不需要调用工具。
 
@@ -56,7 +56,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 当 omp 在 Tern 里原生渲染时：
 
-- **tray 与 jobs 页面上的屏幕。** 终端的调用返回 `job_id` 之后，它的 job 带着它的当前屏幕（程序上报了状态或进度时，屏幕前还有对应的状态行），屏幕变化后半秒内更新：tray 卡片显示最后几行，卡片的展开预览显示更多行，jobs 页面的输出区显示整屏。终端返回后，tray 和 jobs 页面显示它的最后一屏，后接它的返回方式。tray 卡片的 Open 进入 jobs 页面并选中这个终端。
+- **tray 与 jobs 页面上的屏幕。** 终端的调用返回 `job_id` 之后，它的 job 带着它的当前屏幕（程序上报了状态或进度时，屏幕前还有对应的状态行），屏幕或这些行变化后半秒内更新：tray 卡片显示最后几行，卡片的展开预览显示更多行，jobs 页面的输出区显示整屏。终端返回后，tray 和 jobs 页面显示它的最后一屏，后接它的返回方式。tray 卡片的 Open 进入 jobs 页面并选中这个终端。
 - **打开 Console。** 终端启动时不打开任何 Console。在 Tern 里，命令面板中的 `omp：打开终端控制台`（界面语言为英文时显示 `omp: Open terminal Console`）让聚焦的 omp 窗格执行 `/terminals`；没有聚焦的 omp agent 窗格时只弹出提示 `没有聚焦的 omp 窗格`（`No omp pane is focused`）。`/terminals` 列出本会话的终端——job id、标题和状态，子 agent 的也在内——并打开所选终端的 Console；`/terminals npm-test` 打开该 id。job id 可作为参数补全。界面无法显示 Console、id 不存在、没有终端，或该界面已有 Console 在显示时，命令只发出通知而不打开：每个界面同时只有一个 Console。终端不再出现在列表里时，它的 Console 自动关闭；离开 Console 从不停止终端，所以之后还能用同样的入口再次打开。
 - **Console。** Console 把终端显示为全屏页，框架与 omp 自己的 Console 相同，题头是 job id、标题和状态：显示保留的历史和当前屏幕中最新的若干行（行数与 Console 网格相同），带颜色，跟随新输出。更早的行收起为一行计数（ANSI TUI 里是 `… N more lines`，Tern 里是可展开的 `N earlier lines`），所以无论历史多长，最新输出和「结束」「离开」都留在视野里。键入的按键按 omp 的 Console 的方式发给终端，模型能看到效果；模型用 `write_stdin` 写入的内容也立即显示在这里。Esc /「离开」关闭 Console，终端继续运行；「结束」按人工结束处理这个终端，它的 job 显示为已取消。
 - **尺寸。** Console 打开期间，终端采用 Console 的网格，模型此时读到的也是这个网格；离开后，终端恢复为其调用启动它时的 `cols`/`rows`。
@@ -368,7 +368,7 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
 
 提醒写明会话、标题和命令，把提示行作为命令输出引用，并给出读取地址。它是启发式的：用 `read term://…`
 读过的屏幕不算展示过；shell 提示符、进度行以及不在光标处的提示都会被忽略。同一会话较新的提醒会替换尚未送达的旧提醒；
-发送失败时，只要屏幕没变、也没被展示过，就在下一个安全边界重试。通过终端协议上报自身状态的程序不需要这种猜测，见[程序状态与通知](#program-status-and-notifications)。
+发送失败时，只要屏幕没变、也没被展示过，就在下一个安全边界重试。通过终端协议上报 `blocked` 的程序不需要这种猜测，见[程序状态与通知](#program-status-and-notifications)。
 
 <a id="program-status-and-notifications"></a>
 
@@ -383,12 +383,12 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
 
 程序发来的文字被标注为输出，而不是用户指令。
 
-**以下上报从不唤醒 agent**，只更新 `list_sessions` 和该终端的 omp job 显示的状态：OSC 7501 状态 `working`、`idle` 或 `clear`，OSC 9;4 进度，OSC 133 shell 集成标记，OSC 0/2 窗口标题，OSC 7 工作目录，以及单独的 BEL。job 的进度文字是状态行、进度行和 `cwd:` 行，一个空行，然后是屏幕；什么都没上报时只有屏幕。各行的写法见 [`list_sessions`](#list_sessions)。
+**以下上报从不唤醒 agent**：OSC 7501 状态 `working`、`idle` 或 `clear`，OSC 9;4 进度，OSC 133 shell 集成标记，OSC 0/2 窗口标题，OSC 7 工作目录，以及单独的 BEL。状态、进度和工作目录显示在 `list_sessions` 和该终端的 omp job 里；窗口标题和最近一次 shell 集成标记只出现在 `list_sessions` 的 `protocol` 详情里；单独的 BEL 不留下任何状态。job 的进度文字是状态行、进度行和 `cwd:` 行，一个空行，然后是屏幕；什么都没上报时只有屏幕。各行的写法见 [`list_sessions`](#list_sessions)。
 
 - **临时状态。**`working` 或 `blocked` 状态在程序清除它（空状态 id 清除所有状态）、新的 shell 提示符开始（OSC 133 prompt start）、终端重置和终端退出时结束。进度在程序移除它，以及同样这三种情况下结束。`idle`、`done` 和 `error` 状态保留到程序清除它们为止。
 - **重复上报。**`blocked`、`done` 或 `error` 上报与该终端同一状态 id 的上一次 `blocked`、`done` 或 `error` 上报完全相同时，不会唤醒 agent，直到终端退出。同一状态 id 的更新在[通知](#terminal-notices)的合并等待内只送达最新一条；`blocked` 状态在送达前被清除、被替换或已结束的，直接丢弃。
-- **通知限流。**每个终端每分钟最多有 5 条通知唤醒 agent；其余的折成一条通知，在这一分钟结束或终端退出时发送，显示其中最新的一条和折进去的其他通知条数。与上一条完全相同（协议、标题、正文和紧急程度都相同）且间隔不到 10 秒的通知会被忽略，标题和正文都为空的通知也一样。
-- **调用收集输出期间。**`bash` 或 `write_stdin` 调用正在收集该终端输出时不额外发送任何通知，因为它的结果已展示屏幕。上报仍会显示在 `list_sessions` 中；调用结束后程序再次上报它时会唤醒 agent。
+- **通知限流。**每个终端每分钟最多有 5 条通知唤醒 agent；其余的折成一条通知，在这一分钟结束或终端退出时发送，显示其中最新的一条和折进去的其他通知条数。与最近 10 秒内唤醒过 agent 或被折叠的某条通知完全相同（协议、标题、正文和紧急程度都相同）的通知会被忽略，标题和正文都为空的通知也一样。
+- **调用占用终端期间。**启动该终端的 `bash` 调用尚未返回、或 `write_stdin` 调用正在收集它的输出时到达的上报不发送任何通知，因为调用结果已展示屏幕；这期间的通知也不计入限流和 10 秒去重。期间上报的状态仍显示在 `list_sessions` 中，调用结束后程序再次上报时会唤醒 agent。
 - **工作完成之后。**只有 `error` 状态算终端问题；其余通知遵循[完成的工作](#finished-work)的规则。
 
 ### `kill_session`

@@ -180,11 +180,13 @@ async function startProtocolTerminal(h: Harness): Promise<{ sid: string; go: () 
 	const boom = Buffer.from("boom").toString("base64");
 	const script = [
 		"sleep 1",
-		osc("7501;state=done:app=claude"),
+		osc("7501;state=done:id=tests:app=claude"),
+		"sleep 0.5",
 		osc("9;build finished"),
-		osc("7501;state=blocked:kind=permission:app=claude"),
+		"sleep 0.5",
+		osc("7501;state=blocked:kind=permission:id=gate:app=claude"),
 		`while [ ! -f '${flag}' ]; do sleep 0.1; done`,
-		osc(`7501;state=error:app=claude:msg=${boom}`),
+		osc(`7501;state=error:id=gate:app=claude:msg=${boom}`),
 		"sleep 30",
 	].join("; ");
 	const { sid } = await startBackground(h, script);
@@ -238,7 +240,7 @@ describe("a subagent's terminals across omp's park", { skip: process.platform ==
 		assert.equal(first.sent.length, 0, "nothing went to the parked activation");
 	});
 
-	it("a parked agent is not revived by program status done/blocked or a notification, but by a program status error", async () => {
+	it("a parked agent is not revived by program status done/blocked or a notification, but by a program status error", { timeout: 15_000 }, async () => {
 		const first = makeHarness();
 		await first.emit("session_start");
 		const terminal = await startProtocolTerminal(first);
@@ -256,6 +258,8 @@ describe("a subagent's terminals across omp's park", { skip: process.platform ==
 			const notices = revived!.sent[0].message.details.notices;
 			assert.deepEqual(notices.map((n) => [n.job_id, n.kind]), [[terminal.sid, "program_status"]]);
 			assert.deepEqual([notices[0].body.state, notices[0].body.app, notices[0].body.message], ["error", "claude", "boom"]);
+			await quiet();
+			assert.equal(revived!.sent.length, 1);
 			assert.equal(first.sent.length, 0, "nothing went to the parked activation");
 		} finally {
 			terminal.cleanup();
@@ -287,7 +291,7 @@ describe("a subagent's terminals across omp's park", { skip: process.platform ==
 		assert.deepEqual(first.sent[0].message.details.notices.map((n) => [n.job_id, n.kind]), [[problem.sid, "abnormal_return"]]);
 	});
 
-	it("an idle adopted agent gets no turn from program status done/blocked or a notification, and one from a program status error", async () => {
+	it("an idle adopted agent gets no turn from program status done/blocked or a notification, and one from a program status error", { timeout: 15_000 }, async () => {
 		const first = makeHarness();
 		await first.emit("session_start");
 		omp.adopted = true;
@@ -301,6 +305,8 @@ describe("a subagent's terminals across omp's park", { skip: process.platform ==
 			const notices = first.sent[0].message.details.notices;
 			assert.deepEqual(notices.map((n) => [n.job_id, n.kind]), [[terminal.sid, "program_status"]]);
 			assert.deepEqual([notices[0].body.state, notices[0].body.app, notices[0].body.message], ["error", "claude", "boom"]);
+			await quiet();
+			assert.equal(first.sent.length, 1);
 		} finally {
 			terminal.cleanup();
 		}

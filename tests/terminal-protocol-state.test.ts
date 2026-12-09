@@ -36,6 +36,7 @@ interface Harness {
 	readonly wakes: Wake[];
 	readonly timers: Timer[];
 	readonly clock: { now: number };
+	readonly attachment: { attached: boolean };
 	write(text: string): void;
 	fire(): void;
 }
@@ -44,8 +45,10 @@ function harness(t: TestContext): Harness {
 	const wakes: Wake[] = [];
 	const timers: Timer[] = [];
 	const clock = { now: 1_000_000 };
+	const attachment = { attached: false };
 	const state = new TerminalProtocolState({
 		onWake: (body, current) => wakes.push({ body, current }),
+		attached: () => attachment.attached,
 		now: () => clock.now,
 		setTimeoutFn: (cb, ms) => {
 			const timer: Timer = { cb, ms, cleared: false };
@@ -65,6 +68,7 @@ function harness(t: TestContext): Harness {
 		wakes,
 		timers,
 		clock,
+		attachment,
 		write: (text) => screen.write(encoder.encode(text)),
 		fire: () => {
 			const live = timers.filter((timer) => !timer.cleared);
@@ -109,6 +113,15 @@ describe("TerminalProtocolState program status wakes", () => {
 			message: "Allow tool run?",
 			progress: null,
 		});
+	});
+
+	it("records a status reported while attached without waking", (t) => {
+		const h = harness(t);
+		h.attachment.attached = true;
+		h.write(blockedOsc("job-1"));
+		assert.deepEqual(h.wakes, []);
+		assert.equal(h.state.blocked(), true);
+		assert.deepEqual(h.state.summary().statuses.map((entry) => [entry.statusId, entry.state]), [["job-1", "blocked"]]);
 	});
 
 	it("keeps a blocked wake current when the program reports the identical status again", (t) => {
@@ -480,6 +493,31 @@ describe("TerminalProtocolState notifications", () => {
 		for (let index = 0; index < 50; index++) h.write("\x1b]9;same\x07");
 		assert.equal(h.wakes.length, 1);
 		assert.deepEqual(h.timers, []);
+	});
+
+	it("drops notifications that arrive while attached without using the repeat interval, the burst or the fold", (t) => {
+		const h = harness(t);
+		h.attachment.attached = true;
+		for (let index = 0; index < NOTIFICATION_BURST + 2; index++) h.write(`\x1b]9;note ${index}\x07`);
+		assert.deepEqual(h.wakes, []);
+		assert.deepEqual(h.timers, []);
+		h.attachment.attached = false;
+		for (let index = 0; index < NOTIFICATION_BURST; index++) h.write(`\x1b]9;note ${index}\x07`);
+		assert.deepEqual(notificationBodies(h.wakes).map((body) => [body.body, body.folded]), Array.from({ length: NOTIFICATION_BURST }, (_, index) => [`note ${index}`, 0]));
+		assert.deepEqual(h.timers, []);
+		h.state.exited();
+		assert.equal(h.wakes.length, NOTIFICATION_BURST);
+	});
+
+	it("drops a folded notification whose window closes while attached", (t) => {
+		const h = harness(t);
+		for (let index = 0; index < NOTIFICATION_BURST + 2; index++) h.write(`\x1b]9;note ${index}\x07`);
+		assert.equal(h.wakes.length, NOTIFICATION_BURST);
+		h.attachment.attached = true;
+		h.fire();
+		h.attachment.attached = false;
+		h.state.exited();
+		assert.equal(h.wakes.length, NOTIFICATION_BURST);
 	});
 
 	it("ignores an empty notification", (t) => {

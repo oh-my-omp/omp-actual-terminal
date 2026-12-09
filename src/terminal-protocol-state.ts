@@ -50,6 +50,7 @@ export type ProtocolWakeBody = ProgramStatusBody | TerminalNotificationBody;
 
 export interface ProtocolStateOptions {
 	readonly onWake: (body: ProtocolWakeBody, current: () => boolean) => void;
+	readonly attached: () => boolean;
 	readonly now?: () => number;
 	readonly setTimeoutFn?: (cb: () => void, ms: number) => unknown;
 	readonly clearTimeoutFn?: (handle: unknown) => void;
@@ -75,6 +76,10 @@ function realSetTimeout(cb: () => void, ms: number): unknown {
 
 function realClearTimeout(handle: unknown): void {
 	clearTimeout(handle as NodeJS.Timeout);
+}
+
+function assertNever(value: never): never {
+	throw new Error(`unhandled protocol event: ${JSON.stringify(value)}`);
 }
 
 function sameEntry(a: ProgramStatusEntry, b: ProgramStatusEntry): boolean {
@@ -163,6 +168,7 @@ export class TerminalProtocolState {
 			case "render_hold":
 				return;
 		}
+		assertNever(event);
 	}
 
 	exited(): void {
@@ -220,7 +226,7 @@ export class TerminalProtocolState {
 						return latest !== undefined && sameEntry(latest, entry);
 					}
 					: () => true;
-				this.opts.onWake(body, current);
+				this.wake(body, current);
 				return;
 			}
 		}
@@ -276,6 +282,7 @@ export class TerminalProtocolState {
 
 	private applyNotification(value: NotificationValue): void {
 		if (value.title === "" && value.body === "") return;
+		if (this.opts.attached()) return;
 		const now = this.now();
 		for (const [key, at] of this.accepted) if (now - at >= NOTIFICATION_REPEAT_MS) this.accepted.delete(key);
 		const key = notificationKey(value);
@@ -324,7 +331,12 @@ export class TerminalProtocolState {
 			urgency: value.urgency,
 			folded,
 		};
-		this.opts.onWake(body, () => true);
+		this.wake(body, () => true);
+	}
+
+	private wake(body: ProtocolWakeBody, current: () => boolean): void {
+		if (this.opts.attached()) return;
+		this.opts.onWake(body, current);
 	}
 }
 

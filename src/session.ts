@@ -103,8 +103,8 @@ export class ExecSession {
 		this.logPath = join(tmpdir(), sessionLogName(id));
 		this.size = { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
 		this.protocol = new TerminalProtocolState({
+			attached: () => this.attachments > 0,
 			onWake: (body, current) => {
-				if (this.attachments > 0) return;
 				opts.onProtocolAlert?.({
 					notice: {
 						identity: { jobId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
@@ -398,8 +398,15 @@ export class ExecSession {
 		return "accepted";
 	}
 
-	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
+	attach(): () => void {
 		this.attachments++;
+		return () => {
+			this.attachments--;
+		};
+	}
+
+	async collect(opts: { deadlineMs: number; externalAbort?: AbortSignal; beforeObserve?: () => void }): Promise<CollectResult> {
+		const detach = this.attach();
 		try {
 			await waitForExitOrDeadline({
 				exited: this.exited,
@@ -412,7 +419,7 @@ export class ExecSession {
 			opts.beforeObserve?.();
 			return { kind: "screen", observation: screen.observe(), terminalUrl: this.terminalUrl };
 		} finally {
-			this.attachments--;
+			detach();
 		}
 	}
 
