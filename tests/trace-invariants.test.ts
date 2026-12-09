@@ -13,6 +13,7 @@ import { stubTerminalHost } from "./stub-shell.ts";
 
 const live = new Set<Harness>();
 const strays = new Set<number>();
+const markers = new Set<string>();
 
 async function started(options: HarnessOptions = {}): Promise<Harness> {
 	const h = await createHarness({ endToolCalls: true, ...options });
@@ -22,14 +23,21 @@ async function started(options: HarnessOptions = {}): Promise<Harness> {
 }
 
 afterEach(async () => {
-	for (const h of live) await h.shutdown();
-	live.clear();
-	for (const pid of strays) {
+	const activeMarkers = [...markers];
+	markers.clear();
+	const pids = new Set(strays);
+	strays.clear();
+	for (const marker of activeMarkers) {
+		for (const pid of markedProcesses(marker)) pids.add(pid);
+	}
+	for (const pid of pids) {
 		try {
 			process.kill(pid, "SIGKILL");
 		} catch {}
 	}
-	strays.clear();
+	const harnesses = [...live];
+	live.clear();
+	for (const h of harnesses) await h.shutdown();
 });
 
 function markedProcesses(marker: string): number[] {
@@ -54,13 +62,14 @@ function holdersOf(marker: string): string {
 }
 
 const DETACH =
-	"my $pid = fork(); if ($pid == 0) { POSIX::setsid(); exec { $ARGV[0] } @ARGV or exit 127; } waitpid($pid, 0); exit($? >> 8);";
+	"my $pid = fork(); if ($pid == 0) { POSIX::setsid(); open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null'; exec { $ARGV[0] } @ARGV or exit 127; } waitpid($pid, 0); exit($? >> 8);";
 
 function detachingShell(spec: ShellProcessSpec): readonly string[] {
 	return ["perl", "-MPOSIX", "-e", DETACH, ...stubTerminalHost().shellProcess(spec)];
 }
 
 async function startHolders(h: Harness, marker: string): Promise<string> {
+	markers.add(marker);
 	const started = await h.call("bash", { pty: true, title: "Holders", command: holdersOf(marker), yield_time_ms: 250 });
 	const jobId = started.details.job_id;
 	assert.ok(jobId !== undefined, JSON.stringify(started.details));
@@ -207,7 +216,7 @@ describe("trace: one wake per terminal exit", { skip: process.platform === "win3
 	it("a terminal that exits while the agent is idle wakes it exactly once", async () => {
 		const timers = new ManualTimers();
 		const h = await started({ lifecycleClock: timers.clock });
-		const jobId = await backgroundWake(h, "sleep 0.3");
+		const jobId = await backgroundWake(h, "sleep 0.5");
 		await deliveredWake(h, timers, jobId);
 		await h.call("list_sessions", {});
 		await h.emit({ type: "agent_end", messages: [] });
@@ -224,7 +233,7 @@ describe("trace: one wake per terminal exit", { skip: process.platform === "win3
 				send();
 			},
 		});
-		const jobId = await backgroundWake(h, "sleep 0.3");
+		const jobId = await backgroundWake(h, "sleep 0.5");
 		await deliveredWake(h, timers, jobId);
 		assert.equal(exitWakes(h, jobId), 2);
 		assert.throws(() => assertSingleWake(h, jobId), /woke the agent 2 times/);
@@ -236,7 +245,7 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 		const timers = new ManualTimers();
 		const h = await todoGated(timers);
 		await h.emit({ type: "agent_start" });
-		const jobId = await backgroundWake(h, "sleep 0.3");
+		const jobId = await backgroundWake(h, "sleep 0.5");
 		await finishTurn(h, "All work is finished and delivered.");
 		assert.ok(
 			await waitFor(async () => {
@@ -257,7 +266,7 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 		const timers = new ManualTimers();
 		const h = await todoGated(timers);
 		await h.emit({ type: "agent_start" });
-		const jobId = await backgroundWake(h, "sleep 0.3; exit 3");
+		const jobId = await backgroundWake(h, "sleep 0.5; exit 3");
 		await finishTurn(h, "All work is finished and delivered.");
 		assert.ok(
 			await waitFor(async () => {
@@ -293,7 +302,7 @@ describe("trace: compaction holds notices behind its barrier", { skip: process.p
 	it("a wake raised during auto-compaction is delivered once, after compaction ends", async () => {
 		const timers = new ManualTimers();
 		const h = await started({ lifecycleClock: timers.clock });
-		const jobId = await backgroundWake(h, "sleep 0.3");
+		const jobId = await backgroundWake(h, "sleep 0.5");
 		await h.emit({ type: "auto_compaction_start", reason: "threshold", action: "context-full" });
 		await exited(h, jobId);
 		await timers.drain();
