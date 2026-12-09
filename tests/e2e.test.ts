@@ -1235,6 +1235,70 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		}
 	});
 
+	it("returns at notify's first match inside the yield window and sends no notice for the line the result already shows", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		try {
+			const started = Date.now();
+			const r = await h.call("bash", { command: "sleep 0.5; echo first-ready-line; sleep 30", pty: true, title: "Ready", notify: "ready-line", yield_time_ms: 10000 });
+			const waited = Date.now() - started;
+			assert.ok(waited < 4000, `the call waited ${waited}ms after notify matched`);
+			assert.equal(r.details.status, "running", JSON.stringify(r.details));
+			assert.match(r.details.output, /first-ready-line/);
+			assert.match(String(r.details.monitor), /^started /);
+			await delay(1000);
+			assert.deepEqual(h.sentMessages.filter((m) => m.customType === "omp-actual-terminal-notice").map((m) => m.content), []);
+			const listed = await h.call("list_sessions", {});
+			const entry = listed.details.sessions.find((s: { job_id: string }) => s.job_id === r.details.job_id);
+			assert.equal(entry?.monitor?.returns, 0, JSON.stringify(entry));
+			await h.call("kill_session", { job_id: r.details.job_id });
+		} finally {
+			await h.emit("session_shutdown");
+		}
+	});
+
+	it("delivers a notify match printed after the call went to the background, counting one return", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		try {
+			const r = await h.call("bash", { command: "sleep 1.5; echo later-ready-line; sleep 30", pty: true, title: "Later", notify: "ready-line", yield_time_ms: 500 });
+			assert.equal(r.details.status, "running", JSON.stringify(r.details));
+			assert.doesNotMatch(r.details.output ?? "", /later-ready-line/);
+			const isMatch = (m: { customType: string; content: string }) => m.customType === "omp-actual-terminal-notice" && m.content.includes("later-ready-line");
+			assert.ok(await waitFor(() => h.sentMessages.some(isMatch)), JSON.stringify(h.sentMessages));
+			assert.match(h.sentMessages.find(isMatch)!.content, /returns: 1\/10/);
+			assert.ok(await waitFor(async () => {
+				const listed = await h.call("list_sessions", {});
+				return listed.details.sessions.find((s: { job_id: string }) => s.job_id === r.details.job_id)?.monitor?.returns === 1;
+			}));
+			await h.call("kill_session", { job_id: r.details.job_id });
+		} finally {
+			await h.emit("session_shutdown");
+		}
+	});
+
+	it("waits the whole yield window when notify does not match, and an exit inside it leaves no monitor notice", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		try {
+			const started = Date.now();
+			const running = await h.call("bash", { command: "echo other-line; sleep 30", pty: true, title: "Quiet", notify: "ready-line", yield_time_ms: 1200 });
+			assert.ok(Date.now() - started >= 1100, `returned after ${Date.now() - started}ms`);
+			assert.equal(running.details.status, "running", JSON.stringify(running.details));
+			await h.call("kill_session", { job_id: running.details.job_id });
+			h.sentMessages.length = 0;
+			const exited = await h.call("bash", { command: "sleep 0.3; echo done-line", pty: true, title: "Done", notify: "never-printed", yield_time_ms: 5000 });
+			assert.equal(exited.details.exit_code, 0, JSON.stringify(exited.details));
+			assert.match(exited.details.output, /done-line/);
+			await delay(800);
+			assert.deepEqual(h.sentMessages.filter((m) => m.customType === "omp-actual-terminal-notice").map((m) => m.content), []);
+			const listed = await h.call("list_sessions", {});
+			assert.equal(listed.details.sessions.some((s: { title: string }) => s.title === "Done"), false);
+		} finally {
+			await h.emit("session_shutdown");
+		}
+	});
+
 	it("clamps yield_time_ms: 0 to the 250ms lower bound instead of falling back to the 10s default", async () => {
 		const h = makeHarness();
 		await h.emit("session_start");

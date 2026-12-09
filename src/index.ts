@@ -529,10 +529,15 @@ async function runTerminal(
 			);
 		}
 
-		const monitor = request.notify === undefined ? undefined : await startNotifyMonitor(ctx, session, request.notify, signal);
+		const notifyMatched = new AbortController();
+		const monitor = request.notify === undefined ? undefined : await startNotifyMonitor(ctx, session, request.notify, signal, notifyMatched);
 		const deadlineMs = start + yieldTimeMs;
 		const pollStream = startStreaming(session, "bash", onUpdate, deadlineMs, signal);
-		const collected = await session.collect({ deadlineMs, externalAbort: signal });
+		const collected = await session.collect({
+			deadlineMs,
+			externalAbort: signal === undefined ? notifyMatched.signal : AbortSignal.any([signal, notifyMatched.signal]),
+			beforeObserve: () => void ctx.coordinator.detachMonitor(session.id),
+		});
 		pollStream.stop();
 
 		session.touch();
@@ -566,6 +571,7 @@ async function runTerminal(
 			});
 		}
 		removeSession(ctx, session.id);
+		ctx.coordinator.cancelMonitor(session.id);
 		return finalizeResponse({
 			wallTimeSec: wallSec,
 			collected,
@@ -592,9 +598,9 @@ async function runTerminal(
 }
 
 /** `notify` on a terminal call: a monitor with its regex as `condition` and every other option at its default. */
-async function startNotifyMonitor(ctx: ExtensionCtx, session: ExecSession, condition: string, signal: AbortSignal | undefined): Promise<string> {
+async function startNotifyMonitor(ctx: ExtensionCtx, session: ExecSession, condition: string, signal: AbortSignal | undefined, matched: AbortController): Promise<string> {
 	try {
-		const status = await ctx.coordinator.startMonitor(session, { condition }, signal);
+		const status = await ctx.coordinator.startMonitor(session, { condition }, signal, { kind: "attached", matched: () => matched.abort() });
 		return `started ${watchLabel(status.watch)}`;
 	} catch (error) {
 		if (!(error instanceof MonitorError)) throw error;
