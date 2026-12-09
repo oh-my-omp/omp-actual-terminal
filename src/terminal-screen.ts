@@ -123,6 +123,7 @@ export interface StyledScreen {
 export interface TerminalLineSubscription {
 	cancel(): void;
 	finish(): Promise<boolean>;
+	drain(): Promise<void>;
 }
 
 interface Row {
@@ -353,7 +354,7 @@ class LineSubscription implements TerminalLineSubscription {
 		this.quiet = this.maximum = undefined;
 	}
 
-	private drain(): Promise<void> {
+	drain(): Promise<void> {
 		return this.source.serialized(async () => {
 			if (!this.active) return;
 			await this.source.parsed();

@@ -27,7 +27,7 @@ const baseFields = {
 		description: "Without `pty: true`: run as a background job whose result arrives as a follow-up (needs `async.enabled`). With `pty: true`: return the terminal's `job_id` at once, without waiting for output.",
 	})),
 	notify: Type.Optional(Type.String({
-		description: "Regex. Without `pty: true`, or with `name` (Rust syntax): each matching output line arrives as a follow-up while the command or service runs; a command without `name` becomes a background job like `async`. With `pty: true` and no `name` (JavaScript regex source, no `/` delimiters): starts a `monitor` on the terminal with it as `condition`.",
+		description: "Regex. Without `pty: true`, or with `name` (Rust syntax): each matching output line arrives as a follow-up while the command or service runs; a command without `name` becomes a background job like `async`. With `pty: true` and no `name` (JavaScript regex source, no `/` delimiters): starts a `monitor` on the terminal with it as `condition`; a line matching it within `yield_time_ms` returns the call at once, and only later matches arrive as notices.",
 	})),
 	title: Type.Optional(Type.String({
 		description: `${PTY_ONLY}, and required there: terminal name in list_sessions, omp's jobs page, the Console and every notice; one nonblank line, at most ${MAX_TITLE_CHARS} characters kept.`,
