@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
@@ -114,7 +114,7 @@ describe("omp-actual-terminal e2e", () => {
 			const started = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.5; echo unobserved-marker; exec cat", yield_time_ms: 250 });
 			const sid = started.details.job_id;
 			const url: string = started.details.terminal_url;
-			assert.ok(await waitFor(async () => (await readTerminal(url.slice(7))).screenLines.some((line) => line.includes("unobserved-marker"))));
+			assert.ok(await waitFor(async () => (readTerminal(url.slice(7))).screenLines.some((line) => line.includes("unobserved-marker"))));
 			for (const input of [{}, { chars: "" }, { chars_b64: "" }, { chars_b64: " \n" }]) {
 				await assert.rejects(h.call("write_stdin", { job_id: sid, ...input }), (error: unknown) => {
 					assert.ok(error instanceof EmptyPollRemovedError);
@@ -357,7 +357,7 @@ describe("omp-actual-terminal e2e", () => {
 
 		await new Promise((r) => setTimeout(r, 800));
 
-		const projection = await readTerminal(r1.details.terminal_url.slice(7));
+		const projection = readTerminal(r1.details.terminal_url.slice(7));
 		assert.ok(projection.screenLines.some((line) => line.includes("tock 3")));
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s: { job_id: string }) => s.job_id === sid)?.exit_code, 0);
@@ -388,7 +388,7 @@ describe("omp-actual-terminal e2e", () => {
 		const monitoring = await h.call("monitor", { job_id: sid });
 		assert.equal(monitoring.details.status, "started");
 		assert.ok(await waitFor(() => h.sentMessages.some((m) => m.customType === "omp-actual-terminal-notice" && m.content.includes("monitor ended:"))));
-		const projection = await readTerminal(r1.details.terminal_url.slice(7));
+		const projection = readTerminal(r1.details.terminal_url.slice(7));
 		assert.ok(projection.screenLines.some((line) => line.includes("tick 5")));
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s: { job_id: string }) => s.job_id === sid)?.exit_code, 0);
@@ -643,6 +643,19 @@ describe("omp-actual-terminal e2e", () => {
 		await h.emit("session_shutdown");
 		const l = await h.call("list_sessions", {});
 		assert.equal(l.details.running_count, 0);
+	});
+
+	it("session_shutdown closes the log of a silent terminal it ends, so the log's modification time is the shutdown", { skip: IS_WINDOWS }, async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		const r = await h.call("bash", { pty: true, title: "Silent", command: "echo before-silence; sleep 30", yield_time_ms: 300 });
+		const logPath: string = r.details.log_path;
+		await delay(1500);
+		const shutdownAt = Date.now();
+		await h.emit("session_shutdown");
+		assert.match(readFileSync(logPath, "utf8"), /before-silence/);
+		const mtimeMs = statSync(logPath).mtimeMs;
+		assert.ok(mtimeMs >= shutdownAt, `mtime ${mtimeMs} is before the shutdown at ${shutdownAt}`);
 	});
 
 	it("session_shutdown does not notify when only already-exited terminals remain in the store, and counts only live ones otherwise", async () => {

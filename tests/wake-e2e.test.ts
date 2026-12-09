@@ -166,7 +166,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(message.content.includes(`read ${r1.details.terminal_url}`));
 		assert.doesNotMatch(message.content, /write_stdin/);
 
-		const projection = await readTerminal(r1.details.terminal_url.slice(7));
+		const projection = readTerminal(r1.details.terminal_url.slice(7));
 		assert.ok(projection.screenLines.some((line) => line.includes("BYE")));
 		await new Promise((res) => setTimeout(res, 600));
 		assert.equal(h.sentMessages.length, 1);

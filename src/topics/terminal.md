@@ -16,7 +16,7 @@
 - It observes without consuming: only output produced after the call counts, and matches coalesce for about 250 ms. `kill_session` or a session reset ends it silently, and delivered follow-ups cannot be recalled.
 - `remind_after_ms` (default 20 minutes) sends one reminder quoting the current screen; it neither counts toward `max_returns` nor ends the monitor, and a return restarts it. On that reminder, read the terminal, answer the prompt with `write_stdin`, call `monitor` again, or `action: "cancel"`.
 - A terminal that settles on an unseen input prompt raises an input-wait alert with or without a monitor.
-- Results show rendered terminal state, not raw bytes: a running result shows unseen history plus the current screen (`screen_changed:false` when unchanged), a finished one its final screen. `terminal_url` gives retained history or a full-screen program's screen, `/screen` the active text, `/screen.png` colours and styles; raw bytes stay in `log_path`.
+- Results show rendered terminal state, not raw bytes: a running result shows unseen history plus the current screen (`screen_changed:false` when unchanged), a finished one its final screen. `terminal_url` gives retained history or a full-screen program's screen, `/screen` the active text, `/screen.png` colours and styles; `log_path` holds the output as readable text (escape sequences stripped, `\r` overwrites folded, a full-screen program's frames replaced by enter/leave markers and its last screen), at most 8 MiB, keeping the newest part; omp started with `OMP_ACTUAL_TERMINAL_RAW_LOG=1` stores the raw bytes there instead.
 
 ## Remote or container scripts
 

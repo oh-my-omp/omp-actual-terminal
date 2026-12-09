@@ -6,6 +6,7 @@ import { tr } from "./omomp-shared/i18n.ts";
 import { outputLine } from "./output-safety.ts";
 import { DEFAULT_NOTICE_TEMPLATE, DEFAULT_STOP_CONFIG, fillTemplate, type NoticeTemplateField, type StopConfig } from "./stop-config.ts";
 import type { StopReason } from "./stop-reasons.ts";
+import type { NotificationProtocol, NotificationUrgency, ProgramStatusKind } from "./terminal-protocol.ts";
 
 export interface TerminalIdentity {
 	readonly jobId: string;
@@ -37,6 +38,8 @@ export type InputPromptLabel = "dialog" | "inline" | "pager";
 export type ReclaimCause =
 	| { readonly kind: "grace_expired"; readonly killed: boolean }
 	| { readonly kind: "capacity"; readonly cap: number; readonly signalled: boolean };
+
+export type ProgramWakeState = "blocked" | "done" | "error";
 
 export type NoticeBody =
 	| {
@@ -88,6 +91,24 @@ export type NoticeBody =
 			readonly quietMs: number;
 			readonly lines: readonly string[];
 	  }
+	| {
+			readonly kind: "program_status";
+			readonly state: ProgramWakeState;
+			readonly statusKind: ProgramStatusKind | null;
+			readonly statusId: string;
+			readonly app: string;
+			readonly title: string;
+			readonly message: string;
+			readonly progress: number | null;
+	  }
+	| {
+			readonly kind: "terminal_notification";
+			readonly protocol: NotificationProtocol;
+			readonly title: string;
+			readonly body: string;
+			readonly urgency: NotificationUrgency | null;
+			readonly folded: number;
+	  }
 	| { readonly kind: "unread"; readonly outcome: TerminalOutcome; readonly returnedAgoMs: number }
 	| {
 			readonly kind: "reclaim_due";
@@ -98,11 +119,19 @@ export type NoticeBody =
 	  }
 	| { readonly kind: "reclaimed"; readonly outcome?: TerminalOutcome; readonly cause: ReclaimCause };
 
+export type ProgramStatusBody = Extract<NoticeBody, { kind: "program_status" }>;
+export type TerminalNotificationBody = Extract<NoticeBody, { kind: "terminal_notification" }>;
+
 export type NoticeKind = NoticeBody["kind"];
 
 export interface TerminalNotice {
 	readonly identity: TerminalIdentity;
 	readonly body: NoticeBody;
+}
+
+export interface NoticeAlert {
+	readonly notice: TerminalNotice;
+	current(): boolean;
 }
 
 export interface NoticeDetails {
@@ -183,6 +212,24 @@ const NoticeBodySchema = Type.Union([
 		screen: Type.String(),
 		quietMs: Type.Number(),
 		lines: LinesSchema,
+	}),
+	Type.Object({
+		kind: Type.Literal("program_status"),
+		state: Type.Union([Type.Literal("blocked"), Type.Literal("done"), Type.Literal("error")]),
+		statusKind: Type.Nullable(Type.Union([Type.Literal("permission"), Type.Literal("question"), Type.Literal("auth")])),
+		statusId: Type.String(),
+		app: Type.String(),
+		title: Type.String(),
+		message: Type.String(),
+		progress: Type.Nullable(Type.Number()),
+	}),
+	Type.Object({
+		kind: Type.Literal("terminal_notification"),
+		protocol: Type.Union([Type.Literal("osc9"), Type.Literal("osc777"), Type.Literal("osc99")]),
+		title: Type.String(),
+		body: Type.String(),
+		urgency: Type.Nullable(Type.Union([Type.Literal("low"), Type.Literal("normal"), Type.Literal("critical")])),
+		folded: Type.Number(),
 	}),
 	Type.Object({ kind: Type.Literal("unread"), outcome: OutcomeSchema, returnedAgoMs: Type.Number() }),
 	Type.Object({
@@ -289,6 +336,22 @@ function commandLine(command: string): string {
 	return `command: ${outputLine(command, MAX_META_CHARS)}`;
 }
 
+function wakeStateZh(state: ProgramWakeState): string {
+	switch (state) {
+		case "blocked": return "已阻塞";
+		case "done": return "已完成";
+		case "error": return "出错";
+	}
+}
+
+function statusKindZh(kind: ProgramStatusKind): string {
+	switch (kind) {
+		case "permission": return "等待授权";
+		case "question": return "等待回答";
+		case "auth": return "等待认证";
+	}
+}
+
 function noticeReason(body: NoticeBody, localized = false): string {
 	const t = (en: string, zh: string): string => localized ? tr(en, zh) : en;
 	const elapsed = (ms: number): string => localized ? formatElapsedUi(ms) : formatElapsed(ms, "nearest");
@@ -328,6 +391,18 @@ function noticeReason(body: NoticeBody, localized = false): string {
 			`appears to be waiting for input: ${promptLabel(body.prompt, false)}, screen unchanged for ${Math.round(body.quietMs / 1000)}s`,
 			`似乎正在等待输入：${promptLabel(body.prompt, true)}，屏幕已 ${Math.round(body.quietMs / 1000)} 秒未变化`,
 		);
+		case "program_status": return t(
+			`${body.app || "program"} reports ${body.state}${body.statusKind ? ` (${body.statusKind})` : ""}`,
+			`${body.app || "程序"} ${wakeStateZh(body.state)}${body.statusKind ? `（${statusKindZh(body.statusKind)}）` : ""}`,
+		);
+		case "terminal_notification": {
+			const urgency = body.urgency ? `, ${body.urgency}` : "";
+			const text = body.title || body.body;
+			return t(
+				`sent a terminal notification (${body.protocol}${urgency}): ${text}`,
+				`发出了终端通知（${body.protocol}${urgency}）：${text}`,
+			);
+		}
 		case "unread": return t(
 			`returned ${outcomeText(body.outcome)} ${elapsed(body.returnedAgoMs)} ago and its output has not been read`,
 			`${elapsed(body.returnedAgoMs)} 前${outcomeText(body.outcome, true)}，其输出尚未读取`,
@@ -351,6 +426,14 @@ function noticeReason(body: NoticeBody, localized = false): string {
 				);
 			}
 		}
+	}
+}
+
+function programStatusGuidance(state: ProgramWakeState): string {
+	switch (state) {
+		case "blocked": return "Answer with write_stdin or read the terminal; a permission or auth request may need the user's decision. Not repeated for the same status.";
+		case "done": return "Read the terminal for the result.";
+		case "error": return "Read the terminal or log_path for the error.";
 	}
 }
 
@@ -390,6 +473,21 @@ function noticeLines(body: NoticeBody): readonly string[] {
 			...body.lines,
 			"Answer with write_stdin (Enter is \\r; dialogs take Tab, arrows, Space), read the terminal for the full screen, or kill_session. Not repeated for this screen.",
 		];
+		case "program_status": return [
+			...(body.statusId ? [`status_id: ${body.statusId}`] : []),
+			...(body.title || body.message ? [OUTPUT_LABEL] : []),
+			...(body.title ? [`title: ${body.title}`] : []),
+			...(body.message ? [`message: ${body.message}`] : []),
+			...(body.progress !== null ? [`progress: ${body.progress}%`] : []),
+			programStatusGuidance(body.state),
+		];
+		case "terminal_notification": return [
+			...(body.title || body.body ? [OUTPUT_LABEL] : []),
+			...(body.title ? [`title: ${body.title}`] : []),
+			...(body.body ? [`body: ${body.body}`] : []),
+			...(body.urgency ? [`urgency: ${body.urgency}`] : []),
+			...(body.folded > 0 ? [`${body.folded} more notifications from this terminal were folded by the rate limit.`] : []),
+		];
 		case "unread": return ["Read it; an unread terminal is kept until it is read or your task is finished. Not repeated."];
 		case "reclaim_due": return [
 			`A read keeps it for another ${formatElapsed(body.ttlMs, "nearest")}; otherwise its remaining processes are killed and it leaves list_sessions. The terminal stays readable.`,
@@ -414,6 +512,8 @@ function isActionable(kind: NoticeKind): boolean {
 		case "monitor_judge_match":
 		case "monitor_judge_failed":
 		case "input_wait":
+		case "program_status":
+		case "terminal_notification":
 		case "unread":
 			return true;
 	}
@@ -511,14 +611,18 @@ export function isLifecycleNotice(kind: NoticeKind): boolean {
 		case "monitor_judge_match":
 		case "monitor_judge_failed":
 		case "input_wait":
+		case "program_status":
+		case "terminal_notification":
 			return false;
 	}
 }
 
-export function isTerminalProblem(kind: NoticeKind): boolean {
-	switch (kind) {
+export function isTerminalProblem(body: NoticeBody): boolean {
+	switch (body.kind) {
 		case "abnormal_return":
 			return true;
+		case "program_status":
+			return body.state === "error";
 		case "unread":
 		case "reclaim_due":
 		case "reclaimed":
@@ -529,7 +633,28 @@ export function isTerminalProblem(kind: NoticeKind): boolean {
 		case "monitor_judge_match":
 		case "monitor_judge_failed":
 		case "input_wait":
+		case "terminal_notification":
 			return false;
+	}
+}
+
+function mergeKey(notice: TerminalNotice, sequence: number): string {
+	const body = notice.body;
+	switch (body.kind) {
+		case "input_wait": return `${notice.identity.jobId}:input_wait`;
+		case "program_status": return `${notice.identity.jobId}:program_status:${body.statusId}`;
+		case "exit_wake":
+		case "abnormal_return":
+		case "monitor_match":
+		case "monitor_end":
+		case "monitor_silent":
+		case "monitor_judge_match":
+		case "monitor_judge_failed":
+		case "terminal_notification":
+		case "unread":
+		case "reclaim_due":
+		case "reclaimed":
+			return `#${sequence}`;
 	}
 }
 
@@ -582,8 +707,21 @@ type HostPhase =
 	| { readonly kind: "running"; readonly response: string | undefined }
 	| { readonly kind: "stopped"; readonly stop: StopState };
 
+function sameProgramStatus(a: ProgramStatusBody, b: ProgramStatusBody): boolean {
+	return (
+		a.state === b.state &&
+		a.statusKind === b.statusKind &&
+		a.statusId === b.statusId &&
+		a.app === b.app &&
+		a.title === b.title &&
+		a.message === b.message &&
+		a.progress === b.progress
+	);
+}
+
 export class NoticeDispatcher {
 	private pending = new Map<string, Pending>();
+	private readonly lastStatus = new Map<string, Map<string, ProgramStatusBody>>();
 	private inFlight: Pending[] | undefined;
 	private timer: unknown;
 	private stopped = false;
@@ -599,8 +737,9 @@ export class NoticeDispatcher {
 
 	submit(notice: TerminalNotice, current: () => boolean = () => true): Promise<NoticeOutcome> {
 		if (this.stopped) return Promise.resolve("dropped");
+		if (this.repeatsLastStatus(notice)) return Promise.resolve("dropped");
 		return new Promise((resolve) => {
-			const key = notice.body.kind === "input_wait" ? `${notice.identity.jobId}:input_wait` : `#${this.sequence++}`;
+			const key = mergeKey(notice, this.sequence++);
 			const existing = this.pending.get(key);
 			if (existing) {
 				existing.notice = notice;
@@ -611,6 +750,23 @@ export class NoticeDispatcher {
 			}
 			this.schedule();
 		});
+	}
+
+	forgetJob(jobId: string): void {
+		this.lastStatus.delete(jobId);
+	}
+
+	private repeatsLastStatus(notice: TerminalNotice): boolean {
+		const body = notice.body;
+		if (body.kind !== "program_status") return false;
+		let statuses = this.lastStatus.get(notice.identity.jobId);
+		if (statuses === undefined) {
+			statuses = new Map();
+			this.lastStatus.set(notice.identity.jobId, statuses);
+		}
+		const last = statuses.get(body.statusId);
+		statuses.set(body.statusId, body);
+		return last !== undefined && sameProgramStatus(last, body);
 	}
 
 	agentStarted(): void {
@@ -688,7 +844,7 @@ export class NoticeDispatcher {
 				break;
 		}
 		const finished = stop.kind === "done" || this.opts.finished?.() === true;
-		if (finished && ![...this.pending.values()].some((entry) => isTerminalProblem(entry.notice.body.kind))) {
+		if (finished && ![...this.pending.values()].some((entry) => isTerminalProblem(entry.notice.body))) {
 			const withheld = [...this.pending.values()];
 			this.pending = new Map();
 			for (const entry of withheld) for (const settle of entry.settle) settle("withheld");
@@ -716,7 +872,7 @@ export class NoticeDispatcher {
 			if (verdict.kind === "done") {
 				try { await gate.collect(); } catch { /* a terminal that could not be reclaimed keeps its notices */ }
 				if (this.stopped) return;
-				this.dropWhere((entry) => !gate.tracked(entry.notice.identity.jobId) && !isTerminalProblem(entry.notice.body.kind));
+				this.dropWhere((entry) => !gate.tracked(entry.notice.identity.jobId) && !isTerminalProblem(entry.notice.body));
 			}
 			if (generation !== this.generation) return;
 			this.phase = { kind: "stopped", stop: verdict.kind === "done" ? { kind: "done" } : { kind: "settled" } };
@@ -767,6 +923,7 @@ export class NoticeDispatcher {
 		const entries = [...(this.inFlight ?? []), ...this.pending.values()];
 		this.inFlight = undefined;
 		this.pending = new Map();
+		this.lastStatus.clear();
 		for (const entry of entries) for (const settle of entry.settle) settle("dropped");
 	}
 

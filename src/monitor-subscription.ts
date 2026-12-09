@@ -8,7 +8,7 @@ export type { MonitorEndReason } from "./terminal-notice.ts";
 export type MonitorStart = "accepted" | "not_running" | "cancelled";
 export interface MonitorSourceHandle {
 	cancel(): void;
-	drain(): Promise<void>;
+	drain(): void;
 }
 export interface MonitorListener {
 	readonly watchesLines: boolean;
@@ -296,9 +296,9 @@ export class MonitorSubscription implements MonitorListener {
 		return { watch: this.watch, returns: this.used, maxReturns: this.maximum, remindAfterMs: this.remindAfterMs };
 	}
 
-	async detach(): Promise<void> {
+	detach(): void {
 		if (this.attachment.kind === "live") return;
-		await this.handle?.drain();
+		this.handle?.drain();
 		this.attachment = { kind: "live" };
 		this.startReminder();
 		this.flush();

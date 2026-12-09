@@ -18,14 +18,14 @@ async function renderedDelta(cols: number, rows: number, before: string, after: 
 	const lines: string[] = [];
 	try {
 		screen.write(encoder.encode(before));
-		await screen.project();
-		assert.equal(await screen.subscribeLines(() => true, (batch) => lines.push(...batch), (source) => { handle = source; return true; }), "accepted");
+		screen.project();
+		assert.equal(screen.subscribeLines(() => true, (batch) => lines.push(...batch), (source) => { handle = source; return true; }), "accepted");
 		for (const chunk of typeof after === "string" ? [after] : after) screen.write(encoder.encode(chunk));
-		await handle!.finish();
+		handle!.finish();
 		return lines;
 	} finally {
 		handle?.cancel();
-		await screen.release();
+		screen.release();
 	}
 }
 
@@ -94,12 +94,11 @@ describe("monitor source and delivery", () => {
 		const screen = new TerminalScreen(20, 3, () => {});
 		let called = false;
 		try {
-			await assert.rejects(screen.subscribeLines(() => true, () => { called = true; }, () => { throw new Error("publication failed"); }), /publication failed/);
+			assert.throws(() => screen.subscribeLines(() => true, () => { called = true; }, () => { throw new Error("publication failed"); }), /publication failed/);
 			screen.write(encoder.encode("MATCH"));
-			await screen.project();
 			await delay(80);
 			assert.equal(called, false);
-		} finally { await screen.release(); }
+		} finally { screen.release(); }
 	});
 
 	it("counts successful returns only and retries a failed batch without losing process output", async (t) => {
