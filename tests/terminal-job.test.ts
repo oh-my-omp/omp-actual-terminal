@@ -184,19 +184,65 @@ describe("terminals as omp jobs", () => {
 
 	it("leaves no job row and no eviction record for a call that returned the terminal's exit inline", async () => {
 		const jobs = new AsyncJobManager({ maxRunningJobs: 100, retentionMs: 100 });
+		const registered: string[] = [];
+		const origRegister = jobs.register.bind(jobs);
+		jobs.register = ((...args: Parameters<AsyncJobManager["register"]>) => {
+			const id = origRegister(...args);
+			registered.push(id);
+			return id;
+		}) as AsyncJobManager["register"];
 		const h = await makeHarness(jobs);
 		const quick = await h.result("bash", { pty: true, title: "quick", command: "printf hello-from-pty", shell: SHELL, yield_time_ms: 5000 });
-		const slow = await h.result("bash", { pty: true, title: "slow", command: "sleep 0.5; printf late; exit 3", shell: SHELL, yield_time_ms: 5000 });
+		const slowPromise = h.result("bash", { pty: true, title: "slow", command: "sleep 0.6; printf late; exit 3", shell: SHELL, yield_time_ms: 5000 });
+		const deadline = Date.now() + 2000;
+		while (Date.now() < deadline && registered.length < 2) await delay(15);
+		const slowId = registered[1] ?? "";
+		assert.ok(slowId !== "");
+		assert.equal(jobs.getJob(slowId)?.foreground, true);
+		assert.deepEqual(jobs.getRunningJobs({ ownerId: STUB_SESSION.agent.id }).map((job) => job.label), []);
+		assert.deepEqual(jobs.getAllJobs().map((job) => job.label), []);
+		const slow = await slowPromise;
 		assert.equal(quick.details.job_id, undefined, JSON.stringify(quick.details));
 		assert.equal(quick.details.exit_code, 0);
 		assert.equal(quick.isError === true, false);
 		assert.equal(slow.details.job_id, undefined, JSON.stringify(slow.details));
 		assert.equal(slow.details.exit_code, 3);
 		assert.equal(slow.isError, true);
+		assert.equal(jobs.getJob(slowId), undefined);
 		assert.deepEqual(jobs.getAllJobs().map((job) => job.label), []);
 		await delay(600);
 		assert.deepEqual(jobs.getAllJobs().map((job) => job.label), []);
 		assert.deepEqual(jobs.getEvictedJobs({ ownerId: STUB_SESSION.agent.id }).map((job) => job.label), []);
+	});
+
+	it("suppresses job delivery when promoting a held-open terminal whose shell exited during the yield window", async () => {
+		const jobs = new AsyncJobManager({ maxRunningJobs: 100 });
+		const delivered: string[] = [];
+		const unregister = jobs.registerDeliverySink(STUB_SESSION.agent.id, (jobId) => {
+			delivered.push(jobId);
+		});
+		try {
+			const job = TerminalJob.open(
+				{ manager: jobs, ownerId: STUB_SESSION.agent.id },
+				{
+					label: "held-open",
+					command: "sleep 30",
+					cwd: process.cwd(),
+					pids: () => [],
+					cancelled: () => {},
+					screen: () => undefined,
+					settledScreen: () => Promise.resolve(undefined),
+				},
+			);
+			job.returned({ exitCode: 0, signal: null }, null);
+			assert.equal(await statusOf(jobs, job.id, "completed"), "completed");
+			job.background();
+			await jobs.drainDeliveries({ timeoutMs: 200 });
+			assert.equal(jobs.isDeliverySuppressed(job.id), true);
+			assert.deepEqual(delivered, []);
+		} finally {
+			unregister();
+		}
 	});
 
 	it("lists a terminal whose call returned its job_id, detached or after the yield, while it runs and after it returns", async () => {

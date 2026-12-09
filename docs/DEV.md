@@ -460,12 +460,14 @@ reloads of the same version do not.
 ### Terminal jobs
 
 `@oh-my-pi/pi-coding-agent/async/job-manager` must still export
-`AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process})`
+`AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process, foreground})`
 returns the job id (named from `process.command`, e.g. `npm-test`), calls
 `run` with an abort `signal` and a `reportProgress(text)` that sets the job's
 `progressText`, and throws its own
 error at the running-job limit; `run`'s returned text must become the job's
-`resultText` and its thrown message its `errorText`;
+`resultText` and its thrown message its `errorText`; `backgroundJob(id)` must
+promote a foreground job and `releaseForegroundJob(id)` must drop one whose
+result returned inline; `watchJobs(ids)` / `unwatchJobs(ids)` and
 `acknowledgeDeliveries(ids)` must keep a job's result out of delivery and out
 of the run's awaited work, and `cancel(id)` must abort `run` and keep the job
 `cancelled` whatever `run` returns, and
