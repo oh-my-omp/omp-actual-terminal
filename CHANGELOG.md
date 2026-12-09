@@ -8,6 +8,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 - Fixed notify monitor status reporting the error code twice when a monitor could not start
 - `bash` pty calls with `notify` return immediately at the first matching line within the yield window instead of waiting out `yield_time_ms`; that match, already in the result, sends no notice and uses no monitor return, and a terminal that exits inside the window sends no extra `monitor ended` notice
+- Kept terminals that return their exit inline out of the jobs page, `read proc://` and `wait` results
 
 ## [0.19.9] - 2026-12-09
 

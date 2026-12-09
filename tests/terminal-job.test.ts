@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { activate } from "../src/index.ts";
 import { IS_WINDOWS, resolveWindowsShell } from "../src/shell.ts";
 import { TerminalJob } from "../src/terminal-job.ts";
@@ -169,23 +169,92 @@ describe("terminals as omp jobs", () => {
 		assert.equal(h.jobs.getJob(bad)?.progressText, h.jobs.getJob(bad)?.errorText);
 	});
 
-	it("gives the bash card the same failed or done as the terminal's job for one return", async () => {
+	it("gives the write card the same failed or done as the terminal's job for one return", async () => {
 		const h = await makeHarness();
-		for (const [code, status] of [[3, "failed"], [0, "completed"]] as const) {
-			const result = await h.result("bash", { pty: true, title: `exit ${code}`, command: `printf hello-from-pty; exit ${code}`, shell: SHELL, yield_time_ms: 5000 });
-			assert.equal(result.details.exit_code, code);
-			const job = h.jobs.getAllJobs().find((candidate) => candidate.label === `exit ${code}`);
-			assert.ok(job, "the terminal became a job");
-			assert.equal(await statusOf(h.jobs, job.id, status), status);
-			assert.equal(result.isError === true, status === "failed");
+		for (const [code, status] of [[4, "failed"], [0, "completed"]] as const) {
+			const waiting = await h.call("bash", { pty: true, title: `typed ${code}`, command: `read line; exit ${code}`, shell: SHELL, yield_time_ms: 250 });
+			const id = waiting.job_id;
+			assert.ok(id !== undefined, JSON.stringify(waiting));
+			const typed = await h.result("write_stdin", { job_id: id, chars: "x\n", yield_time_ms: 5000 });
+			assert.equal(typed.details.exit_code, code);
+			assert.equal(await statusOf(h.jobs, id, status), status);
+			assert.equal(typed.isError === true, status === "failed");
 		}
-		const waiting = await h.call("bash", { pty: true, title: "typed", command: "read line; exit 4", shell: SHELL, yield_time_ms: 250 });
-		const id = waiting.job_id;
-		assert.ok(id !== undefined, JSON.stringify(waiting));
-		const typed = await h.result("write_stdin", { job_id: id, chars: "x\n", yield_time_ms: 5000 });
-		assert.equal(typed.details.exit_code, 4);
-		assert.equal(await statusOf(h.jobs, id, "failed"), "failed");
-		assert.equal(typed.isError, true);
+	});
+
+	it("leaves no job row and no eviction record for a call that returned the terminal's exit inline", async () => {
+		const jobs = new AsyncJobManager({ maxRunningJobs: 100, retentionMs: 100 });
+		const registered: string[] = [];
+		const origRegister = jobs.register.bind(jobs);
+		jobs.register = ((...args: Parameters<AsyncJobManager["register"]>) => {
+			const id = origRegister(...args);
+			registered.push(id);
+			return id;
+		}) as AsyncJobManager["register"];
+		const h = await makeHarness(jobs);
+		const quick = await h.result("bash", { pty: true, title: "quick", command: "printf hello-from-pty", shell: SHELL, yield_time_ms: 5000 });
+		const slowPromise = h.result("bash", { pty: true, title: "slow", command: "sleep 0.6; printf late; exit 3", shell: SHELL, yield_time_ms: 5000 });
+		const deadline = Date.now() + 2000;
+		while (Date.now() < deadline && registered.length < 2) await delay(15);
+		const slowId = registered[1] ?? "";
+		assert.ok(slowId !== "");
+		assert.equal(jobs.getJob(slowId)?.foreground, true);
+		assert.deepEqual(jobs.getRunningJobs({ ownerId: STUB_SESSION.agent.id }).map((job) => job.label), []);
+		assert.deepEqual(jobs.getAllJobs().map((job) => job.label), []);
+		const slow = await slowPromise;
+		assert.equal(quick.details.job_id, undefined, JSON.stringify(quick.details));
+		assert.equal(quick.details.exit_code, 0);
+		assert.equal(quick.isError === true, false);
+		assert.equal(slow.details.job_id, undefined, JSON.stringify(slow.details));
+		assert.equal(slow.details.exit_code, 3);
+		assert.equal(slow.isError, true);
+		assert.equal(jobs.getJob(slowId), undefined);
+		assert.deepEqual(jobs.getAllJobs().map((job) => job.label), []);
+		await delay(600);
+		assert.deepEqual(jobs.getAllJobs().map((job) => job.label), []);
+		assert.deepEqual(jobs.getEvictedJobs({ ownerId: STUB_SESSION.agent.id }).map((job) => job.label), []);
+	});
+
+	it("suppresses job delivery when promoting a held-open terminal whose shell exited during the yield window", async () => {
+		const jobs = new AsyncJobManager({ maxRunningJobs: 100 });
+		const delivered: string[] = [];
+		const unregister = jobs.registerDeliverySink(STUB_SESSION.agent.id, (jobId) => {
+			delivered.push(jobId);
+		});
+		try {
+			const job = TerminalJob.open(
+				{ manager: jobs, ownerId: STUB_SESSION.agent.id },
+				{
+					label: "held-open",
+					command: "sleep 30",
+					cwd: process.cwd(),
+					pids: () => [],
+					cancelled: () => {},
+					screen: () => undefined,
+					settledScreen: () => Promise.resolve(undefined),
+				},
+			);
+			job.returned({ exitCode: 0, signal: null }, null);
+			assert.equal(await statusOf(jobs, job.id, "completed"), "completed");
+			job.background();
+			await jobs.drainDeliveries({ timeoutMs: 200 });
+			assert.equal(jobs.isDeliverySuppressed(job.id), true);
+			assert.deepEqual(delivered, []);
+		} finally {
+			unregister();
+		}
+	});
+
+	it("lists a terminal whose call returned its job_id, detached or after the yield, while it runs and after it returns", async () => {
+		const h = await makeHarness();
+		const id = await start(h, "sleep 0.8; exit 0");
+		const detached = (await h.call("bash", { pty: true, title: "detached", command: "sleep 30", shell: SHELL, async: true })).job_id ?? "";
+		const running = h.jobs.getRunningJobs({ ownerId: STUB_SESSION.agent.id }).map((job) => job.id);
+		assert.ok(running.includes(id) && running.includes(detached), JSON.stringify(running));
+		assert.equal(h.jobs.isDeliverySuppressed(id), true);
+		assert.equal(h.jobs.isDeliverySuppressed(detached), true);
+		assert.equal(await statusOf(h.jobs, id, "completed"), "completed");
+		assert.ok(h.jobs.getRecentJobs(10, { ownerId: STUB_SESSION.agent.id }).some((job) => job.id === id));
 	});
 
 	it("returns omp's limit error verbatim and starts nothing at capacity", async () => {
