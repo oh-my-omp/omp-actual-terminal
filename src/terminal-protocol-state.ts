@@ -202,8 +202,6 @@ export class TerminalProtocolState {
 			case "done":
 			case "error": {
 				const entry = this.entryOf(event, statusId, state);
-				const previous = this.records.get(statusId);
-				if (previous !== undefined && sameEntry(previous, entry)) return;
 				this.records.set(statusId, entry);
 				const body: ProgramStatusBody = {
 					kind: "program_status",
@@ -216,7 +214,12 @@ export class TerminalProtocolState {
 					progress: entry.progress,
 				};
 				const records = this.records;
-				const current = state === "blocked" ? () => records.get(statusId) === entry : () => true;
+				const current = state === "blocked"
+					? () => {
+						const latest = records.get(statusId);
+						return latest !== undefined && sameEntry(latest, entry);
+					}
+					: () => true;
 				this.opts.onWake(body, current);
 				return;
 			}

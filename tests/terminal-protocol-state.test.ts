@@ -95,7 +95,7 @@ function notificationBodies(wakes: readonly Wake[]) {
 }
 
 describe("TerminalProtocolState program status wakes", () => {
-	it("wakes once for a blocked status with its sanitized fields and not again for the identical payload", (t) => {
+	it("wakes for a blocked status with its sanitized fields", (t) => {
 		const h = harness(t);
 		h.write(blockedOsc("job-1"));
 		assert.equal(h.wakes.length, 1);
@@ -109,18 +109,13 @@ describe("TerminalProtocolState program status wakes", () => {
 			message: "Allow tool run?",
 			progress: null,
 		});
-		h.write(blockedOsc("job-1"));
-		assert.equal(h.wakes.length, 1);
 	});
 
-	it("wakes again for an identical blocked payload after the status went working in between", (t) => {
+	it("keeps a blocked wake current when the program reports the identical status again", (t) => {
 		const h = harness(t);
-		h.write(blockedOsc());
-		h.write("\x1b]7501;state=working\x07");
-		assert.equal(h.wakes.length, 1);
-		h.write(blockedOsc());
-		assert.equal(h.wakes.length, 2);
-		assert.deepEqual(h.wakes[1]!.body, h.wakes[0]!.body);
+		h.write(blockedOsc("job-1"));
+		h.write(blockedOsc("job-1"));
+		assert.deepEqual(h.wakes.map((wake) => wake.current()), [true, true]);
 	});
 
 	it("wakes for a changed payload of the same status id", (t) => {
@@ -130,12 +125,10 @@ describe("TerminalProtocolState program status wakes", () => {
 		assert.deepEqual(programBodies(h.wakes).map((body) => body.message), ["Allow?", "Allow once more?"]);
 	});
 
-	it("wakes for blocked and for done with the same id and dedups identical done and error payloads", (t) => {
+	it("wakes for blocked and for done with the same id and for error with another id", (t) => {
 		const h = harness(t);
 		h.write(blockedOsc("job"));
 		h.write("\x1b]7501;state=done:id=job:app=claude\x07");
-		h.write("\x1b]7501;state=done:id=job:app=claude\x07");
-		h.write("\x1b]7501;state=error:id=other:app=claude\x07");
 		h.write("\x1b]7501;state=error:id=other:app=claude\x07");
 		assert.deepEqual(
 			programBodies(h.wakes).map((body) => [body.statusId, body.state]),

@@ -135,6 +135,37 @@ describe("protocol notice merging", () => {
 		assert.equal(body.title, "Crashed");
 	});
 
+	it("drops a program status identical to the last one submitted for the same (job, status id)", async () => {
+		const { sent, timers, dispatcher } = runningDispatcher();
+		const first = dispatcher.submit(notice(programStatus("blocked")));
+		timers[0]!();
+		assert.equal(await first, "delivered");
+		const repeat = dispatcher.submit(notice(programStatus("blocked")));
+		assert.equal(await repeat, "dropped");
+		const done = dispatcher.submit(notice(programStatus("done")));
+		const doneAgain = dispatcher.submit(notice(programStatus("done")));
+		const otherJob = dispatcher.submit(notice(programStatus("done"), { ...identity, jobId: "bg_8" }));
+		timers[1]!();
+		assert.deepEqual([await done, await doneAgain, await otherJob], ["delivered", "dropped", "delivered"] satisfies NoticeOutcome[]);
+		assert.deepEqual(
+			sent.map((message) => message.details.notices.map((n) => [n.job_id, n.body.kind === "program_status" ? n.body.state : undefined])),
+			[[["bg_7", "blocked"]], [["bg_7", "done"], ["bg_8", "done"]]],
+		);
+	});
+
+	it("delivers a changed payload and, after the job is forgotten, the identical one again", async () => {
+		const { sent, timers, dispatcher } = runningDispatcher();
+		await Promise.all([dispatcher.submit(notice(programStatus("blocked"))), timers[0]!()]);
+		const changed = dispatcher.submit(notice(programStatus("blocked", { message: "Allow once more?" })));
+		timers[1]!();
+		assert.equal(await changed, "delivered");
+		dispatcher.forgetJob("bg_7");
+		const again = dispatcher.submit(notice(programStatus("blocked", { message: "Allow once more?" })));
+		timers[2]!();
+		assert.equal(await again, "delivered");
+		assert.equal(sent.length, 3);
+	});
+
 	it("delivers both when the status ids differ", async () => {
 		const { sent, timers, dispatcher } = runningDispatcher();
 		const a = dispatcher.submit(notice(programStatus("blocked", { statusId: "a" })));

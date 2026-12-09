@@ -421,7 +421,10 @@ async function runTerminal(
 		job.returned(exit, session.failureMessage);
 	};
 	session.onShellExit(settleJob);
-	session.onExit(() => settleJob(session.shellExit ?? { exitCode: session.exitCode, signal: session.signal }));
+	session.onExit(() => {
+		settleJob(session.shellExit ?? { exitCode: session.exitCode, signal: session.signal });
+		ctx.notices.forgetJob(session.id);
+	});
 	// The shell process sources the prelude when it starts; the file goes with the terminal.
 	if (source !== undefined) {
 		const prelude = source;

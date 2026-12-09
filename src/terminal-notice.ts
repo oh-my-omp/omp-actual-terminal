@@ -707,8 +707,21 @@ type HostPhase =
 	| { readonly kind: "running"; readonly response: string | undefined }
 	| { readonly kind: "stopped"; readonly stop: StopState };
 
+function sameProgramStatus(a: ProgramStatusBody, b: ProgramStatusBody): boolean {
+	return (
+		a.state === b.state &&
+		a.statusKind === b.statusKind &&
+		a.statusId === b.statusId &&
+		a.app === b.app &&
+		a.title === b.title &&
+		a.message === b.message &&
+		a.progress === b.progress
+	);
+}
+
 export class NoticeDispatcher {
 	private pending = new Map<string, Pending>();
+	private readonly lastStatus = new Map<string, Map<string, ProgramStatusBody>>();
 	private inFlight: Pending[] | undefined;
 	private timer: unknown;
 	private stopped = false;
@@ -724,6 +737,7 @@ export class NoticeDispatcher {
 
 	submit(notice: TerminalNotice, current: () => boolean = () => true): Promise<NoticeOutcome> {
 		if (this.stopped) return Promise.resolve("dropped");
+		if (this.repeatsLastStatus(notice)) return Promise.resolve("dropped");
 		return new Promise((resolve) => {
 			const key = mergeKey(notice, this.sequence++);
 			const existing = this.pending.get(key);
@@ -736,6 +750,23 @@ export class NoticeDispatcher {
 			}
 			this.schedule();
 		});
+	}
+
+	forgetJob(jobId: string): void {
+		this.lastStatus.delete(jobId);
+	}
+
+	private repeatsLastStatus(notice: TerminalNotice): boolean {
+		const body = notice.body;
+		if (body.kind !== "program_status") return false;
+		let statuses = this.lastStatus.get(notice.identity.jobId);
+		if (statuses === undefined) {
+			statuses = new Map();
+			this.lastStatus.set(notice.identity.jobId, statuses);
+		}
+		const last = statuses.get(body.statusId);
+		statuses.set(body.statusId, body);
+		return last !== undefined && sameProgramStatus(last, body);
 	}
 
 	agentStarted(): void {
@@ -892,6 +923,7 @@ export class NoticeDispatcher {
 		const entries = [...(this.inFlight ?? []), ...this.pending.values()];
 		this.inFlight = undefined;
 		this.pending = new Map();
+		this.lastStatus.clear();
 		for (const entry of entries) for (const settle of entry.settle) settle("dropped");
 	}
 

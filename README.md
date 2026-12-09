@@ -738,10 +738,12 @@ lines.
   exits. Progress ends when the program removes it and on the same three
   events. `idle`, `done` and `error` statuses stay until the program clears
   them.
-- **Repeats.** A status identical to the one already recorded for its status
-  id does not wake the agent again. Updates for one status id inside the
-  [notice](#terminal-notices) debounce deliver only the latest, and a `blocked`
-  status that was cleared, replaced or ended before delivery is dropped.
+- **Repeats.** A `blocked`, `done` or `error` report identical to this
+  terminal's previous `blocked`, `done` or `error` report for the same status
+  id does not wake the agent, until the terminal exits. Updates for one status
+  id inside the [notice](#terminal-notices) debounce deliver only the latest,
+  and a `blocked` status that was cleared, replaced or ended before delivery is
+  dropped.
 - **Notification limit.** Each terminal wakes the agent for at most 5
   notifications per minute; the rest are folded into one notice, sent when the
   minute ends or the terminal exits, that shows the latest of them and the
@@ -750,8 +752,8 @@ lines.
   is ignored, and so is one with neither title nor body.
 - **While a call collects output.** Nothing extra is sent while a `bash` or
   `write_stdin` call is collecting that terminal's output, because its result
-  shows the screen. The report is still recorded, so the same status does not
-  wake the agent later.
+  shows the screen. The report still shows in `list_sessions`; the program
+  reporting it again after the call wakes the agent.
 - **After finished work.** Only an `error` status counts as a terminal problem;
   the other notices follow the [Finished work](#finished-work) rules.
 
