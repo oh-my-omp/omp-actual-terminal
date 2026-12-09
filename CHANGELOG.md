@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed notify monitor status reporting the error code twice when a monitor could not start
+
 ## [0.19.9] - 2026-12-09
 
 ### Changed

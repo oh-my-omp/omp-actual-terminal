@@ -598,7 +598,7 @@ async function startNotifyMonitor(ctx: ExtensionCtx, session: ExecSession, condi
 		return `started ${watchLabel(status.watch)}`;
 	} catch (error) {
 		if (!(error instanceof MonitorError)) throw error;
-		return `not started (${error.code}): ${error.message}`;
+		return `not started (${error.code}): ${error.detail}`;
 	}
 }
 

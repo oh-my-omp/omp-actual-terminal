@@ -54,9 +54,9 @@ export class MonitorError extends Error {
 			| "invalid_max_returns"
 			| "invalid_remind_after_ms"
 			| "monitor_cancelled",
-		message: string,
+		readonly detail: string,
 	) {
-		super(`${code}: ${message}`);
+		super(`${code}: ${detail}`);
 		this.name = "MonitorError";
 	}
 }

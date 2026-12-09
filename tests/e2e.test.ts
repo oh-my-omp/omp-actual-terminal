@@ -23,7 +23,7 @@ interface ToolDef {
 		signal: AbortSignal | undefined,
 		onUpdate: any,
 		ctx: any,
-	) => Promise<{ content: Array<{ type: string; text: string }>; details: any }>;
+	) => Promise<{ content: Array<{ type: string; text: string }>; details: any; isError?: boolean }>;
 	renderCall?: (...args: any[]) => unknown;
 	renderResult?: (...args: any[]) => unknown;
 }
@@ -1183,6 +1183,53 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 			const listed = await h.call("list_sessions", {});
 			const entry = listed.details.sessions.find((s: { job_id: string }) => s.job_id === r.details.job_id);
 			assert.ok(entry?.monitor, JSON.stringify(listed.details));
+		} finally {
+			await h.emit("session_shutdown");
+		}
+	});
+
+	it("names the code once when notify's monitor finds the terminal already ended", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		try {
+			const stall = setTimeout(() => {
+				const until = Date.now() + 600;
+				while (Date.now() < until);
+			}, 60);
+			const r = await h.call("bash", { command: "sleep 0.2", pty: true, title: "Gone", notify: "never-printed", yield_time_ms: 5000 });
+			clearTimeout(stall);
+			assert.equal(r.details.exit_code, 0, JSON.stringify(r.details));
+			assert.equal(r.details.monitor, "not started (job_not_running): terminal is no longer running");
+			assert.ok(r.content[0].text.split("\n").includes("monitor: not started (job_not_running): terminal is no longer running"), r.content[0].text);
+		} finally {
+			await h.emit("session_shutdown");
+		}
+	});
+
+	it("names the code once when the call is cancelled before notify's monitor starts", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		try {
+			const cancelled = new AbortController();
+			cancelled.abort();
+			const r = await h.call("bash", { command: "sleep 30", pty: true, title: "Cancelled", notify: "ready-line", yield_time_ms: 5000 }, cancelled.signal);
+			assert.equal(typeof r.details.job_id, "string", JSON.stringify(r.details));
+			assert.equal(r.details.monitor, "not started (monitor_cancelled): monitor establishment was cancelled");
+			assert.ok(r.content[0].text.split("\n").includes("monitor: not started (monitor_cancelled): monitor establishment was cancelled"), r.content[0].text);
+			await h.call("kill_session", { job_id: r.details.job_id });
+		} finally {
+			await h.emit("session_shutdown");
+		}
+	});
+
+	it("keeps the monitor tool's error result: status, code and the code-prefixed message", async () => {
+		const h = makeHarness();
+		await h.emit("session_start");
+		try {
+			const r = await h.call("monitor", { job_id: "no-such-terminal", condition: "x" });
+			assert.equal(r.isError, true);
+			assert.deepEqual(r.details, { job_id: "no-such-terminal", status: "error", code: "unknown_job", message: "unknown_job: No such terminal: no-such-terminal" });
+			assert.deepEqual(JSON.parse(r.content[0].text), r.details);
 		} finally {
 			await h.emit("session_shutdown");
 		}
