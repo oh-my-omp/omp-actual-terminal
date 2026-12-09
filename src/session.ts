@@ -30,6 +30,12 @@ export interface InputWaitOptions {
 	readonly onAlert: (alert: InputWaitAlert) => void;
 }
 
+interface ScreenFeed {
+	readonly chunk: Uint8Array;
+	fed: number;
+	readonly failures: unknown[];
+}
+
 export interface SessionState {
 	hasExited: boolean;
 	exitCode: number | null;
@@ -51,6 +57,7 @@ export class ExecSession {
 	/** The size the call started the terminal with; a Console that resized it restores this size on leaving. */
 	readonly size: { readonly cols: number; readonly rows: number };
 	private log: SessionLog | undefined;
+	private feeding: ScreenFeed | undefined;
 
 	private screen: TerminalScreen | undefined;
 	private terminalKey: string | undefined;
@@ -104,6 +111,19 @@ export class ExecSession {
 				// (kill() no-ops once hasExited) and orphan the process.
 				self.recordFailure(`log stream error: ${err?.message ?? err}`);
 				self.log = undefined;
+			}, {
+				raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
+				visibleScreen: (point) => {
+					switch (point.kind) {
+						case "leave":
+							self.feedScreenTo(point.offset);
+							break;
+						case "exit":
+							break;
+					}
+					const snapshot = self.screen?.snapshot();
+					return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
+				},
 			});
 		} catch (err: any) {
 			self.markFailure(`failed to open log file ${self.logPath}: ${err?.message ?? err}`);
@@ -146,9 +166,17 @@ export class ExecSession {
 		self.child.onData((chunk) => {
 			self.totalOutputBytes += chunk.length;
 			self.lastOutputAtMs = Date.now();
-			self.log?.write(chunk);
-			screen.write(chunk);
+			const feeding: ScreenFeed = { chunk, fed: 0, failures: [] };
+			self.feeding = feeding;
+			try {
+				self.log?.write(chunk);
+			} finally {
+				self.feedScreenTo(chunk.length);
+				self.feeding = undefined;
+			}
 			self.outputNotify.notifyAll();
+			if (feeding.failures.length === 1) throw feeding.failures[0];
+			if (feeding.failures.length > 1) throw new AggregateError(feeding.failures, "terminal screen listeners failed");
 		});
 
 		self.child.onExit((exitCode, signal, failureMessage) => {
@@ -176,6 +204,19 @@ export class ExecSession {
 		});
 
 		return self;
+	}
+
+	private feedScreenTo(end: number): void {
+		const feeding = this.feeding;
+		const screen = this.screen;
+		if (feeding === undefined || screen === undefined || end <= feeding.fed) return;
+		const piece = feeding.chunk.subarray(feeding.fed, end);
+		feeding.fed = end;
+		try {
+			screen.write(piece);
+		} catch (error) {
+			feeding.failures.push(error);
+		}
 	}
 
 	private watchInputWait(screen: TerminalScreen, { quietMs, onAlert }: InputWaitOptions): void {

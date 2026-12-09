@@ -72,7 +72,7 @@ indexed by concern:
 | `bash` schema and the split between omp's own bash (`ctx.invokeTool`) and a terminal | `src/bash-tool.ts` (`parseBashCall`); registration and `runTerminal` in `src/index.ts` |
 | omp's bash for approval and description, the session-shell seed, shell process, URL mounts and terminal environment | `src/terminal-host.ts` (`loadTerminalHost`) |
 | Tool-owned topics (`read help://<tool>/<topic>`) and full-description pointers for all six PTY tools | `src/tool-docs.ts`, `src/topics/*.md`; typed definitions in `src/index.ts` |
-| Session lifecycle (spawn, write, kill, log-stream) | `src/session.ts` |
+| Session lifecycle (spawn, write, kill, session-log wiring) | `src/session.ts` |
 | Session registry, LRU eviction, shutdown | `src/session-store.ts` |
 | Terminals as omp jobs: registration before spawn, the screen as the job's progress, the job's status and last screen at the return, cancels from omp's jobs page; the root agent as owner | `src/terminal-job.ts`; `runTerminal`, `terminateSessionById` and `endRuntime` in `src/index.ts`; `rootAgentOf` in `src/session-binding.ts` |
 | Per-call observation (`CollectResult`: screen, final screen or none) | `src/collect.ts`; produced by `ExecSession.collect` in `src/session.ts` |
@@ -86,7 +86,7 @@ indexed by concern:
 | Terminal lifecycle: return, reads, silent linger of a normal return with no process left, TTL, grace, reclaim, reclaimed-terminal record, minute sweep; the `notice.graceReclaim` plugin setting gating the grace reclaim notice | `src/terminal-lifecycle.ts`; `src/plugin-settings.ts` (omp's `getPluginSettings`, loaded by `loadPluginSettingsReader`); reclaim, leftover-group kill and setting parsing/warnings in `src/index.ts`; `onShellExit`/`onTerminalRead`/`signalProcessGroup` in `src/session.ts` |
 | A subagent's terminals across omp's idle park: agent registry/lifecycle reader, parked runtimes, revive-then-deliver | `src/agent-park.ts`; `createRuntime`, `deliverNotice`, `endRuntime` and the `session_start`/`session_shutdown` handlers in `src/index.ts`; `finished` in `src/terminal-notice.ts`; `tests/agent-park.test.ts` |
 | Rendered terminal screen: emulator, history + screen observations, snapshots, query replies, protocol events | `src/terminal-screen.ts` (owned by `ExecSession`); the libghostty-vt binding in `src/ghostty-vt.ts` over `vendor/ghostty-vt-small.wasm`; the event ADT and OSC 99 assembly in `src/terminal-protocol.ts` |
-| On-disk raw log file mirroring | `src/session.ts` (`logStream`) |
+| On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/log-archive.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
 | Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | C-style escape decoding for `chars` | `src/unescape.ts` |
@@ -102,7 +102,7 @@ indexed by concern:
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher, notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertInputWait` in `src/completion.ts` |
-| Session log naming, open-log tracking and seven-day gzip compression | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
+| Session log naming, open-log tracking and the archive scan (24 h gzip, 7-day archive retention, 256 MiB owned-directory quota) | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
 | Host session binding: the settings `bash` approval, description and schema read | `src/session-binding.ts`; `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code (`i18n.ts`, `todo-read.ts`, `internal-url.ts`, `tern-plugin.ts`), declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
@@ -170,6 +170,9 @@ omp --no-extensions -e "$PWD/src/index.ts" --mode json --no-session \
 bun test ./tests/notify.test.ts \
          ./tests/unescape.test.ts \
          ./tests/session-store.test.ts
+
+# Sanitizing, bounded session-log writer on real temp files
+bun test ./tests/session-log.test.ts
 
 # End-to-end against real bash / cat in a PTY (seconds)
 bun test ./tests/e2e.test.ts
@@ -251,7 +254,9 @@ in `src/terminal-screen.ts`, `DEFAULT_REMIND_AFTER_MS` and
 `DEFAULT_JUDGE_INTERVAL_MS` in `src/monitor-subscription.ts`,
 `JUDGE_DEADLINE_MS` in `src/screen-judge.ts`, `RECLAIM_TTL_MS`,
 `RECLAIM_GRACE_MS`, `RECLAIM_LINGER_MS` and `LIFECYCLE_SWEEP_MS` in
-`src/terminal-lifecycle.ts`, the output caps in the host's
+`src/terminal-lifecycle.ts`, `MAX_SESSION_LOG_BYTES`,
+`SESSION_LOG_TAIL_BYTES`, `LOG_ARCHIVE_AGE_MS`, `LOG_RETENTION_MS` and
+`MAX_LOG_DIR_BYTES` in `src/log-archive.ts`, the output caps in the host's
 `DEFAULT_MAX_BYTES` / `DEFAULT_MAX_LINES` (`@oh-my-pi/pi-coding-agent/tools/streaming-output`). When you touch one:
 
 1. Update the value in its owning module.
@@ -277,8 +282,9 @@ Never put an unbounded value in `content` or details and expect
 `renderResult` to hide it: model bounds must hold independently of display.
 Child bytes go through the session's `TerminalScreen` first; pass its rendered
 text through `sanitizeOutputText()` before model/session/TUI use. Only the
-on-disk log owns the exact raw stream. Keep renderer-side sanitization as
-defense for legacy results and fallback content.
+on-disk log with `OMP_ACTUAL_TERMINAL_RAW_LOG=1` holds the raw stream, capped
+at 8 MiB. Keep renderer-side sanitization as defense for legacy results and
+fallback content.
 
 ### Tune TUI rendering
 
@@ -295,10 +301,19 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 ## Debugging aids
 
 - **Per-session log files** at `omp-actual-terminal-<pid>-<job id>-*.log` in the
-  system temporary directory (`/tmp` or `%TEMP%`) capture the complete raw
-  byte stream the child wrote; after seven days with a provably gone writer
-  they become `*.log.gz` (`gzcat` or `zcat <` on macOS). Inspect them with a
-  non-executing viewer to diagnose ANSI / control-sequence issues.
+  system temporary directory (`/tmp` or `%TEMP%`) hold the child's readable,
+  sanitized output with alternate-screen markers, capped at 8 MiB (newest
+  ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). A log's
+  mtime is its last write or its close at exit (shutdown waits for that close);
+  24 hours after that, with a
+  provably gone writer, it becomes `*.log.gz` (`gzcat` or `zcat <` on macOS),
+  deleted after 7 days. When owned logs and archives together pass 256 MiB,
+  each scan deletes the oldest archives and gone writers' logs modified 24
+  hours or more ago until they fit again; open logs and logs inside their 24-hour
+  window are never deleted, so the total can stay above 256 MiB. Run omp with
+  `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
+  raw byte stream (still capped) and inspect it with a non-executing viewer to
+  diagnose ANSI / control-sequence issues.
 - **`details.output` vs `content[0].text`**: the LLM reads
   `content[0].text` (structured); the TUI renderer reads
   `details.output` (clean body). If the TUI shows a header like
@@ -452,8 +467,8 @@ Requalify root `@oh-my-pi/pi-natives.rasterizeSvg`: PNG bytes, system-font
 CJK, palette/RGB and attributes, the 16,777,216-pixel limit, and real `read`
 image blocks. Check one live session across dark/light themes, frozen
 appearance, Live outline cursor versus Frozen no cursor, and concurrent
-private PNG paths. Successful screenshots rely on OS temporary-file cleanup,
-like logs, because the path-only host API supplies no read-complete callback.
+private PNG paths. Successful screenshots rely on OS temporary-file cleanup
+because the path-only host API supplies no read-complete callback.
 Upgrading an already running text-only handler requires one omp restart;
 reloads of the same version do not.
 
