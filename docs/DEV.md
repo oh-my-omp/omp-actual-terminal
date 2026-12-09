@@ -305,8 +305,11 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
   sanitized output with alternate-screen markers, capped at 8 MiB (newest
   ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). After 24
   hours with a provably gone writer they become `*.log.gz` (`gzcat` or `zcat <`
-  on macOS), deleted after 7 days; owned logs and archives together stay
-  under 256 MiB. Run omp with `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
+  on macOS), deleted after 7 days. When owned logs and archives together pass
+  256 MiB, each scan deletes the oldest archives and gone writers' logs older
+  than 24 hours until they fit again; open logs and logs inside their 24-hour
+  window are never deleted, so the total can stay above 256 MiB. Run omp with
+  `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
   raw byte stream (still capped) and inspect it with a non-executing viewer to
   diagnose ANSI / control-sequence issues.
 - **`details.output` vs `content[0].text`**: the LLM reads

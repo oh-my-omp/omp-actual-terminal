@@ -1040,12 +1040,14 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
   time, once its writer is provably gone: this process closed it, the omp pid
   in its name no longer exists, or it was last written before the last boot.
   Archives older than 7 days are deleted, and when owned logs and archives
-  exceed 256 MiB in total, the oldest archives and finished logs are deleted
-  first. The package deletes only its own `omp-actual-terminal-*.log` and
-  `.log.gz` files, never another user's, a symlink, an open log or a live
-  writer's log. omp checks when the extension loads and daily after that. Read
-  an archive with `zcat <file>` on Linux, or `gzcat <file>` / `zcat < <file>`
-  on macOS, whose `zcat` given a path looks for `<file>.Z`.
+  exceed 256 MiB in total, the oldest archives and the finished logs last
+  written more than 24 hours ago are deleted first. The package deletes only
+  its own `omp-actual-terminal-*.log` and `.log.gz` files, never another
+  user's, a symlink, an open log, a live writer's log or a log inside its
+  24 hours, so the total can stay above 256 MiB. omp checks when the extension
+  loads and daily after that. Read an archive with `zcat <file>` on Linux, or
+  `gzcat <file>` / `zcat < <file>` on macOS, whose `zcat` given a path looks
+  for `<file>.Z`.
 
 ## Worked examples
 

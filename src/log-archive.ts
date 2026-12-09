@@ -77,12 +77,26 @@ function unwrittenTail(batch: readonly Uint8Array[], written: number): Uint8Arra
 	return tail;
 }
 
+export type ScreenPoint =
+	| { readonly kind: "leave"; readonly offset: number }
+	| { readonly kind: "exit" };
+
 export interface SessionLogOptions {
 	readonly raw: boolean;
-	readonly visibleScreen: () => string | undefined;
+	readonly visibleScreen: (point: ScreenPoint) => string | undefined;
 }
 
 const NEWLINE = 0x0a;
+
+function lineAlignedTail(window: Buffer, hasPreviousByte: boolean): Buffer {
+	if (!hasPreviousByte) return window;
+	if (window[0] === NEWLINE) return window.subarray(1);
+	const cut = window.indexOf(NEWLINE, 1);
+	if (cut >= 0) return window.subarray(cut + 1);
+	let start = 1;
+	while (start < window.length && (window[start]! & 0xc0) === 0x80) start++;
+	return window.subarray(start);
+}
 
 function truncationNotice(omittedBytes: number): Buffer {
 	return Buffer.from(`[log truncated: earlier ${omittedBytes} bytes omitted]\n`);
@@ -233,8 +247,9 @@ class LogSanitizer {
 	private lineLength = 0;
 	private lineWritten = false;
 	private lineOverwritten = false;
+	private offset = 0;
 
-	constructor(private readonly visibleScreen: () => string | undefined) {}
+	constructor(private readonly visibleScreen: (point: ScreenPoint) => string | undefined) {}
 
 	get idlePending(): boolean {
 		return this.screen === "main" && !this.lineOverwritten && this.lineLength > 0;
@@ -251,8 +266,9 @@ class LogSanitizer {
 				while (index < length && PLAIN_BYTES[chunk[index]] === 1) index++;
 				if (index > start) this.text(chunk, start, index);
 				else this.control(chunk[index++]);
-			} else if (this.sequenceByte(mode, chunk[index])) {
-				index++;
+			} else {
+				this.offset = index;
+				if (this.sequenceByte(mode, chunk[index])) index++;
 			}
 		}
 		return this.sink.take();
@@ -269,7 +285,7 @@ class LogSanitizer {
 		switch (this.screen) {
 			case "alternate":
 				this.screen = "main";
-				this.emitSnapshot();
+				this.emitSnapshot({ kind: "exit" });
 				this.sink.text(NOTICE_ALTERNATE_LEFT_AT_EXIT);
 				break;
 			case "main":
@@ -375,13 +391,13 @@ class LogSanitizer {
 	private leaveAlternate(): void {
 		if (this.screen === "main") return;
 		this.screen = "main";
-		this.emitSnapshot();
+		this.emitSnapshot({ kind: "leave", offset: this.offset });
 		this.sink.text(NOTICE_ALTERNATE_LEFT);
 		this.epoch++;
 	}
 
-	private emitSnapshot(): void {
-		const snapshot = this.visibleScreen();
+	private emitSnapshot(point: ScreenPoint): void {
+		const snapshot = this.visibleScreen(point);
 		if (snapshot === undefined) return;
 		const trimmed = trimmedScreen(snapshot);
 		if (trimmed !== "") this.sink.text(trimmed);
@@ -684,14 +700,15 @@ export class SessionLog {
 
 	private compact(batch: readonly Uint8Array[], batchBytes: number): void {
 		const oldContentBytes = this.size - this.noticeBytes;
-		const keepBytes = Math.min(SESSION_LOG_TAIL_BYTES, oldContentBytes + batchBytes);
-		const fromFile = Math.max(0, keepBytes - batchBytes);
+		const available = oldContentBytes + batchBytes;
+		const keepBytes = Math.min(SESSION_LOG_TAIL_BYTES, available);
+		const windowBytes = Math.min(available, keepBytes + 1);
+		const fromFile = Math.max(0, windowBytes - batchBytes);
 		const head = fromFile > 0 ? readAt(this.fd, fromFile, this.size - fromFile) : Promise.resolve(Buffer.alloc(0));
 		head
 			.then(async (fileTail) => {
-				const window = Buffer.concat([fileTail, batchTail(batch, keepBytes - fromFile)]);
-				const cut = window.indexOf(NEWLINE);
-				const kept = cut < 0 ? window : window.subarray(cut + 1);
+				const window = Buffer.concat([fileTail, batchTail(batch, windowBytes - fromFile)]);
+				const kept = lineAlignedTail(window, windowBytes > keepBytes);
 				this.omittedBytes += oldContentBytes + batchBytes - kept.length;
 				const notice = truncationNotice(this.omittedBytes);
 				const content = Buffer.concat([notice, kept]);
@@ -848,7 +865,7 @@ async function enforceQuota(dir: string, policy: ArchivePolicy): Promise<readonl
 	const files = await ownedRegularFiles(dir);
 	let total = files.reduce((sum, file) => sum + file.stats.size, 0);
 	const victims = files
-		.filter((file) => file.name.kind === "archive" || writerGone(file.path, file.name, file.stats.mtimeMs, policy))
+		.filter((file) => file.name.kind === "archive" || (policy.now - file.stats.mtimeMs >= LOG_ARCHIVE_AGE_MS && writerGone(file.path, file.name, file.stats.mtimeMs, policy)))
 		.sort((a, b) => a.stats.mtimeMs - b.stats.mtimeMs || (a.fileName < b.fileName ? -1 : 1));
 	const results: ArchiveResult[] = [];
 	for (const file of victims) {

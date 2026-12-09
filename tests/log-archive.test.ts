@@ -219,6 +219,20 @@ describe("log archive", () => {
 		assert.equal((await lstat(link)).isSymbolicLink(), true);
 	});
 
+	it("never deletes a gone writer's log inside its 24-hour window to meet the quota", { skip: process.platform === "win32" }, async () => {
+		const recent = await writeSparse(`omp-actual-terminal-${OTHER}-bg_1-00000050.log`, MAX_LOG_DIR_BYTES + MIB, NOW - 2 * HOUR);
+		const old = await writeSparse(`omp-actual-terminal-${OTHER}-bg_2-00000051.log.gz`, 10 * MIB, NOW - 2 * DAY);
+
+		const results = await archiveLogs(dir, policy());
+
+		assert.deepEqual(outcomes(results), {
+			[`omp-actual-terminal-${OTHER}-bg_1-00000050.log`]: "recent",
+			[`omp-actual-terminal-${OTHER}-bg_2-00000051.log.gz`]: "deleted:quota",
+		});
+		assert.equal(await exists(recent), true);
+		assert.equal(await exists(old), false);
+	});
+
 	it("keeps every owned file while their total is exactly the quota", { skip: process.platform === "win32" }, async () => {
 		const first = await writeSparse(`omp-actual-terminal-${OTHER}-bg_1-00000040.log.gz`, MAX_LOG_DIR_BYTES / 2, NOW - 3 * DAY);
 		const second = await writeSparse(`omp-actual-terminal-${OTHER}-bg_2-00000041.log.gz`, MAX_LOG_DIR_BYTES / 2, NOW - 2 * DAY);

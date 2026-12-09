@@ -14,7 +14,6 @@ const BACKSLASH = 0x5c;
 const PRIVATE_MARKER = 0x3f;
 const SET_MODE = 0x68;
 const RESET_MODE = 0x6c;
-const RESET = 0x63;
 const OSC_CAPTURE_BYTES = 16 * 1024;
 const encoder = new TextEncoder();
 const COLOR_RESET = encoder.encode("\x1b]110\x07\x1b]111\x07");
@@ -249,7 +248,6 @@ function engineScrollback(history: number): number {
 
 type Cut =
 	| { readonly at: number; readonly kind: "sample" }
-	| { readonly at: number; readonly kind: "alternate_leave" }
 	| { readonly at: number; readonly kind: "mode_switched" };
 
 const CURSOR_MOVE_FINALS = new Set([..."ABDEFGHdf"].map((final) => final.charCodeAt(0)));
@@ -292,10 +290,7 @@ class ControlScanner {
 				case "escape":
 					if (byte === CSI_INTRODUCER && !this.intermediate) this.startCsi();
 					else if (byte >= 0x20 && byte <= 0x2f) this.intermediate = true;
-					else if (byte >= 0x30 && byte <= 0x7e) {
-						if (byte === RESET && !this.intermediate) cuts.push({ at: index, kind: "alternate_leave" });
-						this.state = "ground";
-					}
+					else if (byte >= 0x30 && byte <= 0x7e) this.state = "ground";
 					break;
 				case "csi":
 					this.csiByte(byte, index, sampling, cuts);
@@ -327,7 +322,6 @@ class ControlScanner {
 			this.endParam();
 			if (this.intermediate) return;
 			if (this.prefix === PRIVATE_MARKER && (byte === SET_MODE || byte === RESET_MODE) && this.alternateParam) {
-				if (byte === RESET_MODE) cuts.push({ at: index, kind: "alternate_leave" });
 				cuts.push({ at: index + 1, kind: "mode_switched" });
 			} else if (this.prefix === 0 && sampling && CURSOR_MOVE_FINALS.has(byte)) {
 				cuts.push({ at: index, kind: "sample" });
@@ -677,7 +671,6 @@ export class TerminalScreen {
 	private readonly resetListeners = new Set<() => void>();
 	private readonly switchListeners = new Set<(kind: TerminalScreenKind) => void>();
 	private readonly protocolListeners = new Set<(event: TerminalProtocolEvent) => void>();
-	private readonly leaveListeners = new Set<(screen: string) => void>();
 	private readonly lineSource: LineSource;
 
 	constructor(
@@ -893,12 +886,6 @@ export class TerminalScreen {
 			case "sample":
 				for (const listener of this.sampleListeners) this.guard(listener);
 				return;
-			case "alternate_leave": {
-				if (!this.alternate || this.leaveListeners.size === 0) return;
-				const text = toLines(this.readRows("alternate", 0, this.rows)).lines.join("\n");
-				for (const listener of this.leaveListeners) this.guard(() => listener(text));
-				return;
-			}
 			case "mode_switched":
 				return;
 		}
@@ -960,10 +947,6 @@ export class TerminalScreen {
 
 	onProtocolEvent(listener: (event: TerminalProtocolEvent) => void): () => void {
 		return subscribe(this.protocolListeners, listener);
-	}
-
-	onAlternateLeave(listener: (screen: string) => void): () => void {
-		return subscribe(this.leaveListeners, listener);
 	}
 
 	private notifyChange(): void {
@@ -1229,7 +1212,6 @@ export class TerminalScreen {
 		this.disposed = true;
 		this.changeListeners.clear();
 		this.protocolListeners.clear();
-		this.leaveListeners.clear();
 		this.sampleListeners.clear();
 		this.resetListeners.clear();
 		this.switchListeners.clear();

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { MAX_SESSION_LOG_BYTES, SessionLog, type SessionLogOptions } from "../src/log-archive.ts";
+import { MAX_SESSION_LOG_BYTES, SESSION_LOG_TAIL_BYTES, SessionLog, type SessionLogOptions } from "../src/log-archive.ts";
 import { ExecSession } from "../src/session.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 
@@ -120,6 +120,42 @@ describe("session log cap", () => {
 		const lines = file.split("\n");
 		assert.match(lines[1], NUMBERED_LINE);
 		assert.equal(`${lines[lines.length - 2]}\n`, numberedLine(index - 1));
+	});
+
+	it("keeps a final line that fills the whole tail when it starts at a line boundary", async () => {
+		for (const raw of [false, true]) {
+			const path = join(dir, `aligned-${raw}.log`);
+			const errors: Error[] = [];
+			const log = SessionLog.open(path, (error) => errors.push(error), logOptions(raw));
+			let head = "";
+			let index = 0;
+			while (head.length < 5 * 1024 * 1024) head += numberedLine(index++);
+			const finalLine = `${"z".repeat(SESSION_LOG_TAIL_BYTES - 1)}\n`;
+			log.write(encoder.encode(head));
+			log.write(encoder.encode(finalLine));
+			await log.end();
+
+			assert.deepEqual(errors, []);
+			const file = await readFile(path, "utf8");
+			const firstNewline = file.indexOf("\n");
+			assert.match(file.slice(0, firstNewline), NOTICE_LINE, `raw=${raw}`);
+			assert.equal(file.slice(firstNewline + 1), finalLine, `raw=${raw}: the whole final line is kept`);
+		}
+	});
+
+	it("starts a newline-free tail at a character boundary", async () => {
+		const path = join(dir, "no-newline.log");
+		const errors: Error[] = [];
+		const log = SessionLog.open(path, (error) => errors.push(error), logOptions(true));
+		const block = encoder.encode("界".repeat(1024 * 1024));
+		for (let count = 0; count < 3; count++) log.write(block);
+		await log.end();
+
+		assert.deepEqual(errors, []);
+		const file = await readFile(path, "utf8");
+		const kept = file.slice(file.indexOf("\n") + 1);
+		assert.ok(kept.length > 0);
+		assert.equal(kept.replaceAll("界", ""), "", "only whole characters are kept");
 	});
 
 	it("keeps escape bytes in raw mode and still caps the file", async () => {
@@ -383,7 +419,7 @@ const SAMPLE_CHILD_SCRIPT = [
 
 let nextSessionId = 9000;
 
-async function runSampleChild(rawLog: boolean): Promise<Buffer> {
+async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Promise<Buffer> {
 	const previous = process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 	if (rawLog) process.env.OMP_ACTUAL_TERMINAL_RAW_LOG = "1";
 	else delete process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
@@ -392,7 +428,7 @@ async function runSampleChild(rawLog: boolean): Promise<Buffer> {
 		session = ExecSession.spawn(`log_${nextSessionId++}`, {
 			title: "Sample log child",
 			shell: "bash",
-			command: [process.execPath, "-e", SAMPLE_CHILD_SCRIPT],
+			command: [process.execPath, "-e", script],
 			cwd: dir,
 			env: process.env,
 		});
@@ -426,6 +462,20 @@ describe("session log through a real terminal", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(order, [...order].sort((a, b) => a - b));
 		const finalFrame = Array.from({ length: 40 }, (_, row) => String.fromCharCode(65 + ((row + 149) % 26)).repeat(120));
 		assert.deepEqual(lines.slice(order[1]! + 1, order[2]), finalFrame, "the snapshot is the last frame drawn before leaving");
+	});
+
+	it("stores each alternate screen as it was just before its leave, also for two within one write", async () => {
+		const bytes = await runSampleChild(false, 'process.stdout.write("\\x1b[?1049h\\x1b[HFIRST\\x1b[?1049l\\x1b[?1049h\\x1b[2J\\x1b[HSECOND\\x1b[?1049lend\\n");');
+		const lines = bytes.toString("utf8").split("\n").map((line) => line.replace(/\r$/, ""));
+		assert.deepEqual(lines.filter((line) => line !== ""), [
+			"[alternate screen entered]",
+			"FIRST",
+			"[alternate screen left]",
+			"[alternate screen entered]",
+			"SECOND",
+			"[alternate screen left]",
+			"end",
+		]);
 	});
 
 	it("stores the raw byte stream when OMP_ACTUAL_TERMINAL_RAW_LOG is 1", async () => {
