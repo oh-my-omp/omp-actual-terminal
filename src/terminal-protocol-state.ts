@@ -332,11 +332,7 @@ export class TerminalProtocolState {
 		this.windowCount = 0;
 		if (folded === null) return;
 		if (this.opts.attached()) {
-			const earlier = this.deferredFold;
-			this.deferredFold = {
-				value: folded.latest,
-				folded: folded.count - 1 + (earlier === null ? 0 : earlier.folded + 1),
-			};
+			this.deferredFold = { value: folded.latest, folded: folded.count - 1 };
 			return;
 		}
 		this.wakeNotification(folded.latest, folded.count - 1);

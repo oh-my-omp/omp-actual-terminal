@@ -753,8 +753,9 @@ lines.
   number of other notifications folded into it. If a call has the terminal at
   that moment, the folded notice is sent when the call returns. A notification
   identical (same protocol, title, body and urgency) to one this terminal
-  reported outside a call in the last 10 seconds is ignored, and so is one
-  with neither title nor body.
+  accepted in the last 10 seconds is ignored, and so is one with neither title
+  nor body; a notification is accepted when it arrives outside a call and is
+  not itself ignored.
 - **While a call has the terminal.** Nothing is sent for a report that arrives
   while the `bash` call that started the terminal has not returned, or while a
   `write_stdin` call runs (from writing its input until it returns), because
