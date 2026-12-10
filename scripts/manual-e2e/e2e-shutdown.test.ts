@@ -21,17 +21,6 @@ afterEach(async () => {
 	live.clear();
 });
 
-it("session_shutdown terminates all live sessions", async () => {
-	const h = await started();
-	for (const command of ["sleep 10", "sleep 11"]) {
-		const { details } = await h.call("bash", { pty: true, title: command, command, yield_time_ms: 200 });
-		assert.ok(details.job_id);
-	}
-	assert.equal((await h.call("list_sessions", {})).details.running_count, 2);
-	await h.shutdown();
-	assert.equal((await h.call("list_sessions", {})).details.running_count, 0);
-});
-
 it("session_shutdown closes the log of a silent terminal at shutdown", { skip: IS_WINDOWS }, async () => {
 	const h = await started();
 	const { details } = await h.call("bash", { pty: true, title: "Silent", command: "echo before-silence; sleep 30", yield_time_ms: 300 });
@@ -167,21 +156,4 @@ it("the next session_start admits a terminal after session_shutdown", async () =
 	const { details } = await h.call("bash", { pty: true, title: "Back", command: "echo back" });
 	assert.equal(details.exit_code, 0);
 	assert.equal(details.output.trim(), "back");
-});
-
-it("session_shutdown SIGKILLs children that trap SIGTERM", async () => {
-	const h = await started();
-	const { details } = await h.call("bash", {
-		pty: true,
-		title: "Ignore TERM",
-		command: "trap '' TERM HUP; echo trap-ready; sleep 30",
-		shell: "bash",
-		yield_time_ms: 300,
-	});
-	assert.ok(details.job_id);
-	assert.match(details.output, /trap-ready/, "the shell ignores SIGTERM and SIGHUP before shutdown");
-	const pid = await listedPid(h, details.job_id);
-	await h.shutdown();
-	await Bun.sleep(200);
-	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });

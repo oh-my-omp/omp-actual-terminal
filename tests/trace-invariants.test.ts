@@ -62,6 +62,10 @@ function holdersOf(marker: string): string {
 	return `${holder} & ${holder} & echo holders-started; wait`;
 }
 
+function termImmuneHoldersOf(marker: string): string {
+	return `trap '' TERM HUP; ${holdersOf(marker)}`;
+}
+
 const DETACH =
 	"my $pid = fork(); if ($pid == 0) { POSIX::setsid(); open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null'; exec { $ARGV[0] } @ARGV or exit 127; } waitpid($pid, 0); exit($? >> 8);";
 
@@ -69,9 +73,9 @@ function detachingShell(spec: ShellProcessSpec): readonly string[] {
 	return ["perl", "-MPOSIX", "-e", DETACH, ...stubTerminalHost().shellProcess(spec)];
 }
 
-async function startHolders(h: Harness, marker: string): Promise<string> {
+async function startHolders(h: Harness, marker: string, command: (marker: string) => string = holdersOf): Promise<string> {
 	markers.add(marker);
-	const started = await h.call("bash", { pty: true, title: "Holders", command: holdersOf(marker), yield_time_ms: 250 });
+	const started = await h.call("bash", { pty: true, title: "Holders", command: command(marker), yield_time_ms: 250 });
 	const jobId = started.details.job_id;
 	assert.ok(jobId !== undefined, JSON.stringify(started.details));
 	assert.ok(await waitFor(() => markedProcesses(marker).length >= 2), "the terminal's children started");
@@ -231,12 +235,25 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		assert.deepEqual(await orphansAfterEnd(marker), []);
 	});
 
-	it("session_shutdown leaves none of any terminal's children running", async () => {
+	it("kill_session leaves none of the children of a terminal that ignores SIGTERM and SIGHUP running", { timeout: 15_000 }, async () => {
 		const marker = `omp-trace-${randomUUID()}`;
 		const h = await started();
-		await startHolders(h, marker);
-		await h.shutdown();
+		const jobId = await startHolders(h, marker, termImmuneHoldersOf);
+		await h.call("kill_session", { job_id: jobId });
 		assert.deepEqual(await orphansAfterEnd(marker), []);
+	});
+
+	it("session_shutdown leaves none of any terminal's children running, also of a terminal that ignores SIGTERM and SIGHUP", {
+		timeout: 15_000,
+	}, async () => {
+		const plain = `omp-trace-${randomUUID()}`;
+		const immune = `omp-trace-${randomUUID()}`;
+		const h = await started();
+		await startHolders(h, plain);
+		await startHolders(h, immune, termImmuneHoldersOf);
+		await h.shutdown();
+		assert.deepEqual(await orphansAfterEnd(plain), []);
+		assert.deepEqual(await orphansAfterEnd(immune), []);
 	});
 
 	it("tamper: a shell that escapes the terminal's process group is caught as an orphan", async () => {

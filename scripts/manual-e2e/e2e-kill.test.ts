@@ -108,11 +108,14 @@ describe("kill_session", () => {
 		}
 	});
 
-	it("kill_session normalizes signal names (lowercase, no SIG prefix)", async () => {
+	it("kill_session normalizes signal names (lowercase, no SIG prefix) and ends a terminal that exits on SIGTERM without the escalation grace", async () => {
 		const started = await h.call("bash", { pty: true, title: "Test command", command: "sleep 60", yield_time_ms: 300 });
 		const { job_id } = started.details;
 		assert.ok(job_id);
+		const killedAt = Date.now();
 		const { details } = await h.call("kill_session", { job_id, signal: "term" });
+		const elapsed = Date.now() - killedAt;
+		assert.ok(elapsed < 1500, `kill_session took ${elapsed}ms for a terminal that exits on SIGTERM`);
 		assert.ok(details.found);
 		assert.equal(details.job_id, job_id);
 		assert.equal(details.requested_signal, "SIGTERM");

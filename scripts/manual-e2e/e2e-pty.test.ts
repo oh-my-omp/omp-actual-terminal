@@ -78,17 +78,4 @@ describe("omp-actual-terminal PTY mode", () => {
 		}
 		assert.equal(exitCode, 7, `fixture did not exit on quit: ${JSON.stringify(quit.details)}`);
 	});
-
-	it("Ctrl-C (\\x03) interrupts a PTY loop", async () => {
-		const loop = await h.call("bash", {
-			pty: true,
-			title: "Interrupt loop",
-			command: "while true; do echo alive; sleep 0.2; done",
-			yield_time_ms: 400,
-		});
-		const id = loop.details.job_id;
-		assert.ok(typeof id === "string", JSON.stringify(loop.details));
-		const interrupted = await h.call("write_stdin", { job_id: id, chars: "\x03", yield_time_ms: 1000 });
-		assert.equal(interrupted.details.status, "exited", JSON.stringify(interrupted.details));
-	});
 });

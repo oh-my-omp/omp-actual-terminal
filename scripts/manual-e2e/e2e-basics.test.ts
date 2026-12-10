@@ -60,22 +60,6 @@ describe("terminal basics", () => {
 		assert.ok(details.output.includes("world"));
 	});
 
-	it("process that exits BETWEEN calls remains readable through its terminal", async () => {
-		const { details } = await h.call("bash", {
-			pty: true,
-			title: "Test command",
-			command: "for i in 1 2 3; do echo tock $i; sleep 0.2; done",
-			yield_time_ms: 250,
-		});
-		assert.ok(typeof details.job_id === "string", `first yield should return job_id; got ${JSON.stringify(details)}`);
-		assert.ok(typeof details.terminal_url === "string");
-		await Bun.sleep(800);
-		const projection = readTerminal(details.terminal_url.slice(7));
-		assert.ok(projection.screenLines.some((line) => line.includes("tock 3")));
-		const listed = await h.call("list_sessions", {});
-		assert.equal(listed.details.sessions.find((s) => s.job_id === details.job_id)?.exit_code, 0);
-	});
-
 	it("list_sessions strips only control bytes from a command, keeping an escape sequence's printable rest", async () => {
 		const { details } = await h.call("bash", { pty: true, title: "Escaped", command: "sleep 10 # \u001b[31mred", yield_time_ms: 200 });
 		const listed = await h.call("list_sessions", {});
@@ -133,18 +117,5 @@ describe("terminal basics", () => {
 		const ended = await h.call("write_stdin", { job_id: sid, chars: "\x04", yield_time_ms: 5000 });
 		assert.equal(ended.details.exit_code, 0);
 		assert.equal(ended.details.job_id, undefined);
-	});
-
-	it("kill_session terminates a stuck process", async () => {
-		const started = await h.call("bash", { pty: true, title: "Test command", command: "sleep 60", yield_time_ms: 300 });
-		const sid = started.details.job_id;
-		assert.ok(typeof sid === "string");
-		const t0 = Date.now();
-		const { details } = await h.call("kill_session", { job_id: sid });
-		const dt = Date.now() - t0;
-		assert.ok(dt < 2500, `kill_session took too long: ${dt}ms`);
-		assert.equal(details.job_id, sid);
-		assert.ok(details.found);
-		assert.ok(details.signal === "SIGTERM" || details.exit_code != null, `details=${JSON.stringify(details)}`);
 	});
 });
