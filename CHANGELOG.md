@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-10
+
 ### Added
 
 - Program status and notification reports never wake the agent while the `bash` call that started the terminal or a `write_stdin` call holds it; a folded notification that comes due during such a call is sent when the call returns
