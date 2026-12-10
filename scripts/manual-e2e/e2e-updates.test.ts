@@ -33,7 +33,10 @@ describe("PTY output updates", () => {
 		const first = updates[0]?.details?.output;
 		const last = updates.at(-1)?.details?.output;
 		assert.ok(typeof first === "string" && typeof last === "string");
-		assert.ok(last.length >= first.length, "output should grow");
+		assert.ok(
+			(last.match(/beat-\d/g) ?? []).length > (first.match(/beat-\d/g) ?? []).length,
+			`later updates carry beats the first one did not: ${JSON.stringify({ first, last })}`,
+		);
 		assert.ok(last.includes("beat-1"), last);
 		assert.ok(
 			updates.every((u) => typeof u.details?.job_id === "string"),

@@ -292,7 +292,7 @@ function paintedRows(root: UiNode): string[] {
 	return renderBlock(root, 100, { theme: loadThemeSync("dark") }).rows.map((row) => Bun.stripANSI(row).trimEnd());
 }
 
-function assertTailInView(rows: readonly string[], note: string): void {
+function assertTailInView(rows: readonly string[], footer: readonly string[]): void {
 	assert.ok(rows.length <= 50, `the Console fits the 50-row screen; it paints ${rows.length} rows`);
 	const newest = rows.indexOf("line 200");
 	assert.ok(newest >= 0, "the newest line is on screen");
@@ -300,8 +300,8 @@ function assertTailInView(rows: readonly string[], note: string): void {
 	const count = rows.findIndex((row) => /^… \d+ more lines$/.test(row));
 	assert.ok(count >= 0 && count < newest, "a row above the newest lines says how many earlier lines are hidden");
 	assert.ok(
-		rows.some((row) => row.includes(note) && row.includes("Leave")),
-		`${note} and Leave stay on screen`,
+		rows.some((row) => footer.every((label) => row.includes(label))),
+		`${footer.join(", ")} stay on screen`,
 	);
 }
 
@@ -393,7 +393,7 @@ describe("Console with real terminals", () => {
 			() => `the terminal takes the Console grid; rows are ${session.styledScreen()?.view.rows}`,
 		);
 
-		assertTailInView(paintedRows(root), "Keys go to the terminal");
+		assertTailInView(paintedRows(root), ["Keys go to the terminal", "End", "Leave"]);
 	});
 
 	it("shows the newest lines above Leave for a finished terminal taller than the Console", async (t) => {
@@ -410,7 +410,7 @@ describe("Console with real terminals", () => {
 		await screenShows(session, "line 200");
 		const { root } = h.open(session.id);
 
-		assertTailInView(paintedRows(root), "Terminal finished");
+		assertTailInView(paintedRows(root), ["Terminal finished", "Leave"]);
 	});
 
 	it("leaves the terminal running on Esc and gives it back the size its call started it with", async (t) => {

@@ -106,7 +106,7 @@ describe("terminal shell choice", () => {
 		assertReportedShell(result, "/bin/sh");
 	});
 
-	it("POSIX: a terminal keeps its shell through poll, list, kill and streams", { skip: IS_WINDOWS }, async () => {
+	it("POSIX: a terminal keeps its shell through write_stdin, list, kill and streams", { skip: IS_WINDOWS }, async () => {
 		const h = await started();
 
 		const initialUpdates: Array<string | undefined> = [];
@@ -143,21 +143,21 @@ describe("terminal shell choice", () => {
 		assert.match(next.details.output, /new-bash-version:\d/);
 		assertReportedShell(next, "pi-shell (session)");
 
-		const pollUpdates: Array<string | undefined> = [];
-		const polled = await h.call(
+		const writeUpdates: Array<string | undefined> = [];
+		const written = await h.call(
 			"write_stdin",
 			{ job_id: sid, chars: "still-original\n", yield_time_ms: 1000 },
 			{
 				onUpdate: (partial) => {
-					pollUpdates.push(partial.details?.shell);
+					writeUpdates.push(partial.details?.shell);
 				},
 			},
 		);
-		assert.equal(polled.details.job_id, sid);
-		assert.match(polled.details.output, /reply:still-original/);
-		assertReportedShell(polled, "/bin/sh");
-		assert.ok(pollUpdates.length > 0, "expected a streaming update while the old PTY remains live");
-		assert.ok(pollUpdates.every((shell) => shell === "/bin/sh"));
+		assert.equal(written.details.job_id, sid);
+		assert.match(written.details.output, /reply:still-original/);
+		assertReportedShell(written, "/bin/sh");
+		assert.ok(writeUpdates.length > 0, "expected a streaming update while the old PTY remains live");
+		assert.ok(writeUpdates.every((shell) => shell === "/bin/sh"));
 
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((entry) => entry.job_id === sid)?.shell, "/bin/sh");

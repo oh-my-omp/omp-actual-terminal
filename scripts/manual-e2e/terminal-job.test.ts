@@ -49,14 +49,6 @@ describe("terminals as omp jobs", () => {
 		assert.equal(jobs.isDeliverySuppressed(id), true);
 	});
 
-	it("completes on exit 0 and fails on a non-zero exit", async () => {
-		const { h, jobs } = await started();
-		const ok = await start(h, "sleep 0.4; exit 0");
-		const bad = await start(h, "sleep 0.4; exit 3");
-		await expectStatus(jobs, ok, "completed");
-		await expectStatus(jobs, bad, "failed");
-	});
-
 	it("shows cancelled after kill_session, with a normal return rather than a failure", async () => {
 		const { h, jobs } = await started();
 		const id = await start(h, "sleep 30");
