@@ -9,8 +9,9 @@ and tool reference, see [../README.md](../README.md).
   (`bun.lock`), the `bun test` runner and `Bun.Terminal` (see `package.json`
   `engines`).
 - **Node** for ordinary `node` children in `tests/bun-pty-runtime.mjs` and the
-  unsupported-host rejection regression in `scripts/manual-e2e/`. Node is not a
-  supported plugin host.
+  unsupported-host rejection regression in `scripts/manual-e2e/`, which loads
+  `src/omomp-shared/host-stub.ts` in Node, so that Node must run TypeScript
+  files directly. Node is not a supported plugin host.
 - **Linux, macOS, or Windows.** A terminal's default shell is the session's
   shell, omp's own shell process (see
   [Shell selection](../README.md#shell-selection)). The stub host of the test
