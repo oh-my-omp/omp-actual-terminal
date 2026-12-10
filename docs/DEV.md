@@ -204,6 +204,26 @@ bun build --compile tests/bun-pty-runtime.mjs --outfile /tmp/bun-pty-runtime
 /tmp/bun-pty-runtime
 ```
 
+### Upstream drift the trace invariants cannot see
+
+`tests/trace-invariants.test.ts` runs omp's own extension loader,
+`SessionManager`, `AsyncJobManager`, stop-gate modules and internal-URL router
+from the installed omp, over real PTY children. Its remaining inputs are
+stand-ins, and a change in the upstream behaviour each one replaces passes
+every oracle unseen. `tsc` against upgraded host types catches only renamed or
+retyped fields of these inputs. The table names what each stand-in hides and
+the step that requalifies it on an omp upgrade:
+
+| Stand-in | Upstream behaviour it hides | Requalified by |
+|---|---|---|
+| `stubTerminalHost` (`tests/stub-shell.ts`): the terminal runs `bash -c COMMAND` with the process environment as its seed and no mounts | How omp's shell process (`shellProcessCommand`, pi-shell) starts the command, which process group its children join and how they take SIGTERM and SIGHUP; the orphan oracle proves the group kill only for what `bash -c` starts | [Session shell](#session-shell) for what a terminal sees; [Agent park](#agent-park)'s quit check is the only real-omp check that no terminal process survives |
+| `runtime.sendMessage` appends each notice to `sent` at once (`createHarness` in `tests/harness.ts`) | omp's message queue: when a notice reaches the model, whether an idle notice starts a turn, whether repeats merge; "one wake per exit" and the withheld wake count notices the plugin sent, not turns omp ran | [Notice delivery, monitors, input waits and lifecycle](#notice-delivery-monitors-input-waits-and-lifecycle) |
+| Run events the test emits: `session_start`, `agent_start`, `session_stop` then `agent_end` with no messages, and a `tool_execution_end` after each call | Whether omp still emits them, in that order, and the values it fills in (`willContinue`, `awaitingAsyncWork`, `last_assistant_message`) | [Stop gate](#stop-gate) |
+| `auto_compaction_start` and `auto_compaction_end` emitted on the compacting session's context | Whether omp emits both around every compaction, on that session's context | None |
+| The `TODO_READ_EVENT` handler answering with no open items | omp-todo-ng's answer; only the request and reply shape is held to oh-my-omp/shared, through the `src/omomp-shared/todo-read.ts` copy that `verify.ts` compares | [Stop gate](#stop-gate)'s explicit `todo` decision |
+| `pluginSettings` returning `{ stop: "todo" }` or `{ stop: "off" }` | How omp's `getPluginSettings` merges stored values | The `getPluginSettings` check in [Notice delivery, monitors, input waits and lifecycle](#notice-delivery-monitors-input-waits-and-lifecycle) |
+| Windows: every trace describe skips on `win32`, and `tests/bun-pty-runtime.mjs` skips its descendant case there | Whether `taskkill /T /F` in `src/pty.ts` still ends a terminal's whole process tree | None |
+
 ### Manual end-to-end suites
 
 `scripts/manual-e2e/` holds the real-process scenarios that stay out of
