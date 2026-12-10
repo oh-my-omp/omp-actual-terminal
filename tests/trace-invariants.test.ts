@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "node:test";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import type { ShellProcessSpec } from "@oh-my-pi/pi-coding-agent/exec/shell-process-protocol";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { isTodoReadRequest, TODO_READ_EVENT } from "../src/omomp-shared/todo-read.ts";
 import { loadStopHost } from "../src/stop-gate.ts";
 import type { LifecycleClock } from "../src/terminal-lifecycle.ts";
@@ -86,8 +87,42 @@ function assertSingleWake(h: Harness, jobId: string): void {
 	if (count !== 1) throw new Error(`terminal ${jobId} woke the agent ${count} times; exactly one wake is the invariant`);
 }
 
-async function backgroundWake(h: Harness, command: string): Promise<string> {
-	const started = await h.call("bash", { pty: true, title: "Wake", command, yield_time_ms: 250, on_exit: "wake" });
+const WITHHELD = "a done verdict withholds a normal return's wake";
+const HELD = "compaction holds every wake until it ends";
+
+function assertNoWake(h: Harness, jobId: string, rule: string): void {
+	const count = exitWakes(h, jobId);
+	if (count !== 0) throw new Error(`terminal ${jobId} woke the agent ${count} times; ${rule}`);
+}
+
+function assertProblemDelivered(h: Harness, jobId: string): void {
+	if (!h.notices().some((notice) => notice.job_id === jobId && notice.body.kind === "abnormal_return")) {
+		throw new Error(`terminal ${jobId}'s abnormal return never reached the agent; a done verdict still delivers it`);
+	}
+}
+
+const SCROLLED_PAYLOAD =
+	'sleep 0.6; echo payload-1; for i in 1 2 3 4 5 6 7 8; do echo "filler-$i"; done; IFS= read -r line; echo "line=$line"; sleep 0.8';
+
+function assertObservationKept(output: string): void {
+	if (!output.includes("payload-1")) {
+		throw new Error("the next observation lost output that scrolled past the screen before a term:// read; reads consume nothing");
+	}
+}
+
+async function readThroughTerm(jobId: string): Promise<void> {
+	const router = InternalUrlRouter.instance();
+	assert.ok(
+		await waitFor(async () => {
+			const shown = String((await router.resolve(`term://${jobId}`)).content);
+			return shown.includes("payload-1") && shown.includes("filler-8");
+		}),
+		"term:// shows the output that scrolled past the screen",
+	);
+}
+
+async function backgroundWake(h: Harness, command: string, geometry: { readonly rows?: number } = {}): Promise<string> {
+	const started = await h.call("bash", { pty: true, title: "Wake", command, yield_time_ms: 250, on_exit: "wake", ...geometry });
 	assert.equal(started.details.completion_notification, "armed", JSON.stringify(started.details));
 	const jobId = started.details.job_id;
 	assert.ok(jobId !== undefined);
@@ -173,11 +208,12 @@ async function finishTurn(h: Harness, text: string): Promise<void> {
 	await h.emit({ type: "agent_end", messages: [] });
 }
 
-async function todoGated(timers: ManualTimers): Promise<Harness> {
+async function todoGated(timers: ManualTimers, deliver?: HarnessOptions["deliver"]): Promise<Harness> {
 	const h = await started({
 		lifecycleClock: timers.clock,
 		stopHost: await loadStopHost(),
 		pluginSettings: async () => ({ stop: "todo" }),
+		deliver,
 	});
 	h.events.on(TODO_READ_EVENT, (request) => {
 		if (!isTodoReadRequest(request)) return;
@@ -208,6 +244,14 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		const h = await started({ host: { shellProcess: detachingShell } });
 		const jobId = await startHolders(h, marker);
 		await h.call("kill_session", { job_id: jobId });
+		assert.notDeepEqual(await orphansAfterEnd(marker), [], "the oracle must report the escaped children");
+	});
+
+	it("tamper: a shell that escapes the terminal's process group is caught as an orphan after session_shutdown", async () => {
+		const marker = `omp-trace-${randomUUID()}`;
+		const h = await started({ host: { shellProcess: detachingShell } });
+		await startHolders(h, marker);
+		await h.shutdown();
 		assert.notDeepEqual(await orphansAfterEnd(marker), [], "the oracle must report the escaped children");
 	});
 });
@@ -259,7 +303,21 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 			h.notifications.some((n) => /the agent's work is done \(todo\)/.test(n.message)),
 			JSON.stringify(h.notifications),
 		);
-		assert.equal(exitWakes(h, jobId), 0, JSON.stringify(h.notices()));
+		assertNoWake(h, jobId, WITHHELD);
+	});
+
+	it("tamper: a stop gate that never decides lets the wake through and is caught", async () => {
+		const timers = new ManualTimers();
+		const h = await started({
+			lifecycleClock: timers.clock,
+			stopHost: await loadStopHost(),
+			pluginSettings: async () => ({ stop: "off" }),
+		});
+		await h.emit({ type: "agent_start" });
+		const jobId = await backgroundWake(h, "sleep 0.5");
+		await finishTurn(h, "All work is finished and delivered.");
+		await deliveredWake(h, timers, jobId);
+		assert.throws(() => assertNoWake(h, jobId, WITHHELD), /woke the agent 1 times; a done verdict withholds/);
 	});
 
 	it("a done verdict still delivers an abnormal return", async () => {
@@ -271,10 +329,32 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 		assert.ok(
 			await waitFor(async () => {
 				await timers.drain();
-				return h.notices().some((notice) => notice.job_id === jobId && notice.body.kind === "abnormal_return");
+				return h.sent.length > 0;
 			}),
-			JSON.stringify(h.notices()),
+			"a terminal problem wakes finished work",
 		);
+		assertProblemDelivered(h, jobId);
+	});
+
+	it("tamper: a host that loses the abnormal return's delivery is caught", async () => {
+		const timers = new ManualTimers();
+		const lost: (() => void)[] = [];
+		const h = await todoGated(timers, (send) => {
+			lost.push(send);
+		});
+		await h.emit({ type: "agent_start" });
+		const jobId = await backgroundWake(h, "sleep 0.5; exit 3");
+		await finishTurn(h, "All work is finished and delivered.");
+		assert.ok(
+			await waitFor(async () => {
+				await timers.drain();
+				return lost.length > 0;
+			}),
+			"the plugin sent the abnormal return",
+		);
+		assert.throws(() => assertProblemDelivered(h, jobId), /never reached the agent/);
+		for (const send of lost) send();
+		assertProblemDelivered(h, jobId);
 	});
 });
 
@@ -283,18 +363,28 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		await initializeTerminalUrls();
 		const timers = new ManualTimers();
 		const h = await started({ lifecycleClock: timers.clock });
-		const jobId = await backgroundWake(h, 'sleep 0.4; echo payload-1; IFS= read -r line; echo "line=$line"; sleep 0.8');
-		const router = InternalUrlRouter.instance();
-		assert.ok(
-			await waitFor(async () => String((await router.resolve(`term://${jobId}`)).content).includes("payload-1")),
-			"term:// shows the output",
-		);
+		const jobId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
+		await readThroughTerm(jobId);
 		const answered = await h.call("write_stdin", { job_id: jobId, chars: "ok\r", yield_time_ms: 400 });
-		assert.match(answered.details.output, /payload-1/, "the read did not consume the observation");
 		assert.match(answered.details.output, /line=ok/);
 		assert.equal(answered.details.status, "running", JSON.stringify(answered.details));
+		assertObservationKept(answered.details.output);
 		await deliveredWake(h, timers, jobId);
 		assertSingleWake(h, jobId);
+	});
+
+	it("tamper: a read that takes the tool's observation is caught", async () => {
+		await initializeTerminalUrls();
+		const timers = new ManualTimers();
+		const h = await started({ lifecycleClock: timers.clock });
+		const jobId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
+		await readThroughTerm(jobId);
+		const session = h.activated.store().get(jobId);
+		assert.ok(session !== undefined);
+		await session.collect({ deadlineMs: Date.now() });
+		const answered = await h.call("write_stdin", { job_id: jobId, chars: "ok\r", yield_time_ms: 400 });
+		assert.match(answered.details.output, /line=ok/);
+		assert.throws(() => assertObservationKept(answered.details.output), /lost output/);
 	});
 });
 
@@ -306,9 +396,20 @@ describe("trace: compaction holds notices behind its barrier", { skip: process.p
 		await h.emit({ type: "auto_compaction_start", reason: "threshold", action: "context-full" });
 		await exited(h, jobId);
 		await timers.drain();
-		assert.equal(exitWakes(h, jobId), 0, "nothing passes the barrier while compaction runs");
+		assertNoWake(h, jobId, HELD);
 		await h.emit({ type: "auto_compaction_end", action: "context-full", result: undefined, aborted: false, willRetry: false });
 		await timers.drain();
 		assertSingleWake(h, jobId);
+	});
+
+	it("tamper: a barrier raised for another session lets the wake through and is caught", async () => {
+		const timers = new ManualTimers();
+		const h = await started({ lifecycleClock: timers.clock });
+		const jobId = await backgroundWake(h, "sleep 0.5");
+		const other = h.contextFor({ sessionManager: SessionManager.inMemory(process.cwd()) });
+		await h.emit({ type: "auto_compaction_start", reason: "threshold", action: "context-full" }, other);
+		await deliveredWake(h, timers, jobId);
+		assert.throws(() => assertNoWake(h, jobId, HELD), /woke the agent 1 times; compaction holds/);
+		await h.emit({ type: "auto_compaction_end", action: "context-full", result: undefined, aborted: false, willRetry: false }, other);
 	});
 });

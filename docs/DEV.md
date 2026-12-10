@@ -179,9 +179,10 @@ bun test ./tests/session-log.test.ts
 # Tool-parameter refusals that never start a terminal
 bun test ./tests/tool-validation.test.ts
 
-# Core invariants over real PTY terminals: no orphaned children, one wake per
-# exit, stop-gate withholding, non-consuming term:// reads, the compaction
-# barrier; tamper cases prove the orphan and wake oracles catch a fault
+# Core invariants over real PTY terminals: no orphaned children after
+# kill_session or session_shutdown, one wake per exit, stop-gate withholding
+# that still delivers a terminal problem, non-consuming term:// reads, the
+# compaction barrier; each oracle has a tamper case that proves it catches a fault
 bun test ./tests/trace-invariants.test.ts
 
 # omp-internal modules and instances, and every dynamic omp import,
