@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 describe("host presentation activation", () => {
-	it("rejects an omp-shaped Node host before loading modules or registering tools", (t) => {
+	it("rejects an omp-shaped Node host before touching another host member, loading modules or registering tools", (t) => {
 		const temporary = mkdtempSync(join(tmpdir(), "omp-bun-admission-"));
 		t.after(() => rmSync(temporary, { recursive: true, force: true }));
 		const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -79,6 +79,7 @@ describe("host presentation activation", () => {
 		};
 		const modules = join(dirname(compiled), "node_modules");
 		writeStubModules(modules);
+		const hostStub = pathToFileURL(join(root, "src/omomp-shared/host-stub.ts")).href;
 		const result = spawnSync(
 			"node",
 			[
@@ -87,9 +88,10 @@ describe("host presentation activation", () => {
 				`
 			import assert from "node:assert/strict";
 			import factory from ${JSON.stringify(pathToFileURL(compiled).href)};
+			import { stubExtensionApi } from ${JSON.stringify(hostStub)};
 			let registrations = 0;
 			assert.throws(
-				() => factory({ arktype: {}, registerTool() { registrations++; } }),
+				() => factory(stubExtensionApi({ arktype: {}, registerTool() { registrations++; } })),
 				/requires a Bun host with Bun\\.Terminal; the current runtime is not Bun/,
 			);
 			assert.equal(registrations, 0);
