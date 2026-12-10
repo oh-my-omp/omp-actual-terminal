@@ -96,7 +96,7 @@ indexed by concern:
 | Every omp-internal module and instance the plugin reaches for agents, jobs and the Console: `AgentRegistry`, `AgentLifecycleManager`, AgentSession's `asyncJobManager`, `ui/overlays/panels/pty-console.tsx` | `src/host-internals.ts`; `tests/host-internals.test.ts` |
 | The full-pane Console over one terminal (`openTerminalConsole(id, ui)`), the `/terminals` command that lists a session's terminals and opens one, one Console per UI, the terminal's size while it is open | `src/tern-terminal-hud.ts`; `resize` in `src/session.ts`, `src/terminal-screen.ts` and `src/pty.ts` (`SpawnedChild`) |
 | Removal of the `omp-unified-exec` Tern plugin that versions up to 0.14.7 installed | `src/tern-plugin-removal.ts` |
-| The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals`, its language resolution — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts`; `tests/tern-plugin-language.test.ts` runs `window.luau` in `luau-web` against the language test vectors |
+| The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals`, its language resolution — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts`; `tests/tern-plugin-package.test.ts` checks the manifest against Tern's schema 1 rules and runs `window.luau` in `luau-web` against a strict stub of the Tern API it uses, which it checks against the installed Tern's `tern.d.luau` when `tern` is on `PATH` |
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
@@ -190,8 +190,10 @@ bun test ./tests/trace-invariants.test.ts
 # loaded from the installed omp
 bun test ./tests/host-internals.test.ts
 
-# window.luau's language resolution against the language test vectors
-bun test ./tests/tern-plugin-language.test.ts
+# The Tern plugin's manifest against Tern's schema 1 rules; window.luau in
+# luau-web against a strict stub of the Tern API: the Console command and the
+# language test vectors; with tern on PATH, the stub against its tern.d.luau
+bun test ./tests/tern-plugin-package.test.ts
 
 # The package's Tern plugin installer and removal against an in-process Tern CLI double
 bun test ./tests/tern-plugin-install.test.ts ./tests/tern-plugin-removal.test.ts

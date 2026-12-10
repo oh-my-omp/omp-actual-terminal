@@ -113,24 +113,3 @@ describe("installing the Tern plugin this package ships", () => {
 		);
 	});
 });
-
-describe("the packaged Tern plugin manifest", () => {
-	it("declares this package's id and version, and ships with the package", () => {
-		const manifest: unknown = Bun.TOML.parse(readFileSync(join(packageDir, "plugin.toml"), "utf8"));
-		const pkg: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-		assert.ok(typeof manifest === "object" && manifest !== null);
-		assert.ok(typeof pkg === "object" && pkg !== null && "version" in pkg && "files" in pkg);
-		assert.deepEqual(
-			{
-				schema: Reflect.get(manifest, "schema"),
-				id: Reflect.get(manifest, "id"),
-				name: Reflect.get(manifest, "name"),
-				version: Reflect.get(manifest, "version"),
-				window: Reflect.get(manifest, "window"),
-			},
-			{ schema: 1, id: "omp-actual-terminal", name: "omp actual terminal", version: pkg.version, window: "window.luau" },
-		);
-		assert.equal(existsSync(join(packageDir, "window.luau")), true);
-		assert.ok(Array.isArray(pkg.files) && pkg.files.includes("tern-plugin"));
-	});
-});
