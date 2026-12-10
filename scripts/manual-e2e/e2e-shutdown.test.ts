@@ -76,7 +76,7 @@ it("session_shutdown counts only live terminals and does not notify when none re
 	assert.match(notice, /terminated 1 live session\(s\) on shutdown/);
 });
 
-it("session_shutdown racing a terminal's creation does not orphan the child", async () => {
+it("session_shutdown racing a terminal's creation returns no job and lists nothing in the next session", async () => {
 	const h = await started();
 	const inflight = h.call("bash", { pty: true, title: "Sleep", command: "sleep 30", yield_time_ms: 500 });
 	await Bun.sleep(40);
@@ -174,11 +174,12 @@ it("session_shutdown SIGKILLs children that trap SIGTERM", async () => {
 	const { details } = await h.call("bash", {
 		pty: true,
 		title: "Ignore TERM",
-		command: "trap '' TERM; sleep 30",
+		command: "trap '' TERM HUP; echo trap-ready; sleep 30",
 		shell: "bash",
 		yield_time_ms: 300,
 	});
 	assert.ok(details.job_id);
+	assert.match(details.output, /trap-ready/, "the shell ignores SIGTERM and SIGHUP before shutdown");
 	const pid = await listedPid(h, details.job_id);
 	await h.shutdown();
 	await Bun.sleep(200);
