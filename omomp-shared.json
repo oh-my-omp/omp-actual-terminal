@@ -10,6 +10,7 @@
 		"internal-url.ts",
 		"tern-plugin.ts",
 		"todo-read.ts",
-		"tool-entry.ts"
+		"tool-entry.ts",
+		"ui-e2e.ts"
 	]
 }

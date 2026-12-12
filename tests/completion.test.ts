@@ -1,6 +1,9 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
+import { createCompactNoticeSender } from "../src/compact-handoff-wiring.ts";
 import { CompletionCoordinator, type CompletionSessionLike, sanitizeMeta } from "../src/completion.ts";
+import { enterCompactionBarrier, releaseCompactionBarrier } from "../src/omomp-shared/compact-handoff.ts";
+import { type LifecycleSession, type ShellExit, TerminalLifecycle } from "../src/terminal-lifecycle.ts";
 import {
 	buildNoticeMessage,
 	NoticeDispatcher,
@@ -367,6 +370,152 @@ describe("CompletionCoordinator", () => {
 		assert.ok(content.length < 2000, `content should be bounded; got ${content.length}`);
 		assert.match(content, /read term:\/\/bg_7-fake/);
 		assert.doesNotMatch(content, /write_stdin/);
+	});
+});
+
+/** A terminal whose shell reports its exit and whose process then ends, in one millisecond. */
+class ExitingTerminal implements CompletionSessionLike, LifecycleSession {
+	readonly title = "Notice probe";
+	readonly displayCommand = "sleep 1; exit 3";
+	readonly cwd = "/tmp/project";
+	readonly logPath = "/tmp/omp-actual-terminal-fake.log";
+	readonly terminalUrl: string | undefined = undefined;
+	readonly signal = null;
+	readonly failureMessage = null;
+	hasExited = false;
+	exitCode: number | null = null;
+	shellExit: ShellExit | undefined;
+	private readonly shellListeners = new Set<(exit: ShellExit) => void>();
+	private readonly exitListeners = new Set<(session: unknown) => void>();
+
+	constructor(
+		readonly id: string,
+		readonly startedAt: number,
+	) {}
+
+	get shellExited(): boolean {
+		return this.shellExit !== undefined;
+	}
+
+	onShellExit(listener: (exit: ShellExit) => void): () => void {
+		this.shellListeners.add(listener);
+		return () => this.shellListeners.delete(listener);
+	}
+
+	onExit(listener: (session: unknown) => void): () => void {
+		this.exitListeners.add(listener);
+		return () => this.exitListeners.delete(listener);
+	}
+
+	onTerminalRead(): () => void {
+		return () => {};
+	}
+
+	processesRemain(): boolean {
+		return false;
+	}
+
+	exit(code: number): void {
+		const exit = { exitCode: code, signal: null };
+		this.shellExit = exit;
+		for (const listener of this.shellListeners) listener(exit);
+		this.hasExited = true;
+		this.exitCode = code;
+		for (const listener of this.exitListeners) listener(this);
+	}
+}
+
+/**
+ * The runtime's lifecycle, coordinator, dispatcher and notice sender for one exiting terminal, on a
+ * fake clock whose timers run in the order they were set.
+ */
+function exitNotices(sessionManager: object) {
+	let now = 1_000_000;
+	type Timer = { readonly due: number; readonly run: () => void };
+	const timers = new Set<Timer>();
+	const setTimeoutFn = (run: () => void, ms: number): Timer => {
+		const timer = { due: now + ms, run };
+		timers.add(timer);
+		return timer;
+	};
+	const clearTimeoutFn = (timer: unknown) => {
+		timers.delete(timer as Timer);
+	};
+	const sent: Array<{ readonly at: number; readonly kinds: readonly string[] }> = [];
+	const sender = createCompactNoticeSender({
+		sendImmediate: (message) => {
+			sent.push({ at: now, kinds: message.details.notices.map((notice) => notice.kind) });
+		},
+		sessionManager: () => sessionManager,
+		nowFn: () => now,
+		setTimeoutFn,
+	});
+	const notices = new NoticeDispatcher({ setTimeoutFn, clearTimeoutFn, send: (message) => sender.send(message) });
+	const coordinator = new CompletionCoordinator({ nowFn: () => now, setTimeoutFn, clearTimeoutFn, notices });
+	const lifecycle = new TerminalLifecycle({
+		nowFn: () => now,
+		setTimeoutFn,
+		clearTimeoutFn,
+		notices,
+		reclaim: async () => ({ kind: "held" }),
+		setIntervalFn: () => 0,
+		clearIntervalFn: () => {},
+	});
+	const terminal = new ExitingTerminal("bg_1", now);
+	lifecycle.track(terminal);
+	coordinator.register(terminal);
+	notices.agentStarted();
+	return {
+		sent,
+		terminal,
+		/** Runs the timers due by then, settling promises after each as the event loop does. */
+		async advance(ms: number) {
+			now += ms;
+			for (const timer of timers) {
+				if (timer.due > now) continue;
+				timers.delete(timer);
+				timer.run();
+				const { promise, resolve } = Promise.withResolvers<void>();
+				setImmediate(resolve);
+				await promise;
+			}
+		},
+		end() {
+			lifecycle.shutdown();
+			coordinator.shutdown();
+			notices.stop();
+		},
+	};
+}
+
+describe("one terminal's exit notices", () => {
+	it("reach omp in different milliseconds when the abnormal return and the wake come due in one", async () => {
+		const run = exitNotices({});
+		// The lifecycle's abnormal return and the coordinator's wake debounce from the same exit.
+		run.terminal.exit(3);
+		await run.advance(250);
+		await run.advance(1);
+
+		// omp draws only the first notice message stamped in a millisecond.
+		assert.deepEqual(run.sent, [
+			{ at: 1_000_250, kinds: ["abnormal_return"] },
+			{ at: 1_000_251, kinds: ["exit_wake"] },
+		]);
+		run.end();
+	});
+
+	it("reach omp as one message when compaction held them", async () => {
+		const sessionManager = {};
+		const run = exitNotices(sessionManager);
+		enterCompactionBarrier(sessionManager);
+		run.terminal.exit(3);
+		await run.advance(250);
+		await run.advance(1);
+		assert.deepEqual(run.sent, []);
+
+		releaseCompactionBarrier(sessionManager);
+		assert.deepEqual(run.sent, [{ at: 1_000_251, kinds: ["abnormal_return", "exit_wake"] }]);
+		run.end();
 	});
 });
 

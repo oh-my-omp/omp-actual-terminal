@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Fixed
+
+- No two terminal notice messages go out in one millisecond any more, where omp showed only the first: a notice due in the millisecond the previous one went out, such as the `on_exit` wake right after an abnormal return, waits for the next, and the notices held while a compaction runs go out together as one message
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

@@ -43,6 +43,9 @@ requalification are in [docs/DEV.md](docs/DEV.md).
   `omp --no-extensions -e "$PWD/src/index.ts" --no-session`, or add
   `--mode json -p '…'` for one non-interactive call. A running omp keeps the
   old code until `/reload`, also when it drives its own tools.
+- A change to the tool cards, the sessions status entry, the notice rows,
+  `/terminals` or the Console also needs `bun ../shared/e2e.ts . --require-tern`
+  ([Dual-backend UI E2E](docs/DEV.md#dual-backend-ui-e2e)).
 - A Console, `/terminals` or Tern plugin change needs a real Tern window —
   `tern serve` loads no Luau plugins — checked as
   [docs/DEV.md](docs/DEV.md#tern-console) describes.
