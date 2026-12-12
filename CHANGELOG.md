@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminal notice due in the millisecond the previous one was sent, such as the `on_exit` wake after an abnormal return, now waits for the next debounce instead of going out in that millisecond, where omp drew only the first and left the second out of the transcript
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

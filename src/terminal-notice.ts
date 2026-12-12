@@ -721,6 +721,7 @@ export interface NoticeDispatcherOptions {
 	finished?: () => boolean;
 	debounceMs?: number;
 	onSendError?: (error: unknown) => void;
+	nowFn?: () => number;
 	setTimeoutFn?: (cb: () => void, ms: number) => unknown;
 	clearTimeoutFn?: (handle: unknown) => void;
 }
@@ -759,10 +760,15 @@ export class NoticeDispatcher {
 	private phase: HostPhase = { kind: "stopped", stop: { kind: "settled" } };
 	private generation = 0;
 	private deciding: AbortController | undefined;
+	private deliveredAt: number | undefined;
 	private readonly debounceMs: number;
 
 	constructor(private readonly opts: NoticeDispatcherOptions) {
 		this.debounceMs = opts.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+	}
+
+	private now(): number {
+		return this.opts.nowFn ? this.opts.nowFn() : Date.now();
 	}
 
 	submit(notice: TerminalNotice, current: () => boolean = () => true): Promise<NoticeOutcome> {
@@ -923,12 +929,19 @@ export class NoticeDispatcher {
 	}
 
 	private send(template: string): void {
+		// omp stamps a message with the millisecond it was sent and draws only the first of one type per
+		// millisecond, so a batch due in the millisecond the previous one was delivered waits a debounce.
+		if (this.now() === this.deliveredAt) {
+			this.schedule();
+			return;
+		}
 		const batch = [...this.pending.values()];
 		this.pending = new Map();
 		this.inFlight = batch;
 		const done = () => {
 			if (this.inFlight !== batch) return;
 			this.inFlight = undefined;
+			this.deliveredAt = this.now();
 			for (const entry of batch) for (const settle of entry.settle) settle("delivered");
 			if (this.pending.size) this.schedule();
 		};
