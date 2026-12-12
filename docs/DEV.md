@@ -240,6 +240,24 @@ OMOMP_LANG=en bun test ./scripts/manual-e2e/                      # every manual
 OMOMP_LANG=en bun test ./scripts/manual-e2e/e2e-pty.test.ts       # one suite
 ```
 
+### Dual-backend UI E2E
+
+`tests/ui-e2e.suite.ts` drives a real `omp` with this plugin against a scripted
+model, once in a pseudo-terminal and once in a headless `tern serve`, through
+oh-my-omp/shared's `e2e.ts` (its SDK is the `src/omomp-shared/ui-e2e.ts` copy).
+It covers every UI surface the shared gate finds in `src/`: the `bash` (with and
+without `pty`), `write_stdin` and `kill_session` cards, the
+`omp-actual-terminal.sessions` status entry, the `omp-actual-terminal-notice`
+rows of a terminal that exits non-zero with `on_exit: "wake"`, and `/terminals`
+with the Console it opens. It stays out of `bun run test` and CI; run it before
+committing a change to those surfaces, from an oh-my-omp/shared checkout beside
+this one, with `omp` and `tern` on `PATH`:
+
+```bash
+bun ../shared/e2e.ts . --require-tern                             # gate + both backends
+bun ../shared/e2e.ts . --backend tui --filter terminal-tool-cards # one scenario, one backend
+```
+
 ## Writing new tests
 
 We use Bun's native `bun test` runner with its supported `node:test` API
