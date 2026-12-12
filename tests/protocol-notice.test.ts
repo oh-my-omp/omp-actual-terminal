@@ -126,11 +126,17 @@ describe("protocol notice merging", () => {
 	function runningDispatcher() {
 		const sent: NoticeMessage[] = [];
 		const timers: Array<() => void> = [];
+		let now = 0;
 		const dispatcher = new NoticeDispatcher({
 			send: (message) => {
 				sent.push(message);
 			},
-			setTimeoutFn: (cb) => timers.push(cb),
+			nowFn: () => now,
+			setTimeoutFn: (cb, ms) =>
+				timers.push(() => {
+					now += ms;
+					cb();
+				}),
 			clearTimeoutFn: () => {},
 		});
 		dispatcher.agentStarted();

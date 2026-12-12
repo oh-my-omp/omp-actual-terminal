@@ -42,6 +42,7 @@ function harness(config: StopConfig = DEFAULT_STOP_CONFIG) {
 	const returned = new Set<string>();
 	let collects = 0;
 	let resolve: ((verdict: StopVerdict) => void) | undefined;
+	let now = 0;
 	const gate: NoticeGate = {
 		config: () => config,
 		detect: (_config, input) => {
@@ -62,6 +63,8 @@ function harness(config: StopConfig = DEFAULT_STOP_CONFIG) {
 			sent.push(message);
 		},
 		gate: () => gate,
+		// Each step of a test happens in a millisecond of its own.
+		nowFn: () => ++now,
 		setTimeoutFn: () => 1,
 		clearTimeoutFn: () => {},
 	});
