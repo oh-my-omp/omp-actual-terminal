@@ -96,10 +96,15 @@ beforeEach(() => {
 });
 
 describe("omp-actual-terminal compact handoff", () => {
-	test("Plane 1 notice barrier defers omp-actual-terminal-notice while compacting and drains in FIFO order after commit/abort", () => {
+	test("Plane 1 notice barrier holds omp-actual-terminal-notice while compacting and sends the held notices in order as one message after commit/abort", () => {
 		const sm = SessionManager.inMemory("/repo");
+		let now = 1000;
 		const sent: string[] = [];
-		const sender = createCompactNoticeSender({ sendImmediate: (m) => sent.push(m.content), sessionManager: () => sm });
+		const sender = createCompactNoticeSender({
+			sendImmediate: (m) => sent.push(m.content),
+			sessionManager: () => sm,
+			nowFn: () => now,
+		});
 		sender.send(notice("idle-1"));
 		expect(sent).toEqual(["notice:idle-1"]);
 		expect(sender.queuedCount()).toBe(0);
@@ -109,16 +114,82 @@ describe("omp-actual-terminal compact handoff", () => {
 		sender.send(notice("monitor_match"));
 		expect(sent).toEqual(["notice:idle-1"]);
 		expect(sender.queuedCount()).toBe(2);
+		now++;
 		releaseCompactionBarrier(sm);
 		expect(isCompacting(sm)).toBe(false);
-		expect(sent).toEqual(["notice:idle-1", "notice:exit_wake", "notice:monitor_match"]);
+		expect(sent).toEqual(["notice:idle-1", "notice:exit_wake\n\nnotice:monitor_match"]);
 		expect(sender.queuedCount()).toBe(0);
 		enterCompactionBarrier(sm);
 		sender.send(notice("stale-before-switch"));
 		expect(sender.queuedCount()).toBe(1);
 		sender.clearQueued();
+		now++;
 		releaseCompactionBarrier(sm);
-		expect(sent).toEqual(["notice:idle-1", "notice:exit_wake", "notice:monitor_match"]);
+		expect(sent).toEqual(["notice:idle-1", "notice:exit_wake\n\nnotice:monitor_match"]);
+	});
+
+	test("a notice due in the millisecond a notice message went out waits for a later millisecond, so omp stamps every notice message apart", () => {
+		const sm = SessionManager.inMemory("/repo");
+		let now = 1000;
+		const retries: Array<() => void> = [];
+		const sent: Array<{ at: number; content: string }> = [];
+		const sender = createCompactNoticeSender({
+			sendImmediate: (m) => sent.push({ at: now, content: m.content }),
+			sessionManager: () => sm,
+			nowFn: () => now,
+			setTimeoutFn: (retry) => retries.push(retry),
+		});
+		enterCompactionBarrier(sm);
+		sender.send(notice("abnormal_return"));
+		releaseCompactionBarrier(sm);
+		sender.send(notice("exit_wake"));
+		sender.send(notice("monitor_match"));
+		expect(sent).toEqual([{ at: 1000, content: "notice:abnormal_return" }]);
+		expect(sender.queuedCount()).toBe(2);
+		expect(retries).toHaveLength(1);
+
+		// A retry that runs in the same millisecond holds the notices for another.
+		retries.shift()?.();
+		expect(sent).toHaveLength(1);
+		expect(retries).toHaveLength(1);
+
+		now++;
+		retries.shift()?.();
+		now++;
+		sender.send(notice("monitor_end"));
+		expect(sent).toEqual([
+			{ at: 1000, content: "notice:abnormal_return" },
+			{ at: 1001, content: "notice:exit_wake\n\nnotice:monitor_match" },
+			{ at: 1002, content: "notice:monitor_end" },
+		]);
+		expect(retries).toHaveLength(0);
+	});
+
+	test("a notice due in the millisecond a send that spanned milliseconds returned waits for a later one", () => {
+		let now = 1000;
+		const retries: Array<() => void> = [];
+		const sent: Array<{ at: number; content: string }> = [];
+		const sender = createCompactNoticeSender({
+			// omp stamps the message late in a call that returns a millisecond after it started.
+			sendImmediate: (m) => {
+				now++;
+				sent.push({ at: now, content: m.content });
+			},
+			sessionManager: () => undefined,
+			nowFn: () => now,
+			setTimeoutFn: (retry) => retries.push(retry),
+		});
+		sender.send(notice("abnormal_return"));
+		sender.send(notice("exit_wake"));
+		expect(sent).toEqual([{ at: 1001, content: "notice:abnormal_return" }]);
+		expect(retries).toHaveLength(1);
+
+		now++;
+		retries.shift()?.();
+		expect(sent).toEqual([
+			{ at: 1001, content: "notice:abnormal_return" },
+			{ at: 1003, content: "notice:exit_wake" },
+		]);
 	});
 
 	test("Plane 2B emits inactiveClaim when SessionStore is empty and emits claim + delta-stream PTY table when active", async () => {

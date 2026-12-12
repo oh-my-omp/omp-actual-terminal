@@ -89,7 +89,6 @@ describe("input-wait delivery", () => {
 		const sent: NoticeMessage[] = [];
 		let fail = true;
 		const errors: unknown[] = [];
-		let now = 0;
 		const notices = new NoticeDispatcher({
 			send: (message) => {
 				if (fail) {
@@ -99,8 +98,6 @@ describe("input-wait delivery", () => {
 				sent.push(message);
 			},
 			onSendError: (error) => errors.push(error),
-			// Each flush happens in a millisecond of its own.
-			nowFn: () => ++now,
 		});
 		const coordinator = new CompletionCoordinator({ notices });
 		const notice = (id: number) =>
