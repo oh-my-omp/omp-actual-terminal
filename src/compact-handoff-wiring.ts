@@ -7,7 +7,7 @@ import {
 } from "./omomp-shared/compact-handoff.ts";
 import { oneLine } from "./output-safety.ts";
 import type { ExecSession } from "./session.ts";
-import type { NoticeMessage } from "./terminal-notice.ts";
+import { joinNoticeMessages, type NoticeMessage } from "./terminal-notice.ts";
 
 export const COMPACT_HANDOFF_PLUGIN_ID = "omp-actual-terminal";
 export const COMPACT_HANDOFF_SOURCE = "omp-actual-terminal/sessions";
@@ -35,33 +35,49 @@ export interface CompactNoticeSender {
 	queuedCount(): number;
 }
 
+/**
+ * Terminal notices reach omp only through this sender. omp stamps a message with the current
+ * millisecond inside `sendImmediate`, a call that can span milliseconds, and draws only the first
+ * message of a type stamped in one millisecond. So no two notice messages share one: a notice due by
+ * the millisecond the previous call returned waits for a later one, and the notices held meanwhile
+ * or during compaction go out together as one message.
+ */
 export function createCompactNoticeSender(opts: {
 	readonly sendImmediate: (message: NoticeMessage) => void;
 	readonly sessionManager: () => object | undefined;
+	readonly nowFn?: () => number;
+	readonly setTimeoutFn?: (cb: () => void, ms: number) => unknown;
 }): CompactNoticeSender {
 	const queued: NoticeMessage[] = [];
+	let sentAt: number | undefined;
+	let retrying = false;
 
 	const drain = (): void => {
-		while (queued.length > 0) {
-			const sm = opts.sessionManager();
-			if (sm !== undefined && isCompacting(sm)) {
-				deferDuringCompaction(sm, COMPACT_NOTICE_BARRIER_KEY, drain);
-				return;
-			}
-			const next = queued.shift();
-			if (next !== undefined) opts.sendImmediate(next);
+		if (queued.length === 0) return;
+		const sm = opts.sessionManager();
+		if (sm !== undefined && isCompacting(sm)) {
+			deferDuringCompaction(sm, COMPACT_NOTICE_BARRIER_KEY, drain);
+			return;
 		}
+		if (sentAt !== undefined && (opts.nowFn ? opts.nowFn() : Date.now()) <= sentAt) {
+			if (retrying) return;
+			retrying = true;
+			const retry = () => {
+				retrying = false;
+				drain();
+			};
+			if (opts.setTimeoutFn) opts.setTimeoutFn(retry, 1);
+			else setTimeout(retry, 1);
+			return;
+		}
+		opts.sendImmediate(joinNoticeMessages(queued.splice(0)));
+		sentAt = opts.nowFn ? opts.nowFn() : Date.now();
 	};
 
 	return {
 		send(message) {
-			const sm = opts.sessionManager();
-			if (sm !== undefined && isCompacting(sm)) {
-				queued.push(message);
-				deferDuringCompaction(sm, COMPACT_NOTICE_BARRIER_KEY, drain);
-				return;
-			}
-			opts.sendImmediate(message);
+			queued.push(message);
+			drain();
 		},
 		clearQueued() {
 			queued.length = 0;
