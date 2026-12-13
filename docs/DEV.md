@@ -79,7 +79,7 @@ indexed by concern:
 | `on_exit: "wake"` completion scheduling (exactly-once) and monitor ownership | `src/completion.ts` (`setOnExit`, tombstones, flush) |
 | Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with title, `job_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
 | Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors, silent collection of returned terminals; a finished agent woken only by a terminal problem (`isTerminalProblem` over the notice body: `abnormal_return` or a `program_status` error; the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `TerminalLifecycle.collectReturned`, `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
-| Compaction handoff PTY terminal table & notice barrier | `src/compact-handoff-wiring.ts`, `src/omomp-shared/compact-handoff.ts`, `src/omomp-shared/context-delta.ts`; `tests/compact-handoff.test.ts` |
+| Compaction handoff PTY terminal table & notice barrier; the one path of notices to omp (`createCompactNoticeSender`): no two notice messages in one millisecond, where omp draws only the first, and the notices held meanwhile sent as one | `src/compact-handoff-wiring.ts`, `src/omomp-shared/compact-handoff.ts`, `src/omomp-shared/context-delta.ts`; `tests/compact-handoff.test.ts`, `one terminal's exit notices` in `tests/completion.test.ts` |
 | Structured stop/config diagnostics and boundary-only English/Chinese rendering | `src/stop-reasons.ts`; producers in `stop-config.ts`, `stop-gate.ts` and `terminal-notice.ts`, human notifications in `src/index.ts` |
 | Terminal lifecycle: return, reads, silent linger of a normal return with no process left, TTL, grace, reclaim, reclaimed-terminal record, minute sweep; the `notice.graceReclaim` plugin setting gating the grace reclaim notice | `src/terminal-lifecycle.ts`; `src/plugin-settings.ts` (omp's `getPluginSettings`, loaded by `loadPluginSettingsReader`); reclaim, leftover-group kill and setting parsing/warnings in `src/index.ts`; `onShellExit`/`onTerminalRead`/`signalProcessGroup` in `src/session.ts` |
 | A subagent's terminals across omp's idle park: agent registry/lifecycle reader, parked runtimes, revive-then-deliver | `src/agent-park.ts`; `createRuntime`, `deliverNotice`, `endRuntime` and the `session_start`/`session_shutdown` handlers in `src/index.ts`; `finished` in `src/terminal-notice.ts`; `tests/agent-park.test.ts` |
@@ -238,6 +238,24 @@ they need `python3` and `node` on `PATH`:
 ```bash
 OMOMP_LANG=en bun test ./scripts/manual-e2e/                      # every manual suite
 OMOMP_LANG=en bun test ./scripts/manual-e2e/e2e-pty.test.ts       # one suite
+```
+
+### Dual-backend UI E2E
+
+`tests/ui-e2e.suite.ts` drives a real `omp` with this plugin against a scripted
+model, once in a pseudo-terminal and once in a headless `tern serve`, through
+oh-my-omp/shared's `e2e.ts` (its SDK is the `src/omomp-shared/ui-e2e.ts` copy).
+It covers every UI surface the shared gate finds in `src/`: the `bash` (with and
+without `pty`), `write_stdin` and `kill_session` cards, the
+`omp-actual-terminal.sessions` status entry, the `omp-actual-terminal-notice`
+rows of a terminal that exits non-zero with `on_exit: "wake"`, and `/terminals`
+with the Console it opens. It stays out of `bun run test` and CI; run it before
+committing a change to those surfaces, from an oh-my-omp/shared checkout beside
+this one, with `omp` and `tern` on `PATH`:
+
+```bash
+bun ../shared/e2e.ts . --require-tern                             # gate + both backends
+bun ../shared/e2e.ts . --backend tui --filter terminal-tool-cards # one scenario, one backend
 ```
 
 ## Writing new tests

@@ -604,6 +604,14 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	return { content, details: { notices: details } };
 }
 
+/** Several notice messages as one, in order. */
+export function joinNoticeMessages(messages: readonly NoticeMessage[]): NoticeMessage {
+	return {
+		content: messages.map((message) => message.content).join("\n\n"),
+		details: { notices: messages.flatMap((message) => message.details.notices) },
+	};
+}
+
 export function parseNotices(details: unknown): readonly RenderedNotice[] | undefined {
 	const parsed = NoticeMessageDetailsSchema.safeParse(details);
 	return parsed.success ? parsed.data.notices : undefined;
