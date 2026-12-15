@@ -67,18 +67,11 @@ import type { TerminalAppearance } from "./terminal-screen.ts";
 import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
 import {
 	bashDocumentation,
-	bashTerminalSection,
-	bashTopicPointers,
 	killSessionDocumentation,
-	killSessionTopicPointers,
 	listSessionsDocumentation,
-	listSessionsTopicPointers,
 	monitorDocumentation,
-	monitorTopicPointers,
 	setOnExitDocumentation,
-	setOnExitTopicPointers,
 	writeStdinDocumentation,
-	writeStdinTopicPointers,
 } from "./tool-docs.ts";
 import {
 	deliveredReturn,
@@ -1642,16 +1635,8 @@ export function activate(
 	// `ToolDefinition`; omp's tool proxy reads it from here.
 	const bashTool = {
 		name: "bash",
-		...bashDocumentation,
+		...bashDocumentation(() => terminalHost.bash(sessionSettings()).description),
 		label: "Bash",
-		get description(): string {
-			try {
-				return terminalHost.bash(sessionSettings()).description + bashTerminalSection + bashTopicPointers;
-			} catch (error) {
-				if (!(error instanceof Error) || !error.message.includes("Settings not initialized")) throw error;
-				return bashTerminalSection + bashTopicPointers;
-			}
-		},
 		get parameters(): BashSchema {
 			try {
 				return bashParameters(terminalHost.servicesEnabled(sessionSettings()));
@@ -1712,7 +1697,6 @@ export function activate(
 			name: "write_stdin",
 			...writeStdinDocumentation,
 			label: tr("Send input", "发送输入"),
-			description: `Send input to a running terminal; returns output like a bash pty call.${writeStdinTopicPointers}`,
 			parameters: writeStdinParameters,
 			async execute(toolCallId, params, signal, onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
@@ -1732,7 +1716,6 @@ export function activate(
 			name: "set_on_exit",
 			...setOnExitDocumentation,
 			label: tr("Set exit wake", "设置退出唤醒"),
-			description: `Change a terminal's on_exit policy without stopping the process.${setOnExitTopicPointers}`,
 			parameters: setOnExitParameters,
 			async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
@@ -1780,9 +1763,6 @@ export function activate(
 			name: "monitor",
 			...monitorDocumentation,
 			label: tr("Monitor", "监视"),
-			description:
-				"Wait for a running terminal's future output: each batch matching condition or each new screen the judge finds meets your intent wakes you; with neither, its end wakes you once." +
-				monitorTopicPointers,
 			parameters: monitorParameters,
 			async execute(_toolCallId, params, signal) {
 				let details: MonitorScriptResult;
@@ -1824,9 +1804,6 @@ export function activate(
 			name: "kill_session",
 			...killSessionDocumentation,
 			label: tr("Terminate session", "结束会话"),
-			description:
-				"Terminate a terminal: SIGTERM, then SIGKILL after 2 s; on Windows any signal force-kills the process tree." +
-				killSessionTopicPointers,
 			parameters: killSessionParameters,
 			async execute(toolCallId, params, _signal, _onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
@@ -1887,9 +1864,6 @@ export function activate(
 			name: "list_sessions",
 			...listSessionsDocumentation,
 			label: tr("List sessions", "列出会话"),
-			description:
-				"List this omp run's omp-actual-terminal terminals: running ones, and returned ones not yet reclaimed, with their titles and lifecycle state." +
-				listSessionsTopicPointers,
 			parameters: listSessionsParameters,
 			async execute(_toolCallId, _params, _signal, _onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;

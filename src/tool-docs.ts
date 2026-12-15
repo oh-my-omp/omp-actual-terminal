@@ -1,60 +1,101 @@
 import { readFileSync } from "node:fs";
 
-type Documentation = { docTopics(): Readonly<Record<string, string>> };
+export const TOPIC_INDEX_HEADER = "Topics — read the one a call needs before making it:";
 
-function topic(file: string): string {
-	return readFileSync(new URL(`./topics/${file}`, import.meta.url), "utf8");
+type Documentation = { readonly description: string; docTopics(): Readonly<Record<string, string>> };
+
+interface Topic {
+	readonly name: string;
+	readonly when: string;
+	readonly body: () => string;
 }
 
-export const bashDocumentation: Documentation = {
-	docTopics: () => ({
-		terminal: topic("terminal.md"),
-		lifecycle: topic("lifecycle.md"),
-		waiting: topic("waiting.md"),
-	}),
-};
+function file(name: string): () => string {
+	return () => readFileSync(new URL(`./topics/${name}`, import.meta.url), "utf8");
+}
 
-/** What the plugin adds to omp's own `bash` description: the terminal `pty: true` opens. */
-export const bashTerminalSection =
-	"\n\n`pty: true` opens a terminal for long-running, interactive (REPL, TUI, ssh, sudo), concurrent or daemon work: the command runs in this session's shell, the call returns its screen and `job_id` (the omp job the terminal is, named from the command, e.g. `npm-test`) while it runs or its exit code once it ends, and the terminal outlives the call. Drive it with `write_stdin`, wait with `monitor`, end it with `kill_session`.";
+function documented(tool: string, body: string, topics: readonly Topic[]): Documentation {
+	const index = topics.map((topic) => `- \`help://${tool}/${topic.name}\` — ${topic.when}`).join("\n");
+	return {
+		description: `${body}\n\n${TOPIC_INDEX_HEADER}\n${index}`,
+		docTopics: () => {
+			const bodies: Record<string, string> = {};
+			for (const topic of topics) Object.defineProperty(bodies, topic.name, { get: topic.body, enumerable: true });
+			return bodies;
+		},
+	};
+}
 
-export const bashTopicPointers =
-	"\n\nTopics — read the one a call needs before making it:\n" +
-	"- `help://bash/terminal` — before setting `pty: true`, sending input to a terminal, or using `monitor` with a `condition` or `judge`\n" +
-	"- `help://bash/lifecycle` — before relying on a terminal after its command returned, when a notice mentions a reclaim, or before setting `on_exit: wake`\n" +
-	"- `help://bash/waiting` — before waiting for something outside your control: a host coming back, CI finishing, a deploy";
+export function bashDocumentation(ompBash: () => string): Documentation {
+	return documented("bash", "Run a shell command; `pty: true` opens a lasting terminal for interactive or long-running work.", [
+		{
+			name: "shell",
+			when: "before a call without `pty: true`: omp's own bash rules for builtins, deadlines, background jobs and approval",
+			body: () =>
+				`# omp's own bash\n\nA call without \`pty: true\`, or one naming a service with \`name\`, runs in omp's own \`bash\` exactly as described here.\n\n${ompBash()}`,
+		},
+		{
+			name: "terminal",
+			when: "before setting `pty: true`, sending input to a terminal, or using `monitor` with a `condition` or `judge`",
+			body: file("terminal.md"),
+		},
+		{
+			name: "lifecycle",
+			when: "before relying on a terminal after its command returned, when a notice mentions a reclaim, or before setting `on_exit: wake`",
+			body: file("lifecycle.md"),
+		},
+		{
+			name: "waiting",
+			when: "before waiting for something outside your control: a host coming back, CI finishing, a deploy",
+			body: file("waiting.md"),
+		},
+	]);
+}
 
-export const writeStdinDocumentation: Documentation = {
-	docTopics: () => ({ input: topic("write-stdin-input.md") }),
-};
-export const writeStdinTopicPointers =
-	"\n\nTopics — read the one a call needs before making it:\n" +
-	"- `help://write_stdin/input` — before sending input, or when input is rejected, cancelled or observes an exit";
+export const writeStdinDocumentation = documented("write_stdin", "Send input to a running terminal; returns output like a bash pty call.", [
+	{
+		name: "input",
+		when: "before sending input, or when input is rejected, cancelled or observes an exit",
+		body: file("write-stdin-input.md"),
+	},
+]);
 
-export const setOnExitDocumentation: Documentation = {
-	docTopics: () => ({ wake: topic("set-on-exit-wake.md") }),
-};
-export const setOnExitTopicPointers =
-	"\n\nTopics — read the one a call needs before making it:\n" +
-	"- `help://set_on_exit/wake` — before arming or disarming an exit wake, including after a terminal is evicted";
+export const setOnExitDocumentation = documented("set_on_exit", "Change a terminal's on_exit policy without stopping the process.", [
+	{
+		name: "wake",
+		when: "before arming or disarming an exit wake, including after a terminal is evicted",
+		body: file("set-on-exit-wake.md"),
+	},
+]);
 
-export const monitorDocumentation: Documentation = {
-	docTopics: () => ({ subscription: topic("monitor-subscription.md") }),
-};
-export const monitorTopicPointers =
-	"\n\nTopics — read the one a call needs before making it:\n" +
-	"- `help://monitor/subscription` — before starting or cancelling a monitor, before using `judge`, or after a match, judgment, reminder or input-wait alert";
+export const monitorDocumentation = documented(
+	"monitor",
+	"Wait for a running terminal's future output: a match, a met judge intent or its end wakes you.",
+	[
+		{
+			name: "subscription",
+			when: "before starting or cancelling a monitor, before using `judge`, or after a match, judgment, reminder or input-wait alert",
+			body: file("monitor-subscription.md"),
+		},
+	],
+);
 
-export const killSessionDocumentation: Documentation = {
-	docTopics: () => ({ termination: topic("kill-session-termination.md") }),
-};
-export const killSessionTopicPointers =
-	"\n\nTopics — read the one a call needs before making it:\n" +
-	"- `help://kill_session/termination` — before terminating a terminal, or when termination fails or the terminal stays listed";
+export const killSessionDocumentation = documented("kill_session", "Terminate a terminal's process, escalating to SIGKILL after 2 s.", [
+	{
+		name: "termination",
+		when: "before terminating a terminal, or when termination fails or the terminal stays listed",
+		body: file("kill-session-termination.md"),
+	},
+]);
 
-export const listSessionsDocumentation: Documentation = {
-	docTopics: () => ({ inventory: topic("list-sessions-inventory.md") }),
-};
-export const listSessionsTopicPointers =
-	"\n\nTopics — read the one a call needs before making it:\n" +
-	"- `help://list_sessions/inventory` — before interpreting the inventory, lifecycle state or exit-wake effects of a listing";
+export const listSessionsDocumentation = documented(
+	"list_sessions",
+	"List this omp run's terminals, running or returned and not yet reclaimed, with lifecycle state.",
+	[
+		{
+			name: "inventory",
+			when: "before interpreting the inventory, lifecycle state or exit-wake effects of a listing",
+			body: file("list-sessions-inventory.md"),
+		},
+	],
+);

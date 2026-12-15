@@ -1,5 +1,6 @@
 # Terminals opened with `bash` and `pty: true`
 
+- Use `pty: true` for long-running, interactive (REPL, TUI, ssh, sudo), concurrent or daemon work; keep short one-shot commands without it. The call returns the terminal's screen and `job_id` (the omp job the terminal is, named from the command, e.g. `npm-test`) while it runs, or its exit code once it ends.
 - `pty: true` runs `command` in a terminal of its own. Without `shell` the terminal runs this session's shell, started from where your earlier `bash` calls left it: exported variables, functions and aliases are there, and `local://`, `skill://` and `attachment://` paths open. With `shell` it runs that shell with the same environment, but without the functions, aliases and URL paths.
 - The call waits up to `yield_time_ms` for output. A program still running then returns its current screen with `job_id`, `terminal_url` and `log_path`; one that ended returns its exit code and final screen. With `async: true` it returns `job_id` at once.
 - The terminal outlives the call and the turn. Cancelling the call never stops it; `kill_session` does. Send input with `write_stdin`, wait for output or completion with `monitor`, and read `terminal_url` for state.

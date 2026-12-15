@@ -238,14 +238,17 @@ The plugin declares its own schema: the fields omp's own `bash` takes
 (`command`, `pty`, `timeout`, `async`, `notify`, and `name` / `ready` while
 services are enabled) plus the terminal-only fields below, `cwd` among them. It
 is the same in every session: main agents, subagents and `omp -p`, with or
-without a UI. Its description is omp's own `bash` description followed by the
-terminal's.
+without a UI. Its description is one sentence followed by its topic index; omp's
+own `bash` description, read when the topic is read, is the `help://bash/shell`
+topic.
 
 All six are top-level omp tools (`loadMode: "essential"`), not tool commands.
-Each tool lists its topic pointers at the end of its description, and `read help://<tool>` lists a tool's topic URLs.
+Each tool's description is a sentence under 100 characters followed by its topic
+index, one line per topic, and `read help://<tool>` lists a tool's topic URLs.
 Each tool supplies its own topic bodies through `docTopics()`:
 
-- `help://bash/terminal`: the terminal's shell, its return, input bytes, monitoring output and remote-script quoting.
+- `help://bash/shell`: omp's own `bash` description for calls without `pty: true`, rendered from the session's settings when read.
+- `help://bash/terminal`: when to open a terminal, the terminal's shell, its return, input bytes, monitoring output and remote-script quoting.
 - `help://bash/lifecycle`: terminal reclaim and exit wakes.
 - `help://bash/waiting`: terminal lifetime, completion-only monitors and non-consuming reads.
 - `help://write_stdin/input`: verbatim input, empty-input rejection, cancellation and observed exits.
@@ -1295,7 +1298,7 @@ src/
 ├── stop-gate.ts          # judge / @smol / todo stop detectors over factory-loaded omp modules
 ├── screen-judge.ts       # judge monitors' screen judgment through omp's judge role chain
 ├── stop-reasons.ts       # structured stop/config reasons; English/Chinese boundary rendering
-├── tool-docs.ts          # six tools' lazy documentation providers and topic pointers
+├── tool-docs.ts          # six tools' descriptions, topic indexes and lazy topic providers
 ├── topics/               # packaged body-only tool documentation
 ├── monitor-subscription.ts # monitor conditions, batching, judgments and reminders as terminal notices
 ├── input-wait.ts         # input prompt detection; input-wait alerts as terminal notices
