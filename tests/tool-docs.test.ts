@@ -1,22 +1,21 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import {
-	bashDocumentation,
-	bashTerminalSection,
-	bashTopicPointers,
-	killSessionDocumentation,
-	killSessionTopicPointers,
-	listSessionsDocumentation,
-	listSessionsTopicPointers,
-	monitorDocumentation,
-	monitorTopicPointers,
-	setOnExitDocumentation,
-	setOnExitTopicPointers,
-	writeStdinDocumentation,
-	writeStdinTopicPointers,
-} from "../src/tool-docs.ts";
+import { TOPIC_INDEX_HEADER } from "../src/tool-docs.ts";
 import { createHarness } from "./harness.ts";
+
+function topicsOf(tool: object): Record<string, string> {
+	const read: unknown = Reflect.get(tool, "docTopics");
+	if (typeof read !== "function") throw new Error("the definition has no docTopics()");
+	const topics: unknown = read.call(tool);
+	if (typeof topics !== "object" || topics === null) throw new Error("docTopics() returned no object");
+	const bodies: Record<string, string> = {};
+	for (const [name, body] of Object.entries(topics)) {
+		if (typeof body !== "string") throw new Error(`topic ${name} is not a string`);
+		bodies[name] = body;
+	}
+	return bodies;
+}
 
 async function registeredTools() {
 	const { extension } = await createHarness({
@@ -25,14 +24,17 @@ async function registeredTools() {
 	return extension.tools;
 }
 
-test("bash describes omp's own bash, then the plugin's terminal, then its topics", async () => {
+test("help://bash/shell carries omp's own bash description, which the description itself leaves out", async () => {
 	const bash = (await registeredTools()).get("bash")?.definition;
 	assert.ok(bash);
-	assert.equal(bash.description, `omp's own bash description${bashTerminalSection}${bashTopicPointers}`);
+	assert.ok(!bash.description.includes("omp's own bash description"));
+	assert.match(topicsOf(bash).shell ?? "", /^# omp's own bash\n[\s\S]*omp's own bash description$/);
 });
 
-test("waiting documents the plugin contract without the local polling policy", () => {
-	const { waiting, terminal } = bashDocumentation.docTopics();
+test("waiting documents the plugin contract without the local polling policy", async () => {
+	const bash = (await registeredTools()).get("bash")?.definition;
+	assert.ok(bash);
+	const { waiting, terminal } = topicsOf(bash);
 	assert.ok(waiting);
 	assert.ok(terminal);
 	assert.match(waiting, /yield_time_ms/);
@@ -42,40 +44,47 @@ test("waiting documents the plugin contract without the local polling policy", (
 	assert.ok(terminal.includes("ssh host bash -s <<'EOF'"));
 });
 
-test("all six registrations own packaged providers and end with full topic pointers", async () => {
+test("every tool's description indexes exactly its topics, and packaged topics ship from src/topics", async () => {
 	const tools = await registeredTools();
 	const definitions = [
-		["bash", bashDocumentation, bashTopicPointers, ["terminal", "lifecycle", "waiting"]],
-		["write_stdin", writeStdinDocumentation, writeStdinTopicPointers, ["write-stdin-input"]],
-		["set_on_exit", setOnExitDocumentation, setOnExitTopicPointers, ["set-on-exit-wake"]],
-		["monitor", monitorDocumentation, monitorTopicPointers, ["monitor-subscription"]],
-		["kill_session", killSessionDocumentation, killSessionTopicPointers, ["kill-session-termination"]],
-		["list_sessions", listSessionsDocumentation, listSessionsTopicPointers, ["list-sessions-inventory"]],
+		["bash", { terminal: "terminal", lifecycle: "lifecycle", waiting: "waiting" }, ["shell", "terminal", "lifecycle", "waiting"]],
+		["write_stdin", { input: "write-stdin-input" }, ["input"]],
+		["set_on_exit", { wake: "set-on-exit-wake" }, ["wake"]],
+		["monitor", { subscription: "monitor-subscription" }, ["subscription"]],
+		["kill_session", { termination: "kill-session-termination" }, ["termination"]],
+		["list_sessions", { inventory: "list-sessions-inventory" }, ["inventory"]],
 	] as const;
 	assert.equal(tools.size, definitions.length);
-	for (const [name, documentation, pointers, files] of definitions) {
+	for (const [name, files, indexed] of definitions) {
 		const tool = tools.get(name)?.definition;
-		assert.ok(tool);
-		assert.ok("docTopics" in tool);
-		assert.equal(tool.docTopics, documentation.docTopics);
-		assert.ok(tool.description.endsWith(pointers));
-		assert.ok(pointers.startsWith("\n\nTopics — read the one a call needs before making it:\n"));
-		const topics = documentation.docTopics();
-		assert.equal(pointers.split("\n").filter((line) => line.startsWith("- ")).length, Object.keys(topics).length);
-		for (const [index, [topic, body]] of Object.entries(topics).entries()) {
-			assert.equal(body, readFileSync(new URL(`../src/topics/${files[index]}.md`, import.meta.url), "utf8"));
-			assert.ok(body.startsWith("# "));
-			assert.ok(!body.startsWith("---"));
-			assert.ok(!body.includes("tool://"));
-			assert.ok(!body.includes("xd://"));
-			assert.ok(pointers.includes(`- \`help://${name}/${topic}\` — `));
+		assert.ok(tool, name);
+		const [body, index] = tool.description.split(`\n\n${TOPIC_INDEX_HEADER}\n`);
+		assert.ok(body && index, name);
+		assert.ok([...body].length < 100, name);
+		const listed = index.split("\n").map((line) => /^- `help:\/\/([^/]+)\/([^`]+)` — \S/.exec(line));
+		assert.deepEqual(
+			listed.map((match) => match?.[1]),
+			indexed.map(() => name),
+		);
+		assert.deepEqual(
+			listed.map((match) => match?.[2]),
+			[...indexed],
+		);
+		const topics = topicsOf(tool);
+		assert.deepEqual(Object.keys(topics), [...indexed]);
+		for (const [topic, file] of Object.entries(files)) {
+			const text = topics[topic];
+			assert.equal(text, readFileSync(new URL(`../src/topics/${file}.md`, import.meta.url), "utf8"));
+			assert.ok(text?.startsWith("# "));
+			assert.ok(!text?.includes("tool://"));
+			assert.ok(!text?.includes("xd://"));
 		}
 		assert.equal(Object.hasOwn(topics, "nope"), false);
 	}
 	const bash = tools.get("bash")?.definition;
 	assert.ok(bash);
 	assert.doesNotMatch(bash.description, /30 minutes|screen_changed|Notices name/);
-	const { terminal, lifecycle } = bashDocumentation.docTopics();
+	const { terminal, lifecycle } = topicsOf(bash);
 	assert.ok(terminal);
 	assert.ok(lifecycle);
 	assert.match(terminal, /screen_changed:false/);

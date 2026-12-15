@@ -71,13 +71,14 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 插件用自己的 `bash` 取代 omp 的 `bash`。不带 `pty: true` 的调用，或用 `name` 指定服务的调用，原样交给 omp 自己的 `bash`：字段、审批、执行、结果和渲染都不变。带 `pty: true` 的调用在一个持久的 PTY 会话里运行命令。用于长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon；短的一次性命令不带 `pty`。退出的进程不会被重启。用 `monitor` 和 `read term://…` 观察会话，用 `write_stdin` 发送输入；输出是渲染后的终端屏幕（见[终端输出](#terminal-output)）。
 
-schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`async`、`notify`，开启服务时还有 `name` / `ready`），加上下表中只用于终端的字段，`cwd` 也在其中。它在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是 omp 自己的 `bash` 说明，后接终端的说明。
+schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`async`、`notify`，开启服务时还有 `name` / `ready`），加上下表中只用于终端的字段，`cwd` 也在其中。它在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是一句话加上 topic 索引；omp 自己的 `bash` 说明在读取时生成，放在 `help://bash/shell` topic 里。
 
 六个工具都是 omp 的顶层工具（`loadMode: "essential"`），不挂成工具命令。
-每个工具的说明末尾都列出了各自的 topic 指针，`read help://<tool>` 可以列出该工具的全部 topic 地址。
+每个工具的说明是一句不到 100 个字符的正文，后接 topic 索引，每个 topic 一行；`read help://<tool>` 可以列出该工具的全部 topic 地址。
 每个工具通过自己的 `docTopics()` 提供正文：
 
-- `help://bash/terminal`：终端的 shell、调用的返回、输入字节、输出监控与远程脚本引用。
+- `help://bash/shell`：不带 `pty: true` 的调用所用的 omp 自己的 `bash` 说明，读取时按会话设置生成。
+- `help://bash/terminal`：何时打开终端、终端的 shell、调用的返回、输入字节、输出监控与远程脚本引用。
 - `help://bash/lifecycle`：终端回收与退出唤醒。
 - `help://bash/waiting`：终端生命期、仅等待完成的 monitor 与不消费输出的读取。
 - `help://write_stdin/input`：原样输入、空输入拒绝、取消与观察到退出。
@@ -695,7 +696,7 @@ src/
 ├── stop-gate.ts          # judge / @smol / todo stop detectors over factory-loaded omp modules
 ├── screen-judge.ts       # judge monitors' screen judgment through omp's judge role chain
 ├── stop-reasons.ts       # structured stop/config reasons; English/Chinese boundary rendering
-├── tool-docs.ts          # six tools' lazy documentation providers and topic pointers
+├── tool-docs.ts          # six tools' descriptions, topic indexes and lazy topic providers
 ├── topics/               # packaged body-only tool documentation
 ├── monitor-subscription.ts # monitor conditions, batching, judgments and reminders as terminal notices
 ├── input-wait.ts         # input prompt detection; input-wait alerts as terminal notices

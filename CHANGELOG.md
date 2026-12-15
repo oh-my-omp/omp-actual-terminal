@@ -4,6 +4,12 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- Changed tool descriptions to a one-sentence summary followed by a topic index
+- Moved omp's bash description into the help://bash/shell topic
+- Expanded the help://bash/terminal topic to explain when to open a terminal
+
 ## [0.20.1] - 2026-12-13
 
 ### Fixed
