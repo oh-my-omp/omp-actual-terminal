@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-23
+
 ### Changed
 
 - In Tern, the Console `/terminals` opens is now the same card as omp's own Console: at the top of the pane, over the live transcript, with Leave (−) and End (×) in its title line
