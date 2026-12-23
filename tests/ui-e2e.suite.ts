@@ -128,6 +128,8 @@ const NO_TERMINALS = "omp-actual-terminal: no terminals to open";
 const UNKNOWN_TERMINAL = "omp-actual-terminal: no terminal nope";
 const PICKER_TITLE = "Open a terminal's Console";
 const CONSOLE_FOOTER = "Keys go to the terminal";
+const CONSOLE_HEAD = ".sf-ov-card .sf-row[data-role='omp.console.head']";
+const CONSOLE_COMMAND = ".sf-ov-card .sf-text[data-role='omp.console.command']";
 const ABNORMAL_REASON = "returned abnormally: exit_code=3";
 const WAKE_REASON = "on_exit wake";
 const WAKE_ROW = /exited \(exit_code=3\) after \d+s; on_exit wake$/;
@@ -398,45 +400,37 @@ export default defineUiE2eSuite({
 
 				await submit(screen, "/terminals");
 				await waitForNode(screen, "*", PICKER_TITLE);
-				await waitForNode(screen, ".pk-label", `${jobId} ${ECHO_TITLE} running`);
-				assert.equal((await screen.tree(".pk-label")).length, 1, "the picker lists terminals other than the one running");
+				await waitForNode(screen, ".sf-item-label", `${jobId} ${ECHO_TITLE} running`);
+				assert.equal((await screen.tree(".sf-item-label")).length, 1, "the picker lists terminals other than the one running");
 				await screen.key("Enter");
 
-				const card = await waitForNode(screen, ".sf-ov-card", `${jobId} ${ECHO_TITLE}`);
-				assert.ok(card.rect[2] >= 1000, `the Console is not full-pane: ${JSON.stringify(card.rect)}`);
-				assert.ok(
-					(await screen.tree(".sf-overlay.sz-full.at-bottom")).length === 1,
-					"the Console is not a full-size overlay anchored at the bottom",
-				);
-				assert.deepEqual(await textsOf(screen, ".sf-ov-head .sf-t-muted"), ["Console ·"]);
-				assert.deepEqual(await textsOf(screen, ".sf-ov-head .sf-t-accent"), ["running"]);
-				const titleColor = await colorOf(screen, ".sf-ov-head .sf-ov-title", jobId);
+				await waitForNode(screen, CONSOLE_COMMAND, `${jobId} ${ECHO_TITLE}`);
+				assert.equal((await screen.tree(".sf-overlay.sz-lg.at-top")).length, 1, "the Console is not omp's card at the pane's top");
+				await waitForNode(screen, `${CONSOLE_HEAD} .sf-t-accent`, "running");
 				assert.notEqual(
-					await colorOf(screen, ".sf-ov-head .sf-t-muted", "Console ·"),
-					titleColor,
-					"the Console label looks like the title",
+					await colorOf(screen, `${CONSOLE_HEAD} .sf-t-accent`, "running"),
+					await colorOf(screen, CONSOLE_COMMAND, jobId),
+					"the running state looks like the title",
 				);
-				assert.notEqual(await colorOf(screen, ".sf-ov-head .sf-t-accent", "running"), titleColor, "the running state looks like the title");
-				await waitForNode(screen, ".sf-ov-card", CONSOLE_FOOTER);
-				assert.deepEqual(await textsOf(screen, ".sf-ov-card .sf-btn-label"), ["End", "Leave"]);
+				assert.equal((await screen.tree(`${CONSOLE_HEAD} .sf-button`)).length, 2, "the title line lacks Leave and End");
 
-				// Keys typed into the Console reach the terminal, whose answer the Console draws.
-				const screenBefore = await screen.tree(".sf-ov-body .sf-term-clip");
+				// Keys typed into the Console reach the terminal; Tern paints its screen as pixels, so the answer is read off the job line.
 				await submit(screen, CONSOLE_TYPED);
-				// The Console covers the transcript, so the terminal's answer is read off its tray card.
-				await waitForNode(screen, ".sf-dock", CONSOLE_ECHO);
-				const screenAfter = await screen.tree(".sf-ov-body .sf-term-clip");
-				const height = (nodes: readonly TernTreeNode[]) => nodes[0]?.rect[3] ?? 0;
-				assert.ok(
-					height(screenAfter) > height(screenBefore),
-					`the Console did not grow with the terminal's new lines: ${height(screenBefore)} → ${height(screenAfter)}`,
-				);
+				await waitForNode(screen, ".sf-row.sf-act", `${ECHO_TITLE}${CONSOLE_ECHO}`);
 
 				// Esc leaves the Console; the terminal keeps running.
 				await screen.key("Escape");
 				await waitForNone(screen, ".sf-ov-card");
 				await waitForNode(screen, ".sf-seg-t", RUNNING_STATUS);
-				await waitForNode(screen, ".sf-dock", ECHO_TITLE);
+
+				// The title line's End ends the terminal; its last screen stays until the one button left closes it.
+				await submit(screen, `/terminals ${jobId}`);
+				await waitForNode(screen, CONSOLE_COMMAND, `${jobId} ${ECHO_TITLE}`);
+				await screen.click(`${CONSOLE_HEAD} .sf-button[data-variant='danger']`);
+				await waitForNode(screen, CONSOLE_HEAD, "exit ");
+				await waitForNone(screen, `${CONSOLE_HEAD} .sf-button[data-variant='danger']`);
+				await screen.click(`${CONSOLE_HEAD} .sf-button`);
+				await waitForNone(screen, ".sf-ov-card");
 			},
 		},
 		{

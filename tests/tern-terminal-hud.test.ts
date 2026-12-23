@@ -4,11 +4,11 @@ import { type KeyEvent, setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
 import { type HostConsole, importHostConsole } from "../src/host-internals.ts";
 import {
 	consoleGrid,
+	consoleHead,
 	consoleKeyBytes,
 	openTerminalConsole,
 	type TerminalEntry,
 	type TerminalState,
-	terminalPageFrame,
 } from "../src/tern-terminal-hud.ts";
 import { uiContext } from "./harness.ts";
 
@@ -36,18 +36,15 @@ describe("Console head", () => {
 			[{ kind: "exited", exitCode: 0, signal: null, failure: "spawn\nfailed" }, "failed: spawn failed", "error"],
 		] satisfies [TerminalState, string, string][]) {
 			const value = entry(state);
-			assert.deepEqual(terminalPageFrame(value, value.id), {
-				role: "omp.overlay.console",
-				anchor: "bottom",
-				size: "full",
-				head: [{ t: "Console · ", s: "muted" }, { t: "bg_7 " }, { t: value.title }, { t: "  " }, { t: label, s: tone }],
-			});
+			assert.deepEqual(consoleHead(value, value.id), [
+				{ t: "Console · ", s: "muted" },
+				{ t: "bg_7 " },
+				{ t: value.title },
+				{ t: "  " },
+				{ t: label, s: tone },
+			]);
 		}
-		assert.deepEqual(terminalPageFrame(undefined, "bg_7").head, [
-			{ t: "Console · ", s: "muted" },
-			{ t: "bg_7 " },
-			{ t: "removed", s: "muted" },
-		]);
+		assert.deepEqual(consoleHead(undefined, "bg_7"), [{ t: "Console · ", s: "muted" }, { t: "bg_7 " }, { t: "removed", s: "muted" }]);
 	});
 });
 

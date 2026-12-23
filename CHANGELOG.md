@@ -6,6 +6,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- Changed the terminal Console into a card at the top of the pane with Leave and End buttons in its title line
+- Changed the ANSI TUI sheet to show Leave and End as labelled buttons under the terminal screen
 - Updated the shared copy of `tool-entry.ts` to oh-my-omp/shared@cdfac9e.
 - Changed tool descriptions to a one-sentence summary followed by a topic index
 - Moved omp's bash description into the help://bash/shell topic

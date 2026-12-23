@@ -61,14 +61,14 @@ function stateTone(state: TerminalState): string {
 	return exitSucceeded(state) ? "success" : "error";
 }
 
-const PAGE_ROLE = "omp.overlay.console";
+const CONSOLE_ROLE = "omp.overlay.console";
 
 interface HeadSpan {
 	readonly t: string;
 	readonly s?: string;
 }
 
-function frameHead(entry: TerminalSummary | undefined, id: string): readonly HeadSpan[] {
+export function consoleHead(entry: TerminalSummary | undefined, id: string): readonly HeadSpan[] {
 	if (entry === undefined) {
 		return [{ t: tr("Console · ", "控制台 · "), s: "muted" }, { t: `${id} ` }, { t: tr("removed", "已移除"), s: "muted" }];
 	}
@@ -81,16 +81,59 @@ function frameHead(entry: TerminalSummary | undefined, id: string): readonly Hea
 	];
 }
 
-export function terminalPageFrame(
-	entry: TerminalSummary | undefined,
-	id: string,
-): {
-	readonly role: typeof PAGE_ROLE;
-	readonly anchor: "bottom";
-	readonly size: "full";
-	readonly head: readonly HeadSpan[];
-} {
-	return { role: PAGE_ROLE, anchor: "bottom", size: "full", head: frameHead(entry, id) };
+function iconButton(action: string, icon: string, title: string, tone?: "error"): JSXNode {
+	return element("button", {
+		key: action,
+		role: "omp.btn",
+		text: "",
+		icon,
+		title,
+		actions: { click: action },
+		...(tone === undefined ? {} : { tone, variant: "danger" }),
+	});
+}
+
+function cardHead(entry: () => TerminalSummary | undefined, id: string): JSXNode {
+	return element("row", {
+		key: "head",
+		role: "omp.console.head",
+		gap: "sm",
+		align: "center",
+		children: [
+			element("icon", { key: "icon", name: "terminal", tone: "muted" }),
+			element("text", {
+				key: "command",
+				role: "omp.console.command",
+				grow: 1,
+				wrap: "none",
+				truncate: "end",
+				text: () => {
+					const title = entry()?.title;
+					return title === undefined ? id : `${id} ${title}`;
+				},
+			}),
+			element("text", {
+				key: "state",
+				wrap: "none",
+				spans: () => {
+					const state = entry()?.state;
+					return state === undefined ? [{ t: tr("removed", "已移除"), s: "muted" }] : [{ t: stateText(state), s: stateTone(state) }];
+				},
+			}),
+			element("row", {
+				key: "actions",
+				gap: "xs",
+				align: "center",
+				children: () =>
+					entry()?.state.kind === "running"
+						? [
+								iconButton(LEAVE_ACTION, "minus", tr("Leave; the terminal keeps running  esc", "离开，终端继续运行  esc")),
+								iconButton(KILL_ACTION, "x", tr("End the terminal", "结束终端"), "error"),
+							]
+						: [iconButton(LEAVE_ACTION, "x", tr("Leave  esc", "离开  esc"))],
+			}),
+		],
+	});
 }
 
 function consoleFooter(entry: () => TerminalEntry | undefined): JSXNode {
@@ -122,30 +165,24 @@ function consoleFooter(entry: () => TerminalEntry | undefined): JSXNode {
 	});
 }
 
-export function describeTerminalPage(entry: () => TerminalEntry | undefined, rows: () => number): JSXNode {
-	return element("col", {
-		key: "body",
-		gap: "sm",
-		min: { h: 1 },
-		children: [
-			element("text", {
-				key: "gone",
-				hidden: () => entry() !== undefined,
-				spans: [{ t: tr("This terminal is no longer stored.", "此终端已不再存储。"), s: "dim" }],
-			}),
-			element("ansi", {
-				key: "screen",
-				hidden: () => entry() === undefined,
-				follow: true,
-				preview: () => ({ lines: rows() }),
-				grow: 1,
-				min: { h: 1 },
-				text: () => entry()?.screen.text ?? "",
-				cols: () => entry()?.screen.view.cols ?? 1,
-			}),
-			consoleFooter(entry),
-		],
-	});
+function consoleScreen(entry: () => TerminalEntry | undefined, rows: () => number): readonly JSXNode[] {
+	const cols = (): number => entry()?.screen.view.cols ?? 1;
+	return [
+		element("text", {
+			key: "gone",
+			hidden: () => entry() !== undefined,
+			spans: [{ t: tr("This terminal is no longer stored.", "此终端已不再存储。"), s: "dim" }],
+		}),
+		element("ansi", {
+			key: "screen",
+			hidden: () => entry() === undefined,
+			follow: true,
+			preview: () => ({ lines: rows() }),
+			...(nativeRendering() ? { min: () => ({ w: `${cols()}ch`, h: `${CARD_MIN_ROWS}lines` }) } : { grow: 1, min: { h: 1 } }),
+			text: () => entry()?.screen.text ?? "",
+			cols,
+		}),
+	];
 }
 
 function summaryOf(session: ExecSession | undefined): TerminalSummary | undefined {
@@ -235,15 +272,17 @@ export function consoleKeyBytes(key: KeyEvent, applicationCursorKeys: boolean): 
 	return KITTY_SEQUENCE.test(key.raw) ? "" : key.raw;
 }
 
-const SHEET_COLS = 8;
+const CARD_COLS = 8;
+const CARD_MAX_COLS = 100;
+const CARD_MIN_ROWS = 8;
 const FRAME_COLS = 2;
 const FRAME_ROWS = 4;
 
 export function consoleGrid(columns: number, rows: number): { readonly cols: number; readonly rows: number } {
-	return {
-		cols: Math.max(20, columns - (nativeRendering() ? SHEET_COLS : FRAME_COLS)),
-		rows: Math.max(1, Math.max(5, Math.floor(rows * 0.8)) - FRAME_ROWS),
-	};
+	if (nativeRendering()) {
+		return { cols: Math.max(20, Math.min(CARD_MAX_COLS, columns - CARD_COLS)), rows: Math.max(5, Math.floor(rows * 0.6)) };
+	}
+	return { cols: Math.max(20, columns - FRAME_COLS), rows: Math.max(1, Math.max(5, Math.floor(rows * 0.8)) - FRAME_ROWS) };
 }
 
 /**
@@ -292,32 +331,36 @@ class TerminalPage {
 
 	view(): JSXNode {
 		this.trackSize();
-		const head = (): readonly HeadSpan[] => frameHead(this.summary(), this.id);
 		const handlers = {
 			onKey: (key: KeyEvent): boolean => this.key(key),
 			onPaste: (paste: PasteEvent): boolean => this.paste(paste),
 			onAction: (act: string): void => this.action(act),
 		};
-		const body = describeTerminalPage(
+		const screen = consoleScreen(
 			() => this.entry(),
 			() => {
 				const size = this.ui.size();
 				return consoleGrid(size.columns, size.rows).rows;
 			},
 		);
-		return nativeRendering()
-			? element("overlay", {
-					role: PAGE_ROLE,
-					anchor: "bottom",
-					size: "full",
-					head,
-					...handlers,
-					children: body,
-				})
-			: element("col", {
-					...handlers,
-					children: [element("text", { key: "head", wrap: "none", truncate: "end", spans: head }), body],
-				});
+		if (nativeRendering()) {
+			return element("overlay", {
+				role: CONSOLE_ROLE,
+				anchor: "top",
+				size: "lg",
+				modal: true,
+				aria: tr("Console", "控制台"),
+				...handlers,
+				children: element("col", { key: "body", gap: "sm", children: [cardHead(() => this.summary(), this.id), ...screen] }),
+			});
+		}
+		return element("col", {
+			...handlers,
+			children: [
+				element("text", { key: "head", wrap: "none", truncate: "end", spans: () => consoleHead(this.summary(), this.id) }),
+				element("col", { key: "body", gap: "sm", min: { h: 1 }, children: [...screen, consoleFooter(() => this.entry())] }),
+			],
+		});
 	}
 
 	private trackSize(): void {

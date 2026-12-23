@@ -185,8 +185,11 @@ When omp renders natively in Tern:
   Console is already showing in that UI: one Console per UI. A Console closes
   itself once its terminal is no longer listed, and leaving it never stops the
   terminal, so the same entries reopen it later.
-- **Console.** The Console shows a terminal full-pane in the frame of omp's
-  own Console, headed by its job id, title and state: the newest rows of its
+- **Console.** The Console shows a terminal in the card of omp's own Console,
+  floating at the top of the pane over the live transcript, at most 100 columns
+  wide and 60% of the pane high. Its title line has the job id, title and state,
+  and the two buttons: − is Leave and × is End, and a finished terminal keeps
+  only × to leave. It shows the newest rows of its
   retained history and current screen in colour, as many as the Console's grid
   has rows, following new output. Earlier rows fold under a count of them
   (`… N more lines` in the ANSI TUI; in Tern a `N earlier lines` row that
@@ -201,7 +204,8 @@ When omp renders natively in Tern:
   `cols`/`rows` its call started it with.
 
 In omp's ANSI TUI the Console opens, when `/terminals` asks for it, as a sheet
-at the foot of the screen, with the same head, keys, Leave and End. Tool
+at the foot of the screen, with the same head and keys, and Leave and End as
+labelled buttons under the terminal's screen. Tool
 results stay plain text; explicit `read term://…/screen.png` requests return
 images.
 
@@ -1285,7 +1289,7 @@ src/
 ├── shell-host.ts         # omp's cmd.exe test, loaded at factory time
 ├── agent-park.ts         # omp's agent registry/lifecycle reader; parked subagents' terminal runtimes
 ├── session-binding.ts    # activation-local AgentSession identity for bash settings, stop detectors and the terminals' job owner
-├── tern-terminal-hud.ts  # the full-pane Console over one terminal, the `/terminals` command
+├── tern-terminal-hud.ts  # the Console over one terminal, the `/terminals` command
 ├── terminal-resource.ts  # process-global terminal keys, live/frozen projections
 ├── terminal-url.ts       # omp `term://` read handler; reports reads to the terminal's owner
 ├── terminal-image.ts     # terminal screenshots (SVG → PNG)

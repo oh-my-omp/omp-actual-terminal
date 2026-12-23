@@ -6,17 +6,18 @@ import type { ExtensionCustomFactory, ExtensionCustomOptions } from "@oh-my-pi/p
 import { isUiNode, type KeyEvent, setNativeRenderingForTest, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { importHostConsole } from "../../src/host-internals.ts";
 import { stubExtensionApi, stubExtensionContext } from "../../src/omomp-shared/host-stub.ts";
 import { ExecSession } from "../../src/session.ts";
 import { SessionStore } from "../../src/session-store.ts";
 import {
 	consoleGrid,
+	consoleHead,
 	KILL_ACTION,
 	LEAVE_ACTION,
 	mountTerminalHud,
 	openTerminalConsole,
 	TERMINALS_COMMAND,
-	terminalPageFrame,
 } from "../../src/tern-terminal-hud.ts";
 import { type Notification, uiContext } from "../../tests/harness.ts";
 
@@ -43,8 +44,6 @@ function buttons(node: UiNode): string[] {
 }
 
 function headSpans(node: UiNode): unknown {
-	const head = properties(node).head;
-	if (head !== undefined) return head;
 	const first = children(node)[0];
 	assert.ok(first, "the ANSI Console draws its head first");
 	assert.equal(first.kind, "text");
@@ -306,35 +305,49 @@ function assertTailInView(rows: readonly string[], footer: readonly string[]): v
 }
 
 describe("Console node structure", () => {
-	it("takes the head as Tern's sheet head, and as the first row of the ANSI terminal", async (t) => {
+	it("heads the ANSI Console with its first row", async (t) => {
 		const h = mountHud(t);
 		const session = h.spawn();
-
-		const head = [
+		const { root } = h.open(session.id);
+		assert.equal(root.kind, "col");
+		assert.deepEqual(headSpans(root), [
 			{ t: "Console · ", s: "muted" },
 			{ t: `${session.id} ` },
 			{ t: "Test terminal" },
 			{ t: "  " },
 			{ t: "running", s: "accent" },
-		];
-		const ansi = h.open(session.id);
-		assert.equal(ansi.root.kind, "col");
-		assert.deepEqual(headSpans(ansi.root), head);
-		ansi.root.handlers.onAction?.(LEAVE_ACTION, actionEvent(LEAVE_ACTION));
-		await ansi.promise;
+		]);
+		assert.deepEqual(buttons(root), [KILL_ACTION, LEAVE_ACTION]);
+	});
 
+	it("takes the card of omp's own Console in Tern: its sheet, title line, buttons and grid", async (t) => {
 		setNativeRenderingForTest(true);
 		t.after(() => setNativeRenderingForTest(false));
-		const native = h.open(session.id);
-		assert.equal(native.root.kind, "overlay");
-		const props = properties(native.root);
-		assert.equal(props.role, "omp.overlay.console");
-		assert.equal(props.anchor, "bottom");
-		assert.equal(props.size, "full");
-		assert.deepEqual(props.head, head);
-		native.root.handlers.onAction?.(LEAVE_ACTION, actionEvent(LEAVE_ACTION));
-		await native.promise;
-		assert.equal(session.hasExited, false);
+		const hostConsole = await importHostConsole();
+		if (typeof hostConsole === "string") assert.fail(hostConsole);
+		const h = mountHud(t);
+		const session = h.spawn();
+		const call = h.open(session.id);
+		const { role, anchor, size } = properties(call.root);
+		assert.equal(call.root.kind, "overlay");
+		assert.deepEqual({ role, anchor, size }, { role: "omp.overlay.console", anchor: "top", size: "lg" });
+		const roles = walk(call.root).map((node) => properties(node).role);
+		assert.ok(roles.includes("omp.console.head") && roles.includes("omp.console.command"));
+		const texts = walk(call.root).map((node) => properties(node).text);
+		assert.ok(texts.includes(`${session.id} Test terminal`), JSON.stringify(texts));
+		assert.deepEqual(buttons(call.root), [LEAVE_ACTION, KILL_ACTION]);
+		const { cols, rows } = session.styledScreen()?.view ?? {};
+		assert.deepEqual({ cols, rows }, hostConsole.gridFor(100, 50));
+
+		session.terminate("SIGKILL");
+		await waitFor(
+			() => session.hasExited,
+			(listener) => session.onExit(listener),
+			"the child exits",
+		);
+		assert.deepEqual(buttons(call.root), [LEAVE_ACTION], "a finished terminal can only be left");
+		call.root.handlers.onAction?.(LEAVE_ACTION, actionEvent(LEAVE_ACTION));
+		await call.promise;
 	});
 });
 
@@ -527,10 +540,7 @@ describe("terminals command", () => {
 		assert.equal(h.calls.length, 1, "picking a terminal opens one Console");
 		const [call] = h.calls;
 		assert.ok(call);
-		assert.deepEqual(
-			headSpans(call.root),
-			terminalPageFrame({ id: second.id, title: "Test terminal", state: { kind: "running" } }, second.id).head,
-		);
+		assert.deepEqual(headSpans(call.root), consoleHead({ id: second.id, title: "Test terminal", state: { kind: "running" } }, second.id));
 	});
 
 	it("opens nothing when the person dismisses the list", async (t) => {

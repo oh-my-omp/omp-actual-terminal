@@ -94,7 +94,7 @@ indexed by concern:
 | omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |
 | Node construction (`element`) and external text made safe for nodes (`nodeText`) | `src/nodes.ts` |
 | Every omp-internal module and instance the plugin reaches for agents, jobs and the Console: `AgentRegistry`, `AgentLifecycleManager`, AgentSession's `asyncJobManager`, `ui/overlays/panels/pty-console.tsx` | `src/host-internals.ts`; `tests/host-internals.test.ts` |
-| The full-pane Console over one terminal (`openTerminalConsole(id, ui)`), the `/terminals` command that lists a session's terminals and opens one, one Console per UI, the terminal's size while it is open | `src/tern-terminal-hud.ts`; `resize` in `src/session.ts`, `src/terminal-screen.ts` and `src/pty.ts` (`SpawnedChild`) |
+| The Console over one terminal (`openTerminalConsole(id, ui)`), the `/terminals` command that lists a session's terminals and opens one, one Console per UI, the terminal's size while it is open | `src/tern-terminal-hud.ts`; `resize` in `src/session.ts`, `src/terminal-screen.ts` and `src/pty.ts` (`SpawnedChild`) |
 | Removal of the `omp-unified-exec` Tern plugin that versions up to 0.14.7 installed | `src/tern-plugin-removal.ts` |
 | The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals`, its language resolution — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts`; `tests/tern-plugin-package.test.ts` checks the manifest against Tern's schema 1 rules and runs `window.luau` in `luau-web` against a strict stub of the Tern API it uses, which it checks against the installed Tern's `tern.d.luau` when `tern` is on `PATH` |
 | `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
@@ -654,7 +654,10 @@ output from the job's `progressText` and open the jobs page on the card's job
 from its Open, and the jobs page's output pane must still read `progressText`
 while the job runs and `resultText`/`errorText` once it settles
 (`inspectAsyncJob` in `session/async-job-views`). Tern must still draw
-`omp.overlay.console` as a full-pane overlay. Tern's `plugin install --force`
+`omp.overlay.console` as a card at the pane's top, with
+`omp.console.head` and `omp.console.command` in its title line, and omp's own
+Console (`ui/overlays/panels/pty-console.tsx`) must still use the same sheet,
+title line and grid. Tern's `plugin install --force`
 must still install the package's `tern-plugin/` into Tern's plugin directory
 with its manifest's `id`, `version` and `window`, and `plugin list --json`
 must report the installed copy so the factory can compare its content; a copy
