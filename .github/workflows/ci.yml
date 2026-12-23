@@ -9,12 +9,19 @@ on:
 jobs:
   bun-pty:
     name: Test Bun (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            runner: ubuntu-latest
+          # GitHub has too few arm64 macOS machines: the job is cancelled unstarted after 15 minutes.
+          - os: macos-latest
+            runner: macos-26-intel
+          - os: windows-latest
+            runner: windows-latest
     defaults:
       run:
         shell: bash
