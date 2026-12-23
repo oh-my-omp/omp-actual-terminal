@@ -406,12 +406,6 @@ export default defineUiE2eSuite({
 
 				await waitForNode(screen, CONSOLE_COMMAND, `${jobId} ${ECHO_TITLE}`);
 				assert.equal((await screen.tree(".sf-overlay.sz-lg.at-top")).length, 1, "the Console is not omp's card at the pane's top");
-				await waitForNode(screen, `${CONSOLE_HEAD} .sf-t-accent`, "running");
-				assert.notEqual(
-					await colorOf(screen, `${CONSOLE_HEAD} .sf-t-accent`, "running"),
-					await colorOf(screen, CONSOLE_COMMAND, jobId),
-					"the running state looks like the title",
-				);
 				assert.equal((await screen.tree(`${CONSOLE_HEAD} .sf-button`)).length, 2, "the title line lacks Leave and End");
 
 				// Keys typed into the Console reach the terminal; Tern paints its screen as pixels, so the answer is read off the job line.

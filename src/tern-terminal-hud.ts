@@ -117,7 +117,8 @@ function cardHead(entry: () => TerminalSummary | undefined, id: string): JSXNode
 				wrap: "none",
 				spans: () => {
 					const state = entry()?.state;
-					return state === undefined ? [{ t: tr("removed", "已移除"), s: "muted" }] : [{ t: stateText(state), s: stateTone(state) }];
+					if (state === undefined) return [{ t: tr("removed", "已移除"), s: "muted" }];
+					return state.kind === "running" ? [] : [{ t: stateText(state), s: stateTone(state) }];
 				},
 			}),
 			element("row", {

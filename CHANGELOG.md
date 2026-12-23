@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Fixed
+
+- The Console card in Tern shows a terminal's state only once it has finished, as omp's own Console does; the state of a running one was hard to read in the light appearance
+
 ## [0.20.2] - 2026-12-23
 
 ### Changed

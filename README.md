@@ -187,9 +187,9 @@ When omp renders natively in Tern:
   terminal, so the same entries reopen it later.
 - **Console.** The Console shows a terminal in the card of omp's own Console,
   floating at the top of the pane over the live transcript, at most 100 columns
-  wide and 60% of the pane high. Its title line has the job id, title and state,
-  and the two buttons: − is Leave and × is End, and a finished terminal keeps
-  only × to leave. It shows the newest rows of its
+  wide and 60% of the pane high. Its title line has the job id, the title
+  and two buttons: − is Leave and × is End. A finished terminal shows its exit
+  state there and keeps only ×, to leave. It shows the newest rows of its
   retained history and current screen in colour, as many as the Console's grid
   has rows, following new output. Earlier rows fold under a count of them
   (`… N more lines` in the ANSI TUI; in Tern a `N earlier lines` row that
