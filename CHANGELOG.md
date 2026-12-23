@@ -6,6 +6,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- Updated the shared copy of `host-stub.ts` to oh-my-omp/shared@781c9e3.
 - Updated the shared copy of `tool-entry.ts` to oh-my-omp/shared@cdfac9e.
 - Changed tool descriptions to a one-sentence summary followed by a topic index
 - Moved omp's bash description into the help://bash/shell topic
