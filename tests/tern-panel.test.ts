@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { parseBackend } from "../src/plugin-settings.ts";
-import type { SpawnedChild } from "../src/pty.ts";
+import { endsWithStartupTitle, type SpawnedChild } from "../src/pty.ts";
 import { ExecSession } from "../src/session.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { openTernPanel, type TernPanels, ternPanels } from "../src/tern-panel.ts";
@@ -178,6 +178,23 @@ describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
 		};
 		await expect(openTernPanel(refusing, start)).rejects.toThrow("tern split: no window");
 	});
+});
+
+test("only the title Windows gives a starting program counts as its startup title", () => {
+	const shown = (title: string, program: string): boolean =>
+		endsWithStartupTitle(Buffer.from(`\x1b[Hhi\x1b]0;${title}\x07\x1b[?25h`), program);
+	expect(shown("C:\\Windows\\system32\\cmd.exe", "cmd")).toBe(true);
+	expect(shown("D:\\工具\\omp.exe", "D:\\工具\\OMP.EXE")).toBe(true);
+	expect(shown("Administrator: D:\\apps\\omp.exe", "D:\\apps\\omp.exe")).toBe(true);
+	expect(shown("管理员: \\\\server\\apps\\omp.exe", "\\\\server\\apps\\omp.exe")).toBe(true);
+	expect(shown("Administrator: Windows PowerShell", "powershell.exe")).toBe(true);
+	expect(shown("Windows PowerShell", "cmd.exe")).toBe(false);
+	expect(shown("ps-own", "powershell.exe")).toBe(false);
+	expect(shown("Administrator:  my-own-title ", "cmd.exe")).toBe(false);
+	expect(shown("C:\\Windows\\system32\\more.com", "cmd.exe")).toBe(false);
+	expect(shown("cmd", "cmd.exe")).toBe(false);
+	expect(shown("C:\\cmd.exe\x07\x1b]0;vim", "cmd.exe")).toBe(false);
+	expect(endsWithStartupTitle(Buffer.from("plain output"), "cmd.exe")).toBe(false);
 });
 
 test("Tern panels need a Tern pane", () => {
