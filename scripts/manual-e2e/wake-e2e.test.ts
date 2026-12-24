@@ -1,8 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, describe, it } from "node:test";
 import { EmptyPollRemovedError } from "../../src/index.ts";
-import { readTerminal } from "../../src/terminal-resource.ts";
-import { createHarness, type Harness, type HarnessOptions, textOf, waitFor } from "../../tests/harness.ts";
+import { createHarness, type Harness, type HarnessOptions, projectionAt, textOf, waitFor } from "../../tests/harness.ts";
 
 const live = new Set<Harness>();
 
@@ -74,7 +73,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(message.content.includes(`read ${r1.details.terminal_url}`));
 		assert.doesNotMatch(message.content, /write_stdin/);
 
-		const projection = readTerminal(r1.details.terminal_url.slice(7));
+		const projection = await projectionAt(r1.details.terminal_url);
 		assert.ok(projection.screenLines.some((line) => line.includes("BYE")));
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 1);

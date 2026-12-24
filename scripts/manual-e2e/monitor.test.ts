@@ -5,12 +5,15 @@ import { CompletionCoordinator } from "../../src/completion.ts";
 import type { ScreenJudge, ScreenVerdict } from "../../src/screen-judge.ts";
 import { ExecSession } from "../../src/session.ts";
 import { NoticeDispatcher, type NoticeMessage } from "../../src/terminal-notice.ts";
+import { memoryRecords } from "../../tests/harness.ts";
 
 const encoder = new TextEncoder();
 
 async function terminalSession(id: string): Promise<ExecSession> {
 	const session = ExecSession.spawn(id, {
 		title: "Test terminal",
+		agentId: "Main",
+		records: memoryRecords,
 		shell: "node",
 		command: [
 			process.execPath,
@@ -29,6 +32,8 @@ async function terminalSession(id: string): Promise<ExecSession> {
 async function readySession(id: string): Promise<ExecSession> {
 	const session = ExecSession.spawn(id, {
 		title: "Test terminal",
+		agentId: "Main",
+		records: memoryRecords,
 		shell: "node",
 		command: [
 			process.execPath,

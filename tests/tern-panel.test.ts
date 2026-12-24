@@ -5,6 +5,7 @@ import { endsWithStartupTitle, type SpawnedChild } from "../src/pty.ts";
 import { ExecSession } from "../src/session.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { openTernPanel, type TernPanels, ternPanels } from "../src/tern-panel.ts";
+import { memoryRecords } from "./harness.ts";
 
 interface FakePanel {
 	readonly panels: TernPanels;
@@ -77,6 +78,8 @@ async function open(fake: FakePanel, script: string): Promise<{ child: SpawnedCh
 		cwd: tmpdir(),
 		env: process.env,
 		title: "panel test",
+		agentId: "Main",
+		records: memoryRecords,
 		child,
 	});
 	return { child, session, screen: () => session.liveSnapshot()?.text ?? "" };

@@ -4,7 +4,7 @@ import { SessionStore, type StoredSession } from "../src/session-store.ts";
 
 class StubSession implements StoredSession {
 	readonly id: string;
-	readonly actions: (NodeJS.Signals | "release" | "shutdown")[] = [];
+	readonly actions: (NodeJS.Signals | "release")[] = [];
 
 	constructor(
 		id: number,
@@ -21,10 +21,6 @@ class StubSession implements StoredSession {
 	release(): Promise<void> {
 		this.actions.push("release");
 		return Promise.resolve();
-	}
-
-	releaseForShutdown(): void {
-		this.actions.push("shutdown");
 	}
 }
 
@@ -107,8 +103,8 @@ describe("SessionStore", () => {
 		const drained = store.terminateAll();
 		assert.equal(drained.length, 2);
 		assert.equal(store.size, 0);
-		assert.deepEqual(a.actions, ["SIGTERM", "shutdown"]);
-		assert.deepEqual(b.actions, ["SIGTERM", "shutdown"]);
+		assert.deepEqual(a.actions, ["SIGTERM"]);
+		assert.deepEqual(b.actions, ["SIGTERM"]);
 	});
 
 	it("terminateAll excludes already-exited sessions from its returned live list while still clearing and evicting them", () => {
@@ -128,8 +124,8 @@ describe("SessionStore", () => {
 			["bg_2"],
 		);
 		assert.equal(store.size, 0);
-		assert.deepEqual(exited.actions, ["shutdown"]);
-		assert.deepEqual(live.actions, ["SIGTERM", "shutdown"]);
+		assert.deepEqual(exited.actions, []);
+		assert.deepEqual(live.actions, ["SIGTERM"]);
 		assert.deepEqual(evicted.map((e) => e.id).sort(), ["bg_1", "bg_2"]);
 	});
 

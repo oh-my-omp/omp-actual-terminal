@@ -86,7 +86,7 @@ export function inputWaitNotice(input: {
 	readonly screen: InputScreenKind;
 	readonly quietMs: number;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 }): TerminalNotice {
 	return {
 		identity: { jobId: input.jobId, title: input.title, terminalUrl: input.terminalUrl, logPath: input.logPath },

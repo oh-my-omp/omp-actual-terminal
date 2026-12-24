@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import { it } from "node:test";
 import { ExecSession } from "../../src/session.ts";
 import { IS_WINDOWS } from "../../src/shell.ts";
-import { waitFor } from "../../tests/harness.ts";
+import { memoryRecords, waitFor } from "../../tests/harness.ts";
 
 it("normal foreground process: shellExited stays false while it runs", { skip: IS_WINDOWS }, async () => {
 	const session = ExecSession.spawn("bg_1000", {
 		title: "Held-open shell",
+		agentId: "Main",
+		records: memoryRecords,
 		shell: "bash",
 		command: ["bash", "-c", "sleep 2"],
 		cwd: tmpdir(),

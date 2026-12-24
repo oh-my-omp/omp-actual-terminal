@@ -30,6 +30,7 @@ export interface OutputResultDetails {
 	signal?: string;
 	failure_message?: string;
 	log_path?: string;
+	terminal_id?: string;
 	terminal_url?: string;
 	cwd?: string;
 	shell?: string;
@@ -146,6 +147,7 @@ type OutputEnvelope = Pick<
 	| "truncation"
 	| "output_bytes_total"
 	| "terminal"
+	| "terminal_id"
 	| "terminal_url"
 >;
 
@@ -190,7 +192,10 @@ function createOutputEnvelope(input: OutputEnvelopeInput): OutputEnvelope {
 			history_may_be_truncated: projection.historyMayBeTruncated,
 		};
 	}
-	if (collected.kind !== "none" && collected.terminalUrl) envelope.terminal_url = collected.terminalUrl;
+	if (collected.kind !== "none" && collected.terminalUrl) {
+		envelope.terminal_id = collected.terminalId;
+		envelope.terminal_url = collected.terminalUrl;
+	}
 	if (input.totalBytes !== undefined) envelope.output_bytes_total = input.totalBytes;
 	if (truncation.truncated) envelope.truncation = truncation;
 	return envelope;
@@ -321,6 +326,7 @@ function appendOutputSection(lines: string[], shape: OutputResultDetails): strin
 
 export function renderProcessResultText(shape: ProcessResultDetails): string {
 	const lines: string[] = [shape.running ? "[still running]" : "[exited]"];
+	if (shape.terminal_id !== undefined) lines.push(`terminal_id: ${shape.terminal_id}`);
 	if (shape.job_id !== undefined) lines.push(`job_id: ${shape.job_id}`);
 	if (shape.exit_code !== undefined) lines.push(`exit_code: ${shape.exit_code}`);
 	if (shape.signal) lines.push(`signal: ${safeMeta(shape.signal)}`);

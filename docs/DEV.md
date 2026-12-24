@@ -84,7 +84,7 @@ indexed by concern:
 | Terminal lifecycle: return, reads, silent linger of a normal return with no process left, TTL, grace, reclaim, reclaimed-terminal record, minute sweep; the `notice.graceReclaim` plugin setting gating the grace reclaim notice | `src/terminal-lifecycle.ts`; `src/plugin-settings.ts` (omp's `getPluginSettings`, loaded by `loadPluginSettingsReader`); reclaim, leftover-group kill and setting parsing/warnings in `src/index.ts`; `onShellExit`/`onTerminalRead`/`signalProcessGroup` in `src/session.ts` |
 | A subagent's terminals across omp's idle park: agent registry/lifecycle reader, parked runtimes, revive-then-deliver | `src/agent-park.ts`; `createRuntime`, `deliverNotice`, `endRuntime` and the `session_start`/`session_shutdown` handlers in `src/index.ts`; `finished` in `src/terminal-notice.ts`; `tests/agent-park.test.ts` |
 | Rendered terminal screen: emulator, history + screen observations, snapshots, query replies, protocol events | `src/terminal-screen.ts` (owned by `ExecSession`); the libghostty-vt binding in `src/ghostty-vt.ts` over `vendor/ghostty-vt-small.wasm`; the event ADT and OSC 99 assembly in `src/terminal-protocol.ts` |
-| On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/log-archive.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
+| On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/session-log.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
 | Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | C-style escape decoding for `chars` | `src/unescape.ts` |
@@ -98,11 +98,12 @@ indexed by concern:
 | The Console over one terminal (`openTerminalConsole(id, ui)`), the `/terminals` command that lists a session's terminals and opens one, one Console per UI, the terminal's size while it is open | `src/tern-terminal-hud.ts`; `resize` in `src/session.ts`, `src/terminal-screen.ts` and `src/pty.ts` (`SpawnedChild`) |
 | Removal of the `omp-unified-exec` Tern plugin that versions up to 0.14.7 installed | `src/tern-plugin-removal.ts` |
 | The package's own Tern plugin — its manifest, the palette entry `omp: Open terminal Console` (action `plugin.omp-actual-terminal.console`) that asks the focused omp pane to run `/terminals`, its language resolution — and its factory-time install/update | `tern-plugin/plugin.toml`, `tern-plugin/window.luau`; `src/tern-plugin-install.ts`; `tests/tern-plugin-install.test.ts`; `tests/tern-plugin-package.test.ts` checks the manifest against Tern's schema 1 rules and runs `window.luau` in `luau-web` against a strict stub of the Tern API it uses, which it checks against the installed Tern's `tern.d.luau` when `tern` is on `PATH` |
-| `term://` resources, read handler and screenshots | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/terminal-image.ts` |
+| Terminal ids and records: a conversation's `terminal.d/`, or the main thread's memory without a session file, saved screens, endings | `src/terminal-record.ts`; written by `ExecSession` (`closeRecord`) in `src/session.ts`; `encodeProjection` in `src/terminal-screen.ts`; `tests/terminal-record.test.ts` |
+| `term://` reads, listing, writes and screenshots; the pages and closing notes `read` shows | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/line-page.ts`, `src/terminal-image.ts`; `tests/line-page.test.ts` |
+| Questions between omp's threads over a `BroadcastChannel`: screens of terminals another thread holds open, records kept in the main thread | `src/thread-exchange.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
 | Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
-| Session log naming, open-log tracking and the archive scan (24 h gzip, 7-day archive retention, 256 MiB owned-directory quota) | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
 | Host session binding: the session whose own `bash` the plugin's is built on, and the settings its schema reads | `src/session-binding.ts`; `registerBash` and `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code and the shared Biome base, declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
@@ -310,9 +311,8 @@ in `src/terminal-screen.ts`, `DEFAULT_REMIND_AFTER_MS` and
 `DEFAULT_JUDGE_INTERVAL_MS` in `src/monitor-subscription.ts`,
 `JUDGE_DEADLINE_MS` in `src/screen-judge.ts`, `RECLAIM_TTL_MS`,
 `RECLAIM_GRACE_MS`, `RECLAIM_LINGER_MS` and `LIFECYCLE_SWEEP_MS` in
-`src/terminal-lifecycle.ts`, `MAX_SESSION_LOG_BYTES`,
-`SESSION_LOG_TAIL_BYTES`, `LOG_ARCHIVE_AGE_MS`, `LOG_RETENTION_MS` and
-`MAX_LOG_DIR_BYTES` in `src/log-archive.ts`, the output caps in the host's
+`src/terminal-lifecycle.ts`, `MAX_SESSION_LOG_BYTES` and
+`SESSION_LOG_TAIL_BYTES` in `src/session-log.ts`, the output caps in the host's
 `DEFAULT_MAX_BYTES` / `DEFAULT_MAX_LINES` (`@oh-my-pi/pi-coding-agent/tools/streaming-output`). When you touch one:
 
 1. Update the value in its owning module.
@@ -357,17 +357,12 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 
 ## Debugging aids
 
-- **Per-session log files** at `omp-actual-terminal-<pid>-<job id>-*.log` in the
-  system temporary directory (`/tmp` or `%TEMP%`) hold the child's readable,
-  sanitized output with alternate-screen markers, capped at 8 MiB (newest
-  ~4 MiB kept under `[log truncated: earlier <N> bytes omitted]`). A log's
-  mtime is its last write or its close at exit (shutdown waits for that close);
-  24 hours after that, with a
-  provably gone writer, it becomes `*.log.gz` (`gzcat` or `zcat <` on macOS),
-  deleted after 7 days. When owned logs and archives together pass 256 MiB,
-  each scan deletes the oldest archives and gone writers' logs modified 24
-  hours or more ago until they fit again; open logs and logs inside their 24-hour
-  window are never deleted, so the total can stay above 256 MiB. Run omp with
+- **Terminal records** in `terminal.d/` of the conversation's artifacts
+  directory: `<terminal_id>.json` (owner, command, times, ending),
+  `<terminal_id>.screen.json` (history and final screen) and
+  `<terminal_id>.log`, the child's readable, sanitized output with
+  alternate-screen markers, capped at 8 MiB (newest ~4 MiB kept under
+  `[log truncated: earlier <N> bytes omitted]`). Run omp with
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
   raw byte stream (still capped) and inspect it with a non-executing viewer to
   diagnose ANSI / control-sequence issues.
@@ -526,11 +521,18 @@ share the production `read` router; after `registerInternalScheme` (the
 `getHandler("term")` must return the handler object just registered, whose
 spec and methods the router consults per request. The handler uses
 `{backing: "file", selectors: "lines", immutable: false}`: `locate()` returns
-a path only for `/screen.png`, null for text. Read all retained rows,
+a path only for `/screen.png`, null for text. Its context must still carry the
+caller's `session` with `getArtifactsDir()`, equal to
+`ctx.sessionManager.getArtifactsDir()` in the main agent and every subagent,
+and `localProtocolOptions.getSessionId()`. `read` must pass `linePage` and,
+for a resource that returns one, show its `notes` after the content; other
+readers get the notes at the end of the content. Read all retained rows,
 `/screen`, the bare read inside `tmux` (it must equal `/screen`),
 positive/negative pages, head/tail and unknown-key/page errors through real
-`read`; confirm distinct keys across child agents, post-exit/kill/LRU access and
-two reloads preserve URLs without consuming observations or re-registering.
+`read`; confirm a parent reads its subagent's address, `term://` lists both
+with their agents, post-exit/kill/LRU access and two reloads preserve URLs
+without consuming observations or re-registering, and after quitting with a
+terminal running the resumed conversation reads its last screen.
 Requalify root `@oh-my-pi/pi-natives.rasterizeSvg`: PNG bytes, system-font
 CJK, palette/RGB and attributes, the 16,777,216-pixel limit, and real `read`
 image blocks. Check one live session across dark/light themes, frozen

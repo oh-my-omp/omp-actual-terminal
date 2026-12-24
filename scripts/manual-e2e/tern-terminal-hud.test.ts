@@ -247,6 +247,8 @@ function mountHud(t: TestContext, hasUI = true) {
 		spawn(command = [process.execPath, "-e", "process.stdin.resume()"], size = { cols: 80, rows: 24 }): ExecSession {
 			const session = ExecSession.spawn(`${prefix}${nextSpawnId++}`, {
 				title: "Test terminal",
+				agentId: "Main",
+				records: () => ({ kind: "memory", conversation: "" }),
 				shell: "test",
 				command,
 				cwd: process.cwd(),

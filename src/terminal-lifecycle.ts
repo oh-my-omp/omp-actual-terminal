@@ -16,7 +16,7 @@ export interface LifecycleSession {
 	readonly title: string;
 	readonly displayCommand: string;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 	readonly hasExited: boolean;
 	readonly exitCode: number | null;
 	readonly signal: string | null;

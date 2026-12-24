@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { freezeTerminal, parseTerminalTarget, readTerminal, registerTerminal, terminalText } from "../src/terminal-resource.ts";
-import { TerminalScreen } from "../src/terminal-screen.ts";
+import { parseTerminalTarget, terminalText } from "../src/terminal-resource.ts";
+import { decodeProjection, encodeProjection, TerminalScreen } from "../src/terminal-screen.ts";
 
 const encoder = new TextEncoder();
 
@@ -51,25 +51,14 @@ describe("non-consuming terminal resources", () => {
 		assert.equal(terminalText(normal, parseTerminalTarget("")), "before\nprompt\nafter");
 	});
 
-	it("retains distinct same-number resources after freeze and parser disposal", async () => {
-		const first = new TerminalScreen(10, 2, () => {});
-		const second = new TerminalScreen(10, 2, () => {});
-		try {
-			const a = registerTerminal("bg_1", first);
-			const b = registerTerminal("bg_1", second);
-			assert.notEqual(a, b);
-			first.write(encoder.encode("first"));
-			second.write(encoder.encode("second"));
-			freezeTerminal(a);
-			freezeTerminal(b);
-			first.release();
-			second.release();
-			assert.deepEqual(readTerminal(a).retainedLines, ["first"]);
-			assert.deepEqual(readTerminal(b).retainedLines, ["second"]);
-			assert.throws(() => readTerminal("missing-terminal"), /unknown_terminal/);
-		} finally {
-			first.release();
-			second.release();
-		}
+	it("reads the same styled screen back from its saved form", (t) => {
+		const screen = new TerminalScreen(10, 2, () => {});
+		t.after(() => screen.release());
+		screen.write(encoder.encode("one\r\ntwo\r\n\x1b[1;31m中\x1b[0m\x1b[48;2;1;2;3mx"));
+		const projection = screen.project();
+		const saved = decodeProjection(encodeProjection(projection));
+		assert.deepEqual(saved.retainedLines, projection.retainedLines);
+		assert.deepEqual(saved.view, projection.view);
+		for (let col = 0; col < 10; col++) assert.deepEqual(saved.grid.cell(1, col), projection.grid.cell(1, col));
 	});
 });

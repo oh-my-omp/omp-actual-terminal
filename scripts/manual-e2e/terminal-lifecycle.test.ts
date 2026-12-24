@@ -4,9 +4,8 @@ import { Type } from "@oh-my-pi/omptype/typebox";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import type { PluginSettingsReader } from "../../src/plugin-settings.ts";
 import { type NoticeKind, parseNotices } from "../../src/terminal-notice.ts";
-import { noteTerminalRead, readTerminal } from "../../src/terminal-resource.ts";
 import { initializeTerminalUrls } from "../../src/terminal-url.ts";
-import { createHarness, type Harness, type SentMessage, textOf, waitFor } from "../../tests/harness.ts";
+import { createHarness, type Harness, projectionAt, type SentMessage, textOf, waitFor } from "../../tests/harness.ts";
 
 const MINUTE = 60_000;
 const live = new Set<Harness>();
@@ -72,10 +71,7 @@ function messageText(entry: SentMessage): string {
 const settle = () => Bun.sleep(400);
 
 async function readTerm(url: string): Promise<readonly string[]> {
-	const key = url.slice("term://".length);
-	const projection = readTerminal(key);
-	noteTerminalRead(key);
-	return projection.retainedLines;
+	return (await projectionAt(url)).retainedLines;
 }
 
 function alive(pid: number): boolean {
@@ -137,7 +133,7 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		assert.ok(await waitFor(() => !alive(bg)), "the job holding the terminal is killed");
 		await settle();
 		assert.equal(h.sent.length, before, "notice.graceReclaim defaults to off: the reclaim sends nothing");
-		assert.ok(readTerminal(url.slice(7)).retainedLines.some((line) => line.startsWith("bg=")));
+		assert.ok((await projectionAt(url)).retainedLines.some((line) => line.startsWith("bg=")));
 	});
 
 	it("a read during the grace period keeps the terminal for another TTL", async () => {
@@ -172,9 +168,9 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		advance(40 * MINUTE);
 		await settle();
 		assert.deepEqual(h.sent, [], "no unread, reclaim-due or reclaimed notice");
-		assert.ok(readTerminal(url.slice(7)).retainedLines.includes("finished-line"), "the terminal stays readable");
+		assert.ok((await projectionAt(url)).retainedLines.includes("finished-line"), "the terminal stays readable");
 		await assert.rejects(h.call("write_stdin", { job_id: sid, chars: "x" }), (error: Error) =>
-			error.message.includes(`unknown job_id: ${sid}; it returned normally and was reclaimed: read ${url} or log_path `),
+			error.message.includes(`unknown job_id: ${sid}; it returned normally and was reclaimed: read ${url}`),
 		);
 		const killed = await h.call("kill_session", { job_id: sid });
 		assert.ok(textOf(killed).startsWith(`No such terminal: ${sid}; it returned normally and was reclaimed: read ${url}`), textOf(killed));
@@ -382,17 +378,19 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		assert.equal((await listed(h, sid))?.lifecycle?.read, true);
 	});
 
-	it("writes verbatim stdin and terminates via term://<job_id> CRUD", async () => {
+	it("writes verbatim stdin and terminates via term://<terminal_id> CRUD", async () => {
 		await initializeTerminalUrls();
 		const { h } = await started();
 		const { sid } = await startBackground(h, 'while IFS= read -r line; do echo "term_echo=$line"; done', "term stdin");
+		const id = h.activated.store().get(sid)?.terminalId;
+		assert.ok(id !== undefined);
 		const listing = await InternalUrlRouter.instance().resolve("term://");
-		assert.match(String(listing.content), new RegExp(`job_id=${sid}`));
-		const res = await InternalUrlRouter.instance().write(`term://${sid}`, "hello-from-url");
+		assert.match(String(listing.content), new RegExp(`term://${id} "term stdin" agent=Main \\[open\\]`));
+		const res = await InternalUrlRouter.instance().write(`term://${id}`, "hello-from-url");
 		assert.equal(res?.isError, undefined);
 		const text = res?.content[0]?.type === "text" ? res.content[0].text : "";
 		assert.match(text, /term_echo=hello-from-url/);
-		const killed = await InternalUrlRouter.instance().write(`term://${sid}/kill`, "");
+		const killed = await InternalUrlRouter.instance().write(`term://${id}/kill`, "");
 		assert.equal(killed?.isError, undefined);
 	});
 

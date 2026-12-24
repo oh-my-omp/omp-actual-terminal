@@ -1,16 +1,22 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { createHarness, type Harness, textOf } from "../../tests/harness.ts";
 
 describe("terminal result details", () => {
 	let h: Harness;
+	let sessions: string;
 	beforeEach(async () => {
-		h = await createHarness();
+		sessions = mkdtempSync(join(tmpdir(), "oat-details-"));
+		h = await createHarness({ sessionManager: SessionManager.create(process.cwd(), sessions) });
 		await h.start();
 	});
 	afterEach(async () => {
 		await h.shutdown();
+		rmSync(sessions, { recursive: true, force: true });
 	});
 
 	async function startSleeper() {
@@ -58,7 +64,7 @@ describe("terminal result details", () => {
 		const entry = details.sessions.find((s) => s.job_id === sleeper.job_id);
 		assert.ok(entry);
 		assert.equal(entry.log_path, sleeper.log_path);
-		assert.ok(existsSync(entry.log_path));
+		assert.ok(existsSync(sleeper.log_path));
 		await h.call("kill_session", { job_id: sleeper.job_id });
 	});
 

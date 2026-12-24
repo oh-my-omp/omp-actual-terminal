@@ -1,16 +1,20 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, it } from "node:test";
+import { after, afterEach, it } from "node:test";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { IS_WINDOWS } from "../../src/shell.ts";
 import { createHarness, type Harness, waitFor } from "../../tests/harness.ts";
 
 const live = new Set<Harness>();
+const sessions = mkdtempSync(join(tmpdir(), "oat-shutdown-"));
+
+after(() => rmSync(sessions, { recursive: true, force: true }));
 
 async function started(): Promise<Harness> {
-	const h = await createHarness();
+	const h = await createHarness({ sessionManager: SessionManager.create(process.cwd(), sessions) });
 	live.add(h);
 	await h.start();
 	return h;
@@ -19,19 +23,6 @@ async function started(): Promise<Harness> {
 afterEach(async () => {
 	for (const h of live) await h.shutdown();
 	live.clear();
-});
-
-it("session_shutdown closes the log of a silent terminal at shutdown", { skip: IS_WINDOWS }, async () => {
-	const h = await started();
-	const { details } = await h.call("bash", { pty: true, title: "Silent", command: "echo before-silence; sleep 30", yield_time_ms: 300 });
-	const path = details.log_path;
-	assert.ok(path);
-	await Bun.sleep(1500);
-	const shutdownAt = Date.now();
-	await h.shutdown();
-	assert.match(readFileSync(path, "utf8"), /before-silence/);
-	const { mtimeMs } = statSync(path);
-	assert.ok(mtimeMs >= shutdownAt, `mtime ${mtimeMs} is before shutdown at ${shutdownAt}`);
 });
 
 it("session_shutdown counts only live terminals and does not notify when none remain", async () => {
@@ -121,7 +112,7 @@ async function listedPid(h: Harness, id: string) {
 	return pid;
 }
 
-it("an in-flight write_stdin released by shutdown before the child dies returns empty output", { skip: IS_WINDOWS }, async () => {
+it("an in-flight write_stdin released by shutdown before the child dies returns the screen", { skip: IS_WINDOWS }, async () => {
 	const unhandled: unknown[] = [];
 	const onUnhandled = (reason: unknown) => unhandled.push(reason);
 	process.on("unhandledRejection", onUnhandled);
@@ -141,7 +132,7 @@ it("an in-flight write_stdin released by shutdown before the child dies returns 
 		await h.shutdown();
 		const result = await inflight;
 		assert.equal(result.details.running, true);
-		assert.equal(result.details.output, "");
+		assert.match(result.details.output, /trap-ready/);
 		assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 		assert.deepEqual(unhandled, []);
 	} finally {

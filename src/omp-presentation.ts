@@ -7,7 +7,6 @@ import { nativeRendering } from "@oh-my-pi/pi-tui";
 import type * as ThemeRuntime from "@oh-my-pi/pi-tui/theme/runtime";
 import { type AgentHost, loadAgentHost } from "./agent-park.ts";
 import { formatWallTime } from "./format-time.ts";
-import { scheduleLogArchive } from "./log-archive.ts";
 import { element, nodeText } from "./nodes.ts";
 import { tr } from "./omomp-shared/i18n.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
@@ -571,7 +570,6 @@ export function withHostPresentation(
 				host,
 			);
 			mountTerminalHud(pi, activated.store, activated.kill);
-			scheduleLogArchive();
 		});
 	};
 }

@@ -22,7 +22,7 @@ export interface MonitorSession {
 	readonly exitCode: number | null;
 	readonly signal: string | null;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 	readonly lastOutputAt: number;
 	liveSnapshot(): TerminalSnapshot | undefined;
 	subscribeMonitor(
