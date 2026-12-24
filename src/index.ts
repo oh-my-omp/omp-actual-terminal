@@ -7,7 +7,6 @@ import { type Static, Type } from "@oh-my-pi/omptype/typebox";
 import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
-	CustomTool,
 	ExtensionAPI,
 	ExtensionContext,
 	ImageAttachmentEntry,
@@ -16,12 +15,12 @@ import type {
 	Settings,
 	Skill,
 	ToolDefinition,
+	ToolTier,
 } from "@oh-my-pi/pi-coding-agent";
 import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
 
 import { type AgentHost, type AgentIdentity, type ParkedRuntime, parkedRuntimes } from "./agent-park.ts";
 import {
-	BASH_PARAMETERS,
 	type BashSchema,
 	bashParameters,
 	DEFAULT_TERMINAL_YIELD_MS,
@@ -39,13 +38,14 @@ import { createCompactNoticeSender, registerActualTerminalCompactHandoff } from 
 import { CompletionCoordinator, type OnExitPolicy, type OnExitStatus, sanitizeMeta } from "./completion.ts";
 import { loadInitFile, shellScript } from "./exec-init.ts";
 import { formatElapsed, nowUtcIso } from "./format-time.ts";
+import type { BoundSession } from "./host-internals.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
 import { MonitorError, type MonitorStatus, type MonitorWatchStatus } from "./monitor-subscription.ts";
 import { sleep } from "./notify.ts";
 import { language, tr } from "./omomp-shared/i18n.ts";
 import { readTodos } from "./omomp-shared/todo-read.ts";
-import { omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
-import { type ActivatedExtension, withHostPresentation } from "./omp-presentation.ts";
+import { nativeToolIncrement, omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
+import { type ActivatedExtension, bashToolHooks, withHostPresentation } from "./omp-presentation.ts";
 import { oneLine, sanitizeOutputText } from "./output-safety.ts";
 import { type PluginSettingsReader, parseGraceReclaim } from "./plugin-settings.ts";
 import { type ScreenJudge, screenJudge } from "./screen-judge.ts";
@@ -58,7 +58,7 @@ import { noShellHost, type ShellHost } from "./shell-host.ts";
 import { DEFAULT_STOP_CONFIG, loadStopConfig, type StopConfig } from "./stop-config.ts";
 import { detectStop, type StopHost } from "./stop-gate.ts";
 import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
-import type { NativeBash, SessionSeed, TerminalHost } from "./terminal-host.ts";
+import type { SessionSeed, TerminalHost } from "./terminal-host.ts";
 import { type JobHost, TerminalJob } from "./terminal-job.ts";
 import { type LifecycleClock, type LifecycleStatus, type ReclaimResult, type ShellExit, TerminalLifecycle } from "./terminal-lifecycle.ts";
 import { NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText, renderNoticeMessage } from "./terminal-notice.ts";
@@ -368,6 +368,14 @@ function workdirProblem(dir: string): string | undefined {
 	}
 }
 
+type SessionBash = NonNullable<ReturnType<BoundSession["getToolByName"]>>;
+
+function commandTier({ approval }: SessionBash, command: string): ToolTier {
+	const decision = typeof approval === "function" ? approval({ command }) : approval;
+	if (decision === undefined) return "exec";
+	return typeof decision === "string" ? decision : decision.tier;
+}
+
 /** The calling session as a terminal launch reads it, captured when its `bash` call starts. */
 interface CallingSession {
 	readonly cwd: string;
@@ -378,7 +386,7 @@ interface CallingSession {
 	/** The session's skills; undefined when the registry does not resolve the session, and omp then mounts the process's. */
 	readonly skills: readonly Skill[] | undefined;
 	readonly attachments: readonly ImageAttachmentEntry[];
-	readonly bash: NativeBash;
+	readonly bash: SessionBash;
 	/** Where the session's terminals become omp jobs; undefined when the session is unbound or omp gives it no job manager. */
 	readonly jobs: JobHost | undefined;
 }
@@ -467,8 +475,7 @@ async function runTerminal(
 		);
 	}
 
-	const approval = caller.bash.approval({ command: request.command });
-	const tier = typeof approval === "string" ? approval : approval.tier;
+	const tier = commandTier(caller.bash, request.command);
 	const resolveContext: ResolveContext = {
 		cwd: caller.cwd,
 		settings: caller.settings,
@@ -1412,6 +1419,7 @@ export function activate(
 	pluginSettings?: PluginSettingsReader,
 	agentHost?: AgentHost,
 	shellHost: ShellHost = noShellHost,
+	nativeToolHost: ExtensionAPI = pi,
 ): ActivatedExtension {
 	let binding: HostBindingState = { kind: "pending" };
 	let hostCwd: string | undefined;
@@ -1584,7 +1592,10 @@ export function activate(
 	};
 
 	pi.on("session_start", async (_event, eventCtx) => {
-		if (binding.kind === "pending") binding = bindSession(terminalHost, bindingContext(eventCtx));
+		if (binding.kind === "pending") {
+			binding = bindSession(terminalHost, bindingContext(eventCtx));
+			if (binding.kind === "bound") registerBash(binding.session);
+		}
 		await startSession(eventCtx, { resumeParked: true });
 	});
 
@@ -1629,68 +1640,63 @@ export function activate(
 		await parked.settled();
 	});
 
-	// A session the registry resolves reads its own settings; one it does not, the process settings.
 	const sessionSettings = (): Settings => (binding.kind === "bound" ? binding.session.settings : terminalHost.settings);
-	// `formatApprovalDetails` is a member of the tool omp builds from this definition, not of
-	// `ToolDefinition`; omp's tool proxy reads it from here.
-	const bashTool = {
-		name: "bash",
-		...bashDocumentation(() => terminalHost.bash(sessionSettings()).description),
-		label: "Bash",
-		get parameters(): BashSchema {
-			try {
-				return bashParameters(terminalHost.servicesEnabled(sessionSettings()));
-			} catch (error) {
-				if (!(error instanceof Error) || !error.message.includes("Settings not initialized")) throw error;
-				return BASH_PARAMETERS;
-			}
-		},
-		// omp's own bash judges every call, terminal or not: the same patterns, env allowlist and interceptor.
-		approval: (args, context) => terminalHost.bash(sessionSettings()).approval(args, context),
-		formatApprovalDetails: (args) => terminalHost.bash(sessionSettings()).formatApprovalDetails(args),
-		async execute(toolCallId, params, signal, onUpdate, eventCtx) {
-			ctx.ui ??= eventCtx.ui;
-			const call = parseBashCall(params);
-			switch (call.kind) {
-				case "native": {
-					const invoke = eventCtx.invokeTool;
-					if (invoke === undefined) {
-						throw new Error("omp-actual-terminal: omp passed the bash call no ctx.invokeTool; requalify src/index.ts for this omp version");
+	const registerBash = (session: BoundSession): void => {
+		const native = session.getToolByName("bash");
+		if (native === undefined) return;
+		nativeToolHost.registerTool(
+			nativeToolIncrement<BashSchema>(session, "omp-actual-terminal", "bash", {
+				...bashDocumentation(() => native.description),
+				...bashToolHooks(() => native.label),
+				loadMode: "essential",
+				get parameters(): BashSchema {
+					return bashParameters(terminalHost.servicesEnabled(sessionSettings()));
+				},
+				async execute(toolCallId, params, signal, onUpdate, eventCtx) {
+					ctx.ui ??= eventCtx.ui;
+					const call = parseBashCall(params);
+					switch (call.kind) {
+						case "native": {
+							const invoke = eventCtx.invokeTool;
+							if (invoke === undefined) {
+								throw new Error(
+									"omp-actual-terminal: omp passed the bash call no ctx.invokeTool; requalify src/index.ts for this omp version",
+								);
+							}
+							return invoke(call.params);
+						}
+						case "terminal": {
+							const bound = binding.kind === "bound" ? binding.session : undefined;
+							const shape = await runTerminal(
+								ctx,
+								call.request,
+								{
+									cwd: eventCtx.cwd,
+									sessionId: eventCtx.sessionManager.getSessionId(),
+									sessionFile: eventCtx.sessionManager.getSessionFile(),
+									settings: sessionSettings(),
+									localProtocolOptions: eventCtx.localProtocolOptions,
+									skills: bound?.skills,
+									attachments: bound?.getImageAttachments() ?? [],
+									bash: native,
+									jobs: jobHostOf(binding),
+								},
+								signal,
+								onUpdate,
+								toolCallId,
+							);
+							updateRunningSessionsUi(ctx);
+							return {
+								content: [{ type: "text", text: renderProcessResultText(shape) }],
+								details: shape,
+								...(returnedAbnormally(shape) ? { isError: true } : {}),
+							};
+						}
 					}
-					return invoke(call.params);
-				}
-				case "terminal": {
-					const settings = sessionSettings();
-					const bound = binding.kind === "bound" ? binding.session : undefined;
-					const shape = await runTerminal(
-						ctx,
-						call.request,
-						{
-							cwd: eventCtx.cwd,
-							sessionId: eventCtx.sessionManager.getSessionId(),
-							sessionFile: eventCtx.sessionManager.getSessionFile(),
-							settings,
-							localProtocolOptions: eventCtx.localProtocolOptions,
-							skills: bound?.skills,
-							attachments: bound?.getImageAttachments() ?? [],
-							bash: terminalHost.bash(settings),
-							jobs: jobHostOf(binding),
-						},
-						signal,
-						onUpdate,
-						toolCallId,
-					);
-					updateRunningSessionsUi(ctx);
-					return {
-						content: [{ type: "text", text: renderProcessResultText(shape) }],
-						details: shape,
-						...(returnedAbnormally(shape) ? { isError: true } : {}),
-					};
-				}
-			}
-		},
-	} satisfies ToolDefinition<BashSchema> & Pick<CustomTool, "formatApprovalDetails"> & { docTopics(): Readonly<Record<string, string>> };
-	pi.registerTool(omompTool(bashTool));
+				},
+			}),
+		);
+	};
 
 	pi.registerTool(
 		omompTool({

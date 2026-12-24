@@ -68,7 +68,7 @@ indexed by concern:
 |---|---|
 | Tool schemas and orchestration | `src/index.ts` (`bash`, `write_stdin`, `set_on_exit`, `monitor`, `kill_session`, `list_sessions`) |
 | `bash` schema and the split between omp's own bash (`ctx.invokeTool`) and a terminal | `src/bash-tool.ts` (`parseBashCall`); registration and `runTerminal` in `src/index.ts` |
-| omp's bash for approval and description, the session-shell seed, shell process, URL mounts and terminal environment | `src/terminal-host.ts` (`loadTerminalHost`) |
+| The session-shell seed, shell process, URL mounts and terminal environment | `src/terminal-host.ts` (`loadTerminalHost`) |
 | Tool-owned topics (`read help://<tool>/<topic>`), short descriptions and topic indexes for all six PTY tools | `src/tool-docs.ts`, `src/topics/*.md`; typed definitions in `src/index.ts` |
 | Session lifecycle (spawn, write, kill, session-log wiring) | `src/session.ts` |
 | Session registry, LRU eviction, shutdown | `src/session-store.ts` |
@@ -102,7 +102,7 @@ indexed by concern:
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
 | Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
 | Session log naming, open-log tracking and the archive scan (24 h gzip, 7-day archive retention, 256 MiB owned-directory quota) | `src/log-archive.ts`; `ExecSession.spawn` in `src/session.ts`; scheduled by `withHostPresentation` |
-| Host session binding: the settings `bash` approval, description and schema read | `src/session-binding.ts`; `sessionSettings` in `src/index.ts` |
+| Host session binding: the session whose own `bash` the plugin's is built on, and the settings its schema reads | `src/session-binding.ts`; `registerBash` and `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code and the shared Biome base, declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
 | Terminal yield and PTY size limits | top of `src/bash-tool.ts` |
@@ -449,7 +449,7 @@ both, a `bash` call without `pty` must show neither, and a project
 
 ### Session shell
 
-`loadTerminalHost` imports `tools/bash`'s `BashTool`, `config/settings`'s
+`loadTerminalHost` imports `config/settings`'s
 `settings`, `registry/agent-registry`'s `AgentRegistry`,
 `exec/bash-executor`'s `executeBash`, `exec/settings`'s
 `cfgBashGitGuard`, `exec/non-interactive-env`'s `buildNonInteractiveEnv`,
@@ -490,12 +490,16 @@ terminal makes the next `issue://` read refetch.
 
 ### `bash` registration
 
-The plugin registers `bash` over omp's own. A call without `pty: true`, or with
-`name`, goes through `ctx.invokeTool`, which must still run the built-in tool
-unwrapped (not approved again) with the call's signal and update callback.
-Approval, approval details and description come from a `BashTool` built per
-call from the session's settings with `hasUI: false`, so its description
-carries no pty paragraph of omp's own. omp's tool proxy must still read
+At `session_start` the plugin takes the session's own `bash` and registers it
+again with its increments (`nativeToolIncrement`, the
+`src/omomp-shared/tool-entry.ts` copy): the schema, the description and topics,
+the cards and the execution. Approval and approval details stay the native
+tool's, and `help://bash/shell` carries its description. A session the plugin
+cannot bind, or one without `bash`, keeps omp's own tools. A call without
+`pty: true`, or with `name`, goes through `ctx.invokeTool`, which must still run
+the built-in tool unwrapped (not approved again) with the call's signal and
+update callback. omp must still accept a registration from `session_start`
+before the first model request, and its tool proxy must still read
 `description`, `parameters` and `formatApprovalDetails` from the definition on
 every access.
 

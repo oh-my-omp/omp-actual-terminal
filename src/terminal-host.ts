@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BashTool, ImageAttachmentEntry, Settings, ToolSession, ToolTier } from "@oh-my-pi/pi-coding-agent";
+import type { ImageAttachmentEntry, Settings, ToolTier } from "@oh-my-pi/pi-coding-agent";
 import type * as ConfigRegistry from "@oh-my-pi/pi-coding-agent/config/registry";
 import type * as SettingsModule from "@oh-my-pi/pi-coding-agent/config/settings";
 import type * as BashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
@@ -13,13 +13,9 @@ import type * as Router from "@oh-my-pi/pi-coding-agent/internal-urls/router";
 import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
 import type * as UrlFilesystem from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
 import type * as TaskSettings from "@oh-my-pi/pi-coding-agent/task/settings";
-import type * as BashModule from "@oh-my-pi/pi-coding-agent/tools/bash";
 import type * as ToolSettings from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { type AgentRegistryModule, importAgentRegistry, isBoundSession } from "./host-internals.ts";
 import type { SessionRegistry } from "./session-binding.ts";
-
-/** omp's own bash as a session without a terminal UI sees it: the plugin reuses its approval and description. */
-export type NativeBash = Pick<BashTool, "approval" | "formatApprovalDetails" | "description">;
 
 /** Where the session's persistent shell stands: what it exports, and its functions and aliases as a script. */
 export interface SessionSeed {
@@ -43,7 +39,6 @@ export type UrlDirectory =
 export interface TerminalHost extends SessionRegistry {
 	/** Settings of a session the registry does not resolve. */
 	readonly settings: Settings;
-	readonly bash: (settings: Settings) => NativeBash;
 	/** Whether `launch.enabled` gives bash its named services (`name`, `ready`). */
 	readonly servicesEnabled: (settings: Settings) => boolean;
 	readonly seed: (request: SeedRequest) => Promise<SessionSeed>;
@@ -100,7 +95,6 @@ export function terminalEnvFrom(
 	return env;
 }
 
-type BashToolModule = Partial<Pick<typeof BashModule, "BashTool">>;
 type HostSettingsModule = Partial<Pick<typeof SettingsModule, "settings">>;
 type RegistryModule = Partial<Pick<typeof AgentRegistryModule, "AgentRegistry">>;
 type ExecutorModule = Partial<Pick<typeof BashExecutor, "executeBash">>;
@@ -119,7 +113,6 @@ function missing(what: string): never {
 
 export async function loadTerminalHost(): Promise<TerminalHost> {
 	const [
-		bashModule,
 		settingsModule,
 		registryModule,
 		executor,
@@ -132,7 +125,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		toolSettings,
 		configRegistry,
 	]: [
-		BashToolModule,
 		HostSettingsModule,
 		RegistryModule,
 		ExecutorModule,
@@ -145,7 +137,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		ToolSettingsModule,
 		ConfigRegistryModule,
 	] = await Promise.all([
-		import("@oh-my-pi/pi-coding-agent/tools/bash"),
 		import("@oh-my-pi/pi-coding-agent/config/settings"),
 		importAgentRegistry(),
 		import("@oh-my-pi/pi-coding-agent/exec/bash-executor"),
@@ -158,7 +149,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		import("@oh-my-pi/pi-coding-agent/tools/settings"),
 		import("@oh-my-pi/pi-coding-agent/config/registry"),
 	]);
-	const { BashTool: Bash } = bashModule;
 	const { settings } = settingsModule;
 	const { AgentRegistry } = registryModule;
 	const { executeBash } = executor;
@@ -170,7 +160,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 	const { ovnfsCommand } = taskSettings;
 	const { cfgLaunchEnabled } = toolSettings;
 	const { lookup } = configRegistry;
-	if (typeof Bash !== "function") missing("tools/bash lacks BashTool");
 	if (settings === undefined) missing("config/settings lacks settings");
 	if (AgentRegistry === undefined || typeof AgentRegistry.global !== "function")
 		missing("registry/agent-registry lacks AgentRegistry.global()");
@@ -197,19 +186,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 			return ref && { parentId: ref.parentId, session: isBoundSession(ref.session) ? ref.session : undefined };
 		},
 		settings,
-		bash: (sessionSettings) => {
-			// A session without a UI: omp then describes bash without its own pty and judges
-			// approval from `settings` alone, which is all these fields are read for.
-			const session: ToolSession = {
-				cwd: process.cwd(),
-				hasUI: false,
-				getSessionFile: () => null,
-				getSessionSpawns: () => null,
-				settings: sessionSettings,
-				isToolActive: (name) => name === "bash",
-			};
-			return new Bash(session);
-		},
 		servicesEnabled: (sessionSettings) => cfgLaunchEnabled.get(sessionSettings) === true,
 		// omp's `BashTool` reads the same seed in its module-private `#sessionSeed`: a copy of the
 		// session's persistent shell (same key, git guard and minimizer) dumps its state to files.

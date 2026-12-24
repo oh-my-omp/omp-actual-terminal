@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- `bash` is now built on the session's own `bash`: approvals, approval details and the description in `help://bash/shell` are the ones omp gives that session
+
 ## [0.20.3] - 2026-12-23
 
 ### Fixed
