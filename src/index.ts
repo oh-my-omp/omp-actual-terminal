@@ -1302,7 +1302,7 @@ export function activate(
 		if (session !== undefined) return session;
 		const closing = ctx.store.closing().some(({ id }) => id === terminalId);
 		if (!closing && openTerminal(terminalId)?.agentId === agentId) {
-			throw new Error(`Terminal ${terminalId} is open, but bash did not open it; write to term://${terminalId} instead.`);
+			throw new Error(`Terminal ${terminalId} is open, but this tool cannot reach it; write to term://${terminalId} instead.`);
 		}
 		throw await refusedTerminal(conversationRecords(eventCtx), terminalId, agentId);
 	};
