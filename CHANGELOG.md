@@ -11,6 +11,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- Updated the shared copies of `compact-handoff.ts`, `context-delta.ts` to oh-my-omp/shared@958c8f6.
 - Changed Tern panel terminals to keep the panel's size, ignoring `cols` and `rows`
 - Changed closing a Tern panel to terminate its session with SIGHUP
 - `bash` is now built on the session's own `bash`: approvals, approval details and the description in `help://bash/shell` are the ones omp gives that session
