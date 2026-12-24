@@ -19,6 +19,7 @@ All notable changes to this project. **Newest entries go on top.**
 - `bash` is now built on the session's own `bash`: approvals, approval details and the description in `help://bash/shell` are the ones omp gives that session
 - A terminal's history, final screen and log are kept with the conversation instead of the system temp directory: its `term://` address stays readable after it closes and after omp restarts, for every agent of the conversation, and ends with the terminal's command, directory, times and ending
 - `term://` addresses use a random terminal id that is never reused, returned as `terminal_id`; `read term://` lists the terminals of every agent in the conversation, open and closed, with their owner
+- The compaction prompt no longer names background jobs by a fixed `bg_N` form
 
 ### Removed
 
