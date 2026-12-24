@@ -872,7 +872,8 @@ in a session of its own with nothing attached, where `setsid` is installed:
 `setsid cmd >log 2>&1 </dev/null &`.
 
 **An abnormal return** (non-zero exit, signal, spawn/runtime failure, the
-call's `timeout`) sends an `abnormal_return` notice at once. A kill by
+call's `timeout`) sends an `abnormal_return` notice at once, unless the `bash`
+call that opened the terminal already returned it. A kill by
 `kill_session`, the Console's End or a jobs-page cancel is a normal ending, and
 so is an exit after the agent wrote Ctrl-C (`\x03`) or Ctrl-\ (`\x1c`) with
 `write_stdin`. Later input without one of them clears that mark, so a program

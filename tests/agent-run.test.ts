@@ -68,7 +68,26 @@ describe("a subagent's terminals", { skip: IS_WINDOWS }, () => {
 		assert.match(await main.readUrl(`term://${id}`), /closed at the end of its agent's run/);
 		assert.equal(omp.jobs.getRunningJobs({ ownerId: MAIN_AGENT.id }).length, 1);
 		assert.ok(alive(own.pid));
+		omp.idle("Kid");
 		await assert.rejects(child.call("bash", { command: "true", pty: true }), /run has ended/);
+	});
+
+	it("open in a turn that starts after a hand-over while the agent's run stays open, and end with the next hand-over", async (t) => {
+		const child = await kid(t);
+		const { omp } = child;
+		await omp.finishFirstRun("Kid");
+		omp.resume("Kid");
+		const first = await open(child);
+		omp.accept("Kid");
+		assert.equal(omp.ref("Kid").status, "running");
+		assert.ok(await gone(first.pid));
+
+		const second = await open(child);
+		omp.registry.setActivity("Kid", "working", omp.ref("Kid"));
+		assert.equal(child.activated.store().size, 1, "only a new hand-over ends the terminal");
+		assert.ok(alive(second.pid));
+		omp.accept("Kid");
+		assert.ok(await gone(second.pid));
 	});
 
 	it("survive a pause before the host's reminder", async (t) => {

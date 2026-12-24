@@ -30,13 +30,9 @@ export function isPosixShell(shell: string): boolean {
 	return POSIX_SHELL_PATTERN.test(shell);
 }
 
-export function isPowerShell(shellBin: string): boolean {
-	const base = shellBase(shellBin);
-	return base === "powershell" || base === "pwsh";
-}
-
 export function buildShellCommand(shellBin: string, cmd: string): string[] {
-	if (isPowerShell(shellBin)) {
+	const base = shellBase(shellBin);
+	if (base === "powershell" || base === "pwsh") {
 		// No -NonInteractive: in a PTY it
 		// would block interactive prompts the session is meant to answer.
 		return [shellBin, "-NoProfile", "-NoLogo", "-Command", cmd];

@@ -22,14 +22,15 @@ export async function loadAgentHost(): Promise<AgentHost> {
 }
 
 export function runOpen(host: AgentHost, agentId: string): boolean {
-	const ref = host.get(agentId);
-	return ref?.status === "running" && ref.lifecycle?.acceptedAt === undefined;
+	return host.get(agentId)?.status === "running";
 }
 
 export type RunJobs = Pick<AsyncJobManagerApi, "getRunningJobs" | "onJobsChanged">;
 
 export function watchRun(host: AgentHost, jobs: RunJobs | undefined, agentId: string, onEnd: () => void): () => void {
-	const generation = host.get(agentId)?.generation;
+	const initial = host.get(agentId);
+	const generation = initial?.generation;
+	let handledAcceptance = initial?.lifecycle?.acceptedAt;
 	let watched: { readonly rows: string; readonly unwatch: () => void } | undefined;
 	const watchRows = (ids: readonly string[]): boolean => {
 		const rows = ids.join("\n");
@@ -40,7 +41,10 @@ export function watchRun(host: AgentHost, jobs: RunJobs | undefined, agentId: st
 	};
 	const check = (): void => {
 		const ref = host.get(agentId);
-		if (ref === undefined || ref.generation !== generation || ref.status === "aborted" || ref.lifecycle?.acceptedAt !== undefined) {
+		const acceptance = ref?.lifecycle?.acceptedAt;
+		const accepted = acceptance !== undefined && acceptance !== handledAcceptance;
+		if (ref === undefined || ref.generation !== generation || ref.status === "aborted" || accepted) {
+			handledAcceptance = acceptance;
 			watchRows([]);
 			onEnd();
 			return;

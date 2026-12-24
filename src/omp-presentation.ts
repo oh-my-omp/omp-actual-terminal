@@ -411,11 +411,6 @@ export function shellToolHooks(tool: ShellTool, adaptArgs: (args: unknown) => Sh
 	};
 }
 
-function terminalArgsOf(args: unknown, result: ToolRenderResult): ShellArgs {
-	const shown = shellArgsOf(args);
-	return { ...shown, command: shown.command ?? optionalString(recordOf(result.details)?.command) };
-}
-
 function isTerminalResult(result: ToolRenderResult): boolean {
 	return recordOf(result.details)?.operation === "bash";
 }
@@ -465,7 +460,7 @@ export function bashToolHooks(label: () => string): ShellToolHooks {
 		},
 		renderResult: (result, options, _theme, args) => {
 			if (isTerminalResult(result)) {
-				return shellCard(tool, terminalArgsOf(args, result), toShellResult(parseResultView(result, options.isPartial)), options);
+				return shellCard(tool, shellArgsOf(args), toShellResult(parseResultView(result, options.isPartial)), options);
 			}
 			if (nativeRendering()) return undefined;
 			return shellCard(tool, shellArgsOf(args), ompShellResult(result), options);

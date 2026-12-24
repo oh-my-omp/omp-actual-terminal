@@ -200,7 +200,7 @@ describe("monitor source and delivery", () => {
 });
 
 describe("monitor start on a terminal that has already exited", { skip: IS_WINDOWS }, () => {
-	it("is refused with terminal_not_running and leaves no monitor behind", async (t) => {
+	it("is refused with job_not_running and leaves no monitor behind", async (t) => {
 		const dir = mkdtempSync("/tmp/omp-monitor-");
 		const session = ExecSession.spawn({
 			title: "Exited probe",
@@ -224,7 +224,7 @@ describe("monitor start on a terminal that has already exited", { skip: IS_WINDO
 				(error: unknown) => error,
 			);
 			assert.ok(failure instanceof MonitorError);
-			assert.equal(failure.code, "terminal_not_running");
+			assert.equal(failure.code, "job_not_running");
 			assert.equal(coordinator.monitorStatus(session.id), undefined);
 		} finally {
 			await session.release();

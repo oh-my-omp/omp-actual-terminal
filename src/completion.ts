@@ -166,7 +166,7 @@ export class CompletionCoordinator {
 		if (result !== "accepted") {
 			subscription.cancel();
 			throw new MonitorError(
-				result === "not_running" ? "terminal_not_running" : "monitor_cancelled",
+				result === "not_running" ? "job_not_running" : "monitor_cancelled",
 				result === "not_running" ? "terminal is no longer running" : "monitor establishment was cancelled",
 			);
 		}

@@ -52,7 +52,7 @@ export interface MonitorStatus {
 export class MonitorError extends Error {
 	constructor(
 		readonly code:
-			| "terminal_not_running"
+			| "job_not_running"
 			| "invalid_condition"
 			| "invalid_judge"
 			| "invalid_judge_interval_ms"

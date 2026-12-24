@@ -369,6 +369,67 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 		for (const pid of followUpPids) assert.ok(await gone(pid), `follow-up terminal process ${pid} is gone`);
 	});
 
+	it("opens a terminal for a message that arrives after a hand-over while the agent's own job still runs", {
+		timeout: 40_000,
+	}, async (t) => {
+		const terminal = (command: string): MockResponse => ({
+			content: [{ type: "toolCall", name: "bash", arguments: { command, pty: true, yield_time_ms: 300 } }],
+		});
+		const outputs: string[] = [];
+		const pidsOf = (jobs: AsyncJobManager, command: string): readonly number[] =>
+			jobs.getAllJobs().flatMap((job) => (job.process?.command === command ? job.process.pids() : []));
+		let firstPids: readonly number[] = [];
+		let secondPids: readonly number[] = [];
+		const run = await startOnHost(
+			t,
+			(state, context) => {
+				switch (state.calls) {
+					case 2:
+						return terminal("sleep 601");
+					case 3:
+						firstPids = pidsOf(state.jobs, "sleep 601");
+						return YIELD_DONE;
+					case 4:
+						return terminal("sleep 602");
+					case 5:
+						outputs.push(textOfMessage(toolResults(context, "bash").at(-1)!));
+						secondPids = pidsOf(state.jobs, "sleep 602");
+						return YIELD_DONE;
+					default:
+						return YIELD_DONE;
+				}
+			},
+			{ keepAlive: true },
+		);
+		const first = await run.result;
+		assert.equal(first.exitCode, 0, first.stderr);
+		const refOf = () => AgentRegistry.global().get(run.agentId);
+		const send = async (body: string): Promise<void> => {
+			const session = refOf()?.session;
+			assert.ok(session);
+			assert.equal(
+				await session.deliverIrcMessage({ id: crypto.randomUUID(), from: "Main", to: run.agentId, body, ts: Date.now() }),
+				"woken",
+			);
+		};
+		const ownJob = Promise.withResolvers<string>();
+		run.jobs.register("bash", "long command", () => ownJob.promise, { ownerId: run.agentId });
+		await send("open a terminal and yield");
+		assert.ok(await waitFor(() => run.state.calls === 3 && refOf()?.session?.isStreaming === false, 10_000), `calls: ${run.state.calls}`);
+		assert.equal(refOf()?.status, "running", "the job keeps the run open");
+		assert.ok(firstPids.length > 0);
+
+		await send("open another terminal and yield");
+		assert.ok(await waitFor(() => outputs.length === 1, 10_000), `calls: ${run.state.calls}`);
+		assert.match(outputs[0] ?? "", /^\[still running\]/);
+		assert.ok(secondPids.length > 0);
+		for (const pid of firstPids) assert.ok(await gone(pid), "the first terminal ended when the host accepted the first result");
+
+		ownJob.resolve("done");
+		for (const pid of secondPids) assert.ok(await gone(pid), "the second terminal ended with its run");
+		assert.ok(await waitFor(() => refOf()?.status === "idle", 10_000), "the run closes once the job is done");
+	});
+
 	it("leaves no process when the run fails without yielding", { timeout: 25_000 }, async (t) => {
 		const run = await startOnHost(t, (state, context) => {
 			if (state.calls === 1) {
