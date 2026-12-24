@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { EmptyPollRemovedError } from "../../src/index.ts";
 import { createHarness, type Harness, projectionAt, textOf, waitFor } from "../../tests/harness.ts";
 
-function monitorEnded(h: Harness): boolean {
-	return h.sent.some(
+function monitorEndText(h: Harness): string | undefined {
+	const content = h.sent.find(
 		({ message }) =>
 			message.customType === "omp-actual-terminal-notice" &&
 			typeof message.content === "string" &&
 			message.content.includes("monitor ended:"),
-	);
+	)?.message.content;
+	return typeof content === "string" ? content : undefined;
 }
 
 describe("terminal basics", () => {
@@ -46,15 +47,14 @@ describe("terminal basics", () => {
 		assert.equal(after.details.running, true);
 		assert.match(after.details.output, /unobserved-marker/);
 		assert.match(after.details.output, /after/);
-		for (const input of [{}, { chars: "" }, { chars_b64: "" }]) {
-			await assert.rejects(h.call("write_stdin", { job_id: "bg_0", ...input }), EmptyPollRemovedError);
-		}
+		await assert.rejects(h.call("write_stdin", { job_id: "0f3c9a5d7b21", chars: "x" }), /unknown_terminal/);
 	});
 
-	it("short-lived command returns exit_code and no job_id", async () => {
+	it("short-lived command returns exit_code, running false and its job_id", async () => {
 		const { details } = await h.call("bash", { pty: true, title: "Test command", command: "echo hello && echo world" });
 		assert.equal(details.exit_code, 0);
-		assert.equal(details.job_id, undefined);
+		assert.equal(details.running, false);
+		assert.equal(typeof details.job_id, "string");
 		assert.ok(details.output.includes("hello"));
 		assert.ok(details.output.includes("world"));
 	});
@@ -83,12 +83,16 @@ describe("terminal basics", () => {
 		assert.ok(details.output.includes("tick 1"), `first out: ${details.output}`);
 		const monitoring = await h.call("monitor", { job_id: details.job_id });
 		assert.equal(monitoring.details.status, "started");
-		assert.ok(await waitFor(() => monitorEnded(h)));
+		assert.ok(await waitFor(() => monitorEndText(h) !== undefined));
 		assert.ok(typeof details.terminal_url === "string");
 		const projection = await projectionAt(details.terminal_url);
 		assert.ok(projection.screenLines.some((line) => line.includes("tick 5")));
 		const listed = await h.call("list_sessions", {});
-		assert.equal(listed.details.sessions.find((s) => s.job_id === details.job_id)?.exit_code, 0);
+		assert.match(monitorEndText(h) ?? "", /exit_code=0/);
+		assert.equal(
+			listed.details.sessions.some((s) => s.job_id === details.job_id),
+			false,
+		);
 	});
 
 	it("blank monitor fields count as omitted and a blank signal terminates with the default", async () => {
@@ -100,10 +104,10 @@ describe("terminal basics", () => {
 		const target = await h.call("bash", { pty: true, title: "Kill target", command: "sleep 30", yield_time_ms: 300, async: true });
 		assert.ok(typeof target.details.job_id === "string");
 		const killed = await h.call("kill_session", { job_id: target.details.job_id, signal: " " });
-		assert.ok(killed.details.found);
+		assert.equal(killed.details.job_id, target.details.job_id);
 		assert.equal(killed.details.killed, true);
 		assert.equal(killed.details.requested_signal, "SIGTERM");
-		assert.ok(await waitFor(() => monitorEnded(h)));
+		assert.ok(await waitFor(() => monitorEndText(h) !== undefined));
 	});
 
 	it("write_stdin sends input and terminal EOF to cat", async () => {
@@ -115,6 +119,7 @@ describe("terminal basics", () => {
 		assert.ok(typeof echoed.details.job_id === "string");
 		const ended = await h.call("write_stdin", { job_id: sid, chars: "\x04", yield_time_ms: 5000 });
 		assert.equal(ended.details.exit_code, 0);
-		assert.equal(ended.details.job_id, undefined);
+		assert.equal(ended.details.running, false);
+		assert.equal(ended.details.job_id, sid);
 	});
 });

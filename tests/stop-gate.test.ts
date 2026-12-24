@@ -13,10 +13,11 @@ import {
 	type TerminalNotice,
 } from "../src/terminal-notice.ts";
 
+const terminalId = (n: number): string => `0f3c9a5d7b2${n}`;
+
 function notice(n: number, body: TerminalNotice["body"]): TerminalNotice {
-	return { identity: { jobId: `bg_${n}`, title: `t${n}`, terminalUrl: undefined, logPath: undefined }, body };
+	return { identity: { terminalId: terminalId(n), title: `t${n}`, terminalUrl: undefined, logPath: undefined }, body };
 }
-const unread = (n: number) => notice(n, { kind: "unread", outcome: { kind: "normal" }, returnedAgoMs: 1_800_000 });
 const match = (n: number) =>
 	notice(n, {
 		kind: "monitor_match",
@@ -35,12 +36,10 @@ function firstMessage(sent: readonly NoticeMessage[]): NoticeMessage {
 	return message;
 }
 
-function harness(config: StopConfig = DEFAULT_STOP_CONFIG) {
+function harness(config: StopConfig = DEFAULT_STOP_CONFIG, open: (terminalId: string) => boolean = () => true) {
 	const sent: NoticeMessage[] = [];
 	const inputs: StopInput[] = [];
-	const tracked = new Set<string>();
-	const returned = new Set<string>();
-	let collects = 0;
+	const opened: string[] = [];
 	let resolve: ((verdict: StopVerdict) => void) | undefined;
 	const gate: NoticeGate = {
 		config: () => config,
@@ -50,11 +49,10 @@ function harness(config: StopConfig = DEFAULT_STOP_CONFIG) {
 			resolve = pending.resolve;
 			return pending.promise;
 		},
-		collect: async () => {
-			collects++;
-			for (const id of returned) tracked.delete(id);
+		open: (id) => {
+			opened.push(id);
+			return open(id);
 		},
-		tracked: (id) => tracked.has(id),
 		verdict: () => {},
 	};
 	const notices = new NoticeDispatcher({
@@ -69,11 +67,7 @@ function harness(config: StopConfig = DEFAULT_STOP_CONFIG) {
 		notices,
 		sent,
 		inputs,
-		tracked,
-		returned,
-		get collects() {
-			return collects;
-		},
+		opened,
 		resolveDetect(verdict: StopVerdict) {
 			assert.ok(resolve, "no decision in progress");
 			resolve(verdict);
@@ -97,32 +91,21 @@ describe("notice delivery around runs", () => {
 		assert.equal(h.inputs.length, 0, "nothing pending, nothing to decide");
 	});
 
-	it("tells the agent a batch needing no action needs neither action nor a reply", () => {
-		const h = harness();
-		void h.notices.submit(
-			notice(1, { kind: "reclaim_due", outcome: { kind: "normal" }, lastReadAgoMs: 1_800_000, graceMs: 300_000, ttlMs: 1_800_000 }),
-		);
-		h.notices.flush();
-		assert.match(firstMessage(h.sent).content, /No action is needed; continue the current task\. It needs no reply to the user\.$/);
-	});
-
-	it("never decides a stop that waits for background work", async () => {
+	it("never decides a stop that waits for background work", () => {
 		const h = harness();
 		h.notices.agentStarted();
 		h.notices.recordResponse("waiting for the subagent");
-		void h.notices.submit(unread(1));
+		void h.notices.submit(match(1));
 		h.notices.agentStopped("awaiting");
 		assert.equal(h.inputs.length, 0, "no decision while awaiting background work");
 		assert.equal(h.sent.length, 1);
 	});
 
-	it("a done verdict reclaims returned terminals, then only a terminal problem wakes the agent until its next run", async () => {
-		const h = harness();
-		h.tracked.add("bg_1").add("bg_2").add("bg_3");
-		h.returned.add("bg_1");
+	it("a done verdict drops a closed terminal's notice, keeps an open terminal's, then only a terminal problem wakes the agent until its next run", async () => {
+		const h = harness(DEFAULT_STOP_CONFIG, (id) => id !== terminalId(1));
 		h.notices.agentStarted();
 		h.notices.recordResponse("All done and pushed.");
-		const dropped = h.notices.submit(unread(1));
+		const dropped = h.notices.submit(match(1));
 		const quiet = h.notices.submit(match(2));
 		h.notices.agentStopped("final");
 		assert.equal(h.sent.length, 0, "nothing is sent before the decision");
@@ -132,7 +115,7 @@ describe("notice delivery around runs", () => {
 		h.resolveDetect({ kind: "done", detector: "judge" });
 		assert.equal(await dropped, "dropped" satisfies NoticeOutcome);
 		assert.equal(await quiet, "withheld", "a running terminal's notice does not wake finished work");
-		assert.equal(h.collects, 1);
+		assert.ok(h.opened.includes(terminalId(1)) && h.opened.includes(terminalId(2)), "the decision asks the gate which terminals are open");
 		assert.equal(h.sent.length, 0);
 		const wake = h.notices.submit(exitWake(2));
 		h.notices.flush();
@@ -147,17 +130,14 @@ describe("notice delivery around runs", () => {
 			["monitor_match", "abnormal_return"],
 		);
 		assert.equal(h.inputs.length, 1);
-		assert.equal(h.collects, 1);
 		h.notices.agentStarted();
 		const after = h.notices.submit(exitWake(2));
 		h.notices.agentStopped("final");
 		assert.equal(await after, "delivered");
 	});
 
-	it("a done verdict keeps the terminal problem that prompted it, though its terminal was collected", async () => {
-		const h = harness();
-		h.tracked.add("bg_1");
-		h.returned.add("bg_1");
+	it("a done verdict keeps the terminal problem that prompted it, though its terminal is closed", async () => {
+		const h = harness(DEFAULT_STOP_CONFIG, () => false);
 		h.notices.agentStarted();
 		h.notices.recordResponse("All done.");
 		h.notices.agentStopped("final");
@@ -165,39 +145,34 @@ describe("notice delivery around runs", () => {
 		h.notices.flush();
 		h.resolveDetect({ kind: "done", detector: "judge" });
 		assert.equal(await problem, "delivered");
-		assert.equal(h.collects, 1);
 		assert.deepEqual(
 			firstMessage(h.sent).details.notices.map((n) => n.kind),
 			["abnormal_return"],
 		);
 	});
 
-	it("not_done and undecided deliver everything without reclaiming", async () => {
+	it("not_done and undecided deliver everything", async () => {
 		for (const verdict of [
 			{ kind: "not_done", detector: "llm" },
 			{ kind: "undecided", cause: "failed", reason: { kind: "external_error", detail: "x" } },
 		] as const) {
-			const h = harness();
-			h.tracked.add("bg_1");
-			h.returned.add("bg_1");
+			const h = harness(DEFAULT_STOP_CONFIG, () => false);
 			h.notices.agentStarted();
 			h.notices.recordResponse("next I will run the tests");
-			const delivered = h.notices.submit(unread(1));
+			const delivered = h.notices.submit(match(1));
 			h.notices.agentStopped("final");
 			h.resolveDetect(verdict);
 			assert.equal(await delivered, "delivered");
-			assert.equal(h.collects, 0);
+			assert.equal(h.opened.length, 0);
 			assert.equal(h.sent.length, 1);
 		}
 	});
 
 	it("a run starting during the decision discards its verdict and takes the notices", async () => {
-		const h = harness();
-		h.tracked.add("bg_1");
-		h.returned.add("bg_1");
+		const h = harness(DEFAULT_STOP_CONFIG, () => false);
 		h.notices.agentStarted();
 		h.notices.recordResponse("Done.");
-		const delivered = h.notices.submit(unread(1));
+		const delivered = h.notices.submit(match(1));
 		h.notices.agentStopped("final");
 		h.notices.agentStarted();
 		h.resolveDetect({ kind: "done", detector: "judge" });
@@ -205,17 +180,18 @@ describe("notice delivery around runs", () => {
 		h.notices.flush();
 		assert.equal(await delivered, "delivered");
 		assert.equal(h.inputs.length, 1);
-		assert.equal(h.collects, 0, "the discarded done verdict reclaimed nothing");
+		assert.equal(h.opened.length, 0, "the discarded done verdict dropped nothing");
 	});
 
 	it("stop: off drops lifecycle notices only and decides nothing", async () => {
 		const h = harness({ ...DEFAULT_STOP_CONFIG, mode: "off" });
 		h.notices.agentStarted();
 		h.notices.recordResponse("Done.");
-		const lifecycle = h.notices.submit(unread(1));
-		void h.notices.submit(match(2));
+		const lifecycle = h.notices.submit(abnormal(1));
+		const quiet = h.notices.submit(match(2));
 		h.notices.agentStopped("final");
 		assert.equal(await lifecycle, "dropped");
+		assert.equal(await quiet, "delivered");
 		assert.equal(h.inputs.length, 0);
 		assert.deepEqual(
 			firstMessage(h.sent).details.notices.map((n) => n.kind),
@@ -228,30 +204,6 @@ describe("notice delivery around runs", () => {
 		void h.notices.submit(match(1));
 		h.notices.flush();
 		assert.match(firstMessage(h.sent).content, /^1 for 1: Handle it with tools where it bears on your work/);
-	});
-
-	it("a finished (adopted) agent is woken only by a terminal problem, which carries the rest of the batch", async () => {
-		const sent: NoticeMessage[] = [];
-		const notices = new NoticeDispatcher({
-			send: (message) => {
-				sent.push(message);
-			},
-			finished: () => true,
-			setTimeoutFn: () => 1,
-			clearTimeoutFn: () => {},
-		});
-		const quiet = [notices.submit(unread(1)), notices.submit(match(2)), notices.submit(exitWake(3))];
-		notices.flush();
-		assert.deepEqual(await Promise.all(quiet), ["withheld", "withheld", "withheld"] satisfies NoticeOutcome[]);
-		assert.equal(sent.length, 0, "no turn without a terminal problem");
-		const reminder = notices.submit(unread(4));
-		const problem = notices.submit(abnormal(5));
-		notices.flush();
-		assert.deepEqual([await reminder, await problem], ["delivered", "delivered"]);
-		assert.deepEqual(
-			firstMessage(sent).details.notices.map((n) => n.kind),
-			["unread", "abnormal_return"],
-		);
 	});
 });
 
@@ -319,7 +271,7 @@ describe("protocol notices around runs", () => {
 		const h = harness({ ...DEFAULT_STOP_CONFIG, mode: "off" });
 		h.notices.agentStarted();
 		h.notices.recordResponse("Done.");
-		const lifecycle = h.notices.submit(unread(1));
+		const lifecycle = h.notices.submit(abnormal(1));
 		const status = h.notices.submit(programStatus(2, "done"));
 		const toast = h.notices.submit(terminalNotification(3));
 		h.notices.agentStopped("final");
@@ -334,7 +286,6 @@ describe("protocol notices around runs", () => {
 
 	it("after a done verdict only a program error wakes the agent, and it carries the rest of the batch", async () => {
 		const h = harness();
-		h.tracked.add("bg_1").add("bg_2").add("bg_3").add("bg_4");
 		h.notices.agentStarted();
 		h.notices.recordResponse("All done and pushed.");
 		const blocked = h.notices.submit(programStatus(2, "blocked"));
@@ -355,36 +306,5 @@ describe("protocol notices around runs", () => {
 			firstMessage(h.sent).details.notices.map((n) => n.kind),
 			["terminal_notification", "program_status"],
 		);
-	});
-
-	it("a finished (adopted) agent is woken by a program error and not by program done or a terminal notification", async () => {
-		const sent: NoticeMessage[] = [];
-		const notices = new NoticeDispatcher({
-			send: (message) => {
-				sent.push(message);
-			},
-			finished: () => true,
-			setTimeoutFn: () => 1,
-			clearTimeoutFn: () => {},
-		});
-		const quiet = [
-			notices.submit(programStatus(1, "done")),
-			notices.submit(terminalNotification(2)),
-			notices.submit(programStatus(3, "blocked")),
-		];
-		notices.flush();
-		assert.deepEqual(await Promise.all(quiet), ["withheld", "withheld", "withheld"] satisfies NoticeOutcome[]);
-		assert.equal(sent.length, 0);
-		const toast = notices.submit(terminalNotification(4));
-		const problem = notices.submit(programStatus(5, "error"));
-		notices.flush();
-		assert.deepEqual([await toast, await problem], ["delivered", "delivered"]);
-		assert.deepEqual(
-			firstMessage(sent).details.notices.map((n) => n.kind),
-			["terminal_notification", "program_status"],
-		);
-		const body = firstMessage(sent).details.notices[1]?.body;
-		assert.ok(body?.kind === "program_status");
-		assert.equal(body.state, "error");
 	});
 });

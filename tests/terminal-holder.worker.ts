@@ -11,7 +11,7 @@ self.onmessage = async (event: MessageEvent<HolderRequest>) => {
 	const request = event.data;
 	switch (request.kind) {
 		case "open": {
-			const session = ExecSession.spawn("holder", {
+			const session = ExecSession.spawn({
 				command: ["/bin/sh", "-c", "printf 'held elsewhere'; sleep 600"],
 				shell: "/bin/sh",
 				displayCommand: "holder",
@@ -27,7 +27,7 @@ self.onmessage = async (event: MessageEvent<HolderRequest>) => {
 			return;
 		}
 		case "close":
-			held?.terminate();
+			held?.kill();
 			await held?.release();
 			self.postMessage("closed");
 			return;

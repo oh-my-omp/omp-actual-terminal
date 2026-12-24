@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
 import { TOPIC_INDEX_HEADER } from "../src/tool-docs.ts";
 import { createHarness } from "./harness.ts";
 
@@ -88,16 +89,19 @@ test("every tool's description indexes exactly its topics, and packaged topics s
 	assert.ok(terminal);
 	assert.ok(lifecycle);
 	assert.match(terminal, /screen_changed:false/);
-	assert.match(lifecycle, /notices name a terminal by `job_id` and `title`/);
+	assert.match(lifecycle, /Notices name a terminal by `job_id`/);
+	for (const code of ["unknown_terminal", "terminal_closed", "not_terminal_owner"]) assert.ok(lifecycle.includes(`\`${code}\``), code);
 });
 
-test("no tool description, field or topic names a tool the plugin no longer registers", async () => {
+test("no tool description, field or topic names a tool or an id the plugin does not have", async () => {
 	const tools = await registeredTools();
 	for (const { definition: tool } of tools.values()) {
-		const text = `${tool.description}\n${JSON.stringify(tool.parameters)}`;
-		assert.doesNotMatch(text, /exec_command|xd:\/\//, tool.name);
+		const schema = JSON.stringify(toolWireSchema({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+		assert.match(schema, /"properties":/, tool.name);
+		const text = `${tool.description}\n${schema}`;
+		assert.doesNotMatch(text, /exec_command|xd:\/\/|terminal_id/, tool.name);
 	}
 	for (const file of readdirSync(new URL("../src/topics/", import.meta.url))) {
-		assert.doesNotMatch(readFileSync(new URL(`../src/topics/${file}`, import.meta.url), "utf8"), /exec_command/, file);
+		assert.doesNotMatch(readFileSync(new URL(`../src/topics/${file}`, import.meta.url), "utf8"), /exec_command|terminal_id/, file);
 	}
 });

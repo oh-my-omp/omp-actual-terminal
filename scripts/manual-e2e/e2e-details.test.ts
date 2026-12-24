@@ -36,7 +36,7 @@ describe("terminal result details", () => {
 		assert.ok(elapsed < 2000, `should have returned near abort time; elapsed=${elapsed}ms`);
 		assert.ok(typeof details.job_id === "string");
 		const list = await h.call("list_sessions", {});
-		assert.ok(list.details.sessions.some((s) => s.job_id === details.job_id && s.running));
+		assert.ok(list.details.sessions.some((s) => s.job_id === details.job_id));
 		await h.call("kill_session", { job_id: details.job_id });
 	});
 
@@ -60,7 +60,7 @@ describe("terminal result details", () => {
 	it("list_sessions entries include log_path", async () => {
 		const sleeper = await startSleeper();
 		const { details } = await h.call("list_sessions", {});
-		assert.equal(details.running_count, 1);
+		assert.equal(details.sessions.length, 1);
 		const entry = details.sessions.find((s) => s.job_id === sleeper.job_id);
 		assert.ok(entry);
 		assert.equal(entry.log_path, sleeper.log_path);
@@ -71,7 +71,7 @@ describe("terminal result details", () => {
 	it("kill_session details include log_path", async () => {
 		const sleeper = await startSleeper();
 		const { details } = await h.call("kill_session", { job_id: sleeper.job_id });
-		assert.ok(details.found);
+		assert.equal(details.killed, true);
 		assert.equal(details.log_path, sleeper.log_path);
 	});
 });

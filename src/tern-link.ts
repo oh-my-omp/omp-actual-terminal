@@ -18,8 +18,7 @@ export type RunnerReport =
 	| { readonly kind: "failed"; readonly message: string }
 	| ({ readonly kind: "resized" } & PanelSize)
 	| { readonly kind: "panel_closed" }
-	| { readonly kind: "process_exit"; readonly exit: ProcessExit }
-	| { readonly kind: "terminal_closed" };
+	| { readonly kind: "ended"; readonly exit: ProcessExit };
 
 const BYTES = 0;
 const MESSAGE = 1;
