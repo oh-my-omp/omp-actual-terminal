@@ -37,7 +37,6 @@ export type UrlDirectory =
 	| { readonly kind: "unavailable"; readonly reason: string };
 
 export interface TerminalHost extends SessionRegistry {
-	/** Settings of a session the registry does not resolve. */
 	readonly settings: Settings;
 	/** Whether `launch.enabled` gives bash its named services (`name`, `ready`). */
 	readonly servicesEnabled: (settings: Settings) => boolean;

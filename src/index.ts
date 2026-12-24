@@ -383,7 +383,6 @@ interface CallingSession {
 	readonly sessionFile: string | undefined;
 	readonly settings: Settings;
 	readonly localProtocolOptions: ExtensionContext["localProtocolOptions"];
-	/** The session's skills; undefined when the registry does not resolve the session, and omp then mounts the process's. */
 	readonly skills: readonly Skill[] | undefined;
 	readonly attachments: readonly ImageAttachmentEntry[];
 	readonly bash: SessionBash;
