@@ -1,6 +1,6 @@
 import { spawn as cpSpawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
-import { resolve as resolvePath } from "node:path";
+import { resolve as resolvePath, win32 } from "node:path";
 
 import { findOnPath, IS_WINDOWS, isFile, resolveBinary } from "./shell.ts";
 
@@ -208,6 +208,18 @@ function assertSpawnable(opts: SpawnOptions): void {
 export function spawnChild(opts: SpawnOptions): SpawnedChild {
 	assertSpawnable(opts);
 	return spawnBunPty(requireBunRuntime(), opts);
+}
+
+export function endsWithStartupTitle(chunk: Uint8Array, program: string): boolean {
+	const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+	const start = bytes.lastIndexOf("\x1b]0;");
+	const end = start < 0 ? -1 : bytes.indexOf(7, start);
+	if (end < 0) return false;
+	const title = bytes.toString("utf8", start + 4, end);
+	const name = (path: string): string => win32.basename(path.toLowerCase(), ".exe");
+	const path = /(?:[A-Za-z]:|\\)\\[^:]*$/.exec(title)?.[0];
+	if (path !== undefined) return name(path) === name(program);
+	return name(program) === "powershell" && title.endsWith("Windows PowerShell");
 }
 
 export type ProcessExit = {

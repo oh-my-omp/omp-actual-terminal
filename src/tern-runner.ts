@@ -1,5 +1,6 @@
 import { createConnection } from "node:net";
-import { type SpawnedChild, spawnChild } from "./pty.ts";
+import { endsWithStartupTitle, type SpawnedChild, spawnChild } from "./pty.ts";
+import { IS_WINDOWS } from "./shell.ts";
 import { type PanelSize, type PanelStart, readFrames, sendBytes, sendMessage } from "./tern-link.ts";
 
 const KILL_GRACE_MS = 500;
@@ -35,7 +36,8 @@ function panelClosed(): void {
 }
 
 function start({ command, cwd, env, title }: PanelStart): void {
-	process.stdout.write(`\x1b]0;${title}\x07`);
+	const showTitle = (): boolean => process.stdout.write(`\x1b]0;${title}\x07`);
+	showTitle();
 	const size = panelSize();
 	let spawned: SpawnedChild;
 	try {
@@ -49,6 +51,7 @@ function start({ command, cwd, env, title }: PanelStart): void {
 	sendMessage(link, { kind: "started", pid: spawned.pid ?? 0, ...size });
 	spawned.onData((chunk) => {
 		process.stdout.write(chunk);
+		if (IS_WINDOWS && endsWithStartupTitle(chunk, command[0] ?? "")) showTitle();
 		sendBytes(link, chunk);
 	});
 	spawned.onProcessExit((exit) => sendMessage(link, { kind: "process_exit", exit }));
