@@ -1,5 +1,6 @@
 import type * as InternalUrls from "@oh-my-pi/pi-coding-agent/internal-urls";
 import type { ResolveContext, WriteContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
+import { pageLines } from "./line-page.ts";
 import { registerInternalScheme } from "./omomp-shared/internal-url.ts";
 import { oneLine, sanitizeOutputText } from "./output-safety.ts";
 import { writeTerminalImage } from "./terminal-image.ts";
@@ -99,22 +100,22 @@ async function listing(place: RecordPlace): Promise<string> {
 	return rows.length === 0 ? `${header}\n  (no terminals)` : `${header}\n${rows.map((row) => row.text).join("\n")}`;
 }
 
-function readingNotes({ kind, record }: TerminalReading): string[] {
-	const notes = [
+function readingNote({ kind, record }: TerminalReading): string {
+	const lines = [
 		`terminal ${record.id} of agent ${record.agentId} [${stateText(record, kind === "open")}]`,
 		`command: ${shown(record.command, 1000)}`,
 		`cwd: ${shown(record.cwd, 1000)}`,
 		`started: ${new Date(record.startedAt).toISOString()}`,
 	];
-	if (record.state.kind === "closed") notes.push(`ended: ${new Date(record.state.ending.endedAt).toISOString()}`);
-	return notes;
+	if (record.state.kind === "closed") lines.push(`ended: ${new Date(record.state.ending.endedAt).toISOString()}`);
+	return lines.join("\n");
 }
 
-function operationsOf(place: RecordPlace, id: string): TerminalOperations {
-	const operations = readRecord(place, id) === undefined ? undefined : openTerminal(id)?.operations;
-	if (operations !== undefined) return operations;
-	if (readRecord(place, id) === undefined)
+async function operationsOf(place: RecordPlace, id: string): Promise<TerminalOperations> {
+	if ((await readRecord(place, id)) === undefined)
 		throw new TerminalResourceError("unknown_terminal", `This conversation has no terminal ${id}; read term:// lists its terminals.`);
+	const operations = openTerminal(id)?.operations;
+	if (operations !== undefined) return operations;
 	throw new TerminalResourceError("terminal_closed", `Terminal ${id} takes no more input; read term://${id} for its record.`);
 }
 
@@ -143,7 +144,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 			return [
 				"term:// — PTY terminals of this conversation, readable after they close and after omp restarts",
 				"  read term://                                      list every agent's terminals, open and closed",
-				"  read term://<terminal_id>                         retained history (normal screen) or active screen (alternate screen)",
+				"  read term://<terminal_id>                         retained history (normal screen) or active screen (alternate screen), then its command, directory, times and ending",
 				"  read term://<terminal_id>/screen                  visible screen text",
 				"  read term://<terminal_id>/page/<n>                paged lines (1-based, or negative from end such as -1)",
 				"  read term://<terminal_id>/screen.png              styled terminal screenshot",
@@ -168,14 +169,13 @@ export async function initializeTerminalUrls(): Promise<void> {
 			}
 			const target = parseTerminalTarget(path);
 			const reading = await readTerminal(place, host);
-			const text = reading.kind === "cut_off" ? reading.log : terminalText(reading.projection, target);
-			return {
-				url: url.href,
-				content: sanitizeOutputText(text),
-				contentType: "text/plain",
-				immutable: false,
-				notes: readingNotes(reading),
-			};
+			const text = sanitizeOutputText(reading.kind === "cut_off" ? reading.log : terminalText(reading.projection, target));
+			const note = readingNote(reading);
+			const resource = { url: url.href, contentType: "text/plain", immutable: false };
+			const request = context?.linePage;
+			if (request === undefined) return { ...resource, content: `${text}\n${note}` };
+			const page = pageLines(url.href, text.split("\n"), request);
+			return { ...resource, content: page.content, notes: [note, ...page.notes], linePage: { totalLines: page.totalLines } };
 		},
 		async locate(url, context) {
 			const host = url.rawHost || url.hostname;
@@ -198,7 +198,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 					"term:// is read-only; write to term://<terminal_id>, term://<terminal_id>/kill, term://<terminal_id>/on_exit, or term://<terminal_id>/monitor.",
 				);
 			}
-			const operations = operationsOf(callerRecords(context), host);
+			const operations = await operationsOf(callerRecords(context), host);
 			const toolCallId = context?.toolCall?.id;
 			switch (path) {
 				case "":

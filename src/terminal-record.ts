@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { decodeProjection, encodeProjection, type TerminalProjection } from "./terminal-screen.ts";
+import { answerThreads, askThreads } from "./thread-exchange.ts";
 
 const RECORDS_DIR = "terminal.d";
 const TERMINAL_ID = /^[0-9a-f]{16}$/;
@@ -38,20 +40,65 @@ export interface TerminalRecord {
 
 export type RecordPlace = { readonly kind: "directory"; readonly dir: string } | { readonly kind: "memory"; readonly conversation: string };
 
-interface HeldRecord {
+export interface HeldRecord {
 	readonly record: TerminalRecord;
-	readonly screen: TerminalProjection | undefined;
+	readonly screen: string | undefined;
 }
 
 const heldSymbol = Symbol.for("omp-actual-terminal.sessionless-records");
-const threadGlobal = globalThis as typeof globalThis & { [heldSymbol]?: Map<string, Map<string, HeldRecord>> };
-threadGlobal[heldSymbol] ??= new Map();
-const heldRecords: Map<string, Map<string, HeldRecord>> = threadGlobal[heldSymbol];
+const processGlobal = globalThis as typeof globalThis & { [heldSymbol]?: Map<string, Map<string, HeldRecord>> };
+processGlobal[heldSymbol] ??= new Map();
+const heldRecords: Map<string, Map<string, HeldRecord>> = processGlobal[heldSymbol];
 
-function holdRecord(conversation: string, held: HeldRecord): void {
+function putHeld(conversation: string, held: HeldRecord): void {
 	const records = heldRecords.get(conversation) ?? new Map<string, HeldRecord>();
 	records.set(held.record.id, held);
 	heldRecords.set(conversation, records);
+}
+
+function heldRecord(conversation: string, id: string): HeldRecord | undefined {
+	return heldRecords.get(conversation)?.get(id);
+}
+
+function heldRecordsOf(conversation: string): readonly TerminalRecord[] {
+	return [...(heldRecords.get(conversation)?.values() ?? [])].map(({ record }) => record);
+}
+
+if (isMainThread) {
+	answerThreads("records", (question) => {
+		switch (question.kind) {
+			case "hold":
+				putHeld(question.conversation, question.held);
+				return { kind: "hold" };
+			case "record":
+				return { kind: "record", held: heldRecord(question.conversation, question.id) };
+			case "records":
+				return { kind: "records", records: heldRecordsOf(question.conversation) };
+			case "presence":
+			case "screen":
+				return undefined;
+		}
+	});
+}
+
+async function holdRecord(conversation: string, held: HeldRecord): Promise<void> {
+	if (isMainThread) {
+		putHeld(conversation, held);
+		return;
+	}
+	if ((await askThreads({ kind: "hold", conversation, held })) === undefined) throw new Error("omp's main thread did not keep the record");
+}
+
+async function findHeld(conversation: string, id: string): Promise<HeldRecord | undefined> {
+	if (isMainThread) return heldRecord(conversation, id);
+	const answer = await askThreads({ kind: "record", conversation, id });
+	return answer?.kind === "record" ? answer.held : undefined;
+}
+
+async function listHeld(conversation: string): Promise<readonly TerminalRecord[]> {
+	if (isMainThread) return heldRecordsOf(conversation);
+	const answer = await askThreads({ kind: "records", conversation });
+	return answer?.kind === "records" ? answer.records : [];
 }
 
 export function recordPlace(artifactsDir: string | null, conversation: string): RecordPlace {
@@ -82,13 +129,13 @@ export function prepareRecords(place: RecordPlace): void {
 	if (place.kind === "directory") mkdirSync(place.dir, { recursive: true, mode: 0o700 });
 }
 
-export function openRecord(place: RecordPlace, record: TerminalRecord): void {
+export async function openRecord(place: RecordPlace, record: TerminalRecord): Promise<void> {
 	switch (place.kind) {
 		case "directory":
 			writeFileSync(metaPath(place.dir, record.id), JSON.stringify(record), { mode: 0o600, flag: "wx" });
 			return;
 		case "memory":
-			holdRecord(place.conversation, { record, screen: undefined });
+			await holdRecord(place.conversation, { record, screen: undefined });
 			return;
 	}
 }
@@ -106,13 +153,14 @@ export async function closeRecord(
 	projection: TerminalProjection | undefined,
 ): Promise<void> {
 	const closed: TerminalRecord = { ...record, state: { kind: "closed", ending } };
+	const screen = projection === undefined ? undefined : encodeProjection(projection);
 	switch (place.kind) {
 		case "directory":
-			if (projection !== undefined) await replaceFile(screenPath(place.dir, record.id), encodeProjection(projection));
+			if (screen !== undefined) await replaceFile(screenPath(place.dir, record.id), screen);
 			await replaceFile(metaPath(place.dir, record.id), JSON.stringify(closed));
 			return;
 		case "memory":
-			holdRecord(place.conversation, { record: closed, screen: projection });
+			await holdRecord(place.conversation, { record: closed, screen });
 			return;
 	}
 }
@@ -180,15 +228,15 @@ export function parseRecord(text: string): TerminalRecord | undefined {
 	return { id, agentId, title, command, cwd, shell, ompPid, startedAt, state };
 }
 
-export function readRecord(place: RecordPlace, id: string): TerminalRecord | undefined {
+export async function readRecord(place: RecordPlace, id: string): Promise<TerminalRecord | undefined> {
 	if (!isTerminalId(id)) return undefined;
-	if (place.kind === "memory") return heldRecords.get(place.conversation)?.get(id)?.record;
+	if (place.kind === "memory") return (await findHeld(place.conversation, id))?.record;
 	const path = metaPath(place.dir, id);
-	return existsSync(path) ? parseRecord(readFileSync(path, "utf8")) : undefined;
+	return existsSync(path) ? parseRecord(await readFile(path, "utf8")) : undefined;
 }
 
 export async function listRecords(place: RecordPlace): Promise<readonly TerminalRecord[]> {
-	if (place.kind === "memory") return [...(heldRecords.get(place.conversation)?.values() ?? [])].map(({ record }) => record);
+	if (place.kind === "memory") return listHeld(place.conversation);
 	const { dir } = place;
 	if (!existsSync(dir)) return [];
 	const ids = (await readdir(dir)).flatMap((name) => (/^[0-9a-f]{16}\.json$/.test(name) ? [name.slice(0, 16)] : []));
@@ -197,7 +245,10 @@ export async function listRecords(place: RecordPlace): Promise<readonly Terminal
 }
 
 export async function readFinalScreen(place: RecordPlace, id: string): Promise<TerminalProjection | undefined> {
-	if (place.kind === "memory") return heldRecords.get(place.conversation)?.get(id)?.screen;
+	if (place.kind === "memory") {
+		const screen = (await findHeld(place.conversation, id))?.screen;
+		return screen === undefined ? undefined : decodeProjection(screen);
+	}
 	const path = screenPath(place.dir, id);
 	return existsSync(path) ? decodeProjection(await readFile(path, "utf8")) : undefined;
 }

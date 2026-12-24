@@ -502,9 +502,14 @@ record.
 The address is the same for every agent of the conversation, a parent and its
 subagents alike. An open terminal reads as its current screen. When it closes,
 its physical rows, active styled cells, geometry, cursor, appearance and
-ending are saved before the process and the emulator are released, also when
-omp quits with the terminal still running. If omp is killed before it can
-save them, the address reads the terminal's log instead.
+ending are saved before the process and the emulator are released. When omp
+quits with the terminal still running, the saved screen is the one it showed
+before omp ended its process. If omp is killed before it can save them, the
+address reads the terminal's log instead and says that no ending was
+recorded.
+
+After the rows, every read of one terminal names its agent, its state or
+ending, its command, its working directory and when it started and ended.
 
 Records live in `terminal.d/` of the conversation's artifacts directory, so
 they are kept, copied by `/fork`, moved and deleted with the conversation. A

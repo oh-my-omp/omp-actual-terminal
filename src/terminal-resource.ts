@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
-
 import { type RecordPlace, readFinalScreen, readLogText, readRecord, type TerminalRecord } from "./terminal-record.ts";
 import { decodeProjection, encodeProjection, type TerminalProjection } from "./terminal-screen.ts";
+import { answerThreads, askThreads } from "./thread-exchange.ts";
 
 export interface TerminalOperations {
 	writeStdin(content: string, toolCallId?: string, signal?: AbortSignal): Promise<{ text: string; isError: boolean }>;
@@ -12,82 +11,45 @@ export interface TerminalOperations {
 
 export interface OpenTerminal {
 	readonly id: string;
-	readonly agentId: string;
 	readonly project: () => TerminalProjection;
 	readonly onRead: () => void;
 	operations: TerminalOperations | undefined;
 }
 
-type Question = "presence" | "screen";
-type ThreadMessage =
-	| { readonly kind: "ask"; readonly request: string; readonly id: string; readonly question: Question }
-	| { readonly kind: "answer"; readonly request: string; readonly screen: string | undefined };
-
-interface OpenTerminals {
-	readonly terminals: Map<string, OpenTerminal>;
-	readonly channel: BroadcastChannel;
-	readonly waiting: Map<string, (screen: string | undefined) => void>;
-}
-
-const ANSWER_MS = 1_000;
 const openSymbol = Symbol.for("omp-actual-terminal.open-terminals");
-const threadGlobal = globalThis as typeof globalThis & { [openSymbol]?: OpenTerminals };
-
-function connect(): OpenTerminals {
-	const terminals = new Map<string, OpenTerminal>();
-	const waiting = new Map<string, (screen: string | undefined) => void>();
-	const channel = new BroadcastChannel("omp-actual-terminal.open-terminals");
-	const post = (message: ThreadMessage): void => channel.postMessage(message);
-	channel.onmessage = (event) => {
-		const data: ThreadMessage = event.data;
-		switch (data.kind) {
-			case "ask": {
-				const terminal = terminals.get(data.id);
-				if (terminal === undefined) return;
-				const screen = data.question === "screen" ? encodeProjection(terminal.project()) : undefined;
-				post({ kind: "answer", request: data.request, screen });
-				if (data.question === "screen") terminal.onRead();
-				return;
-			}
-			case "answer":
-				waiting.get(data.request)?.(data.screen);
-				return;
-		}
-	};
-	channel.unref();
-	return { terminals, channel, waiting };
-}
-
-threadGlobal[openSymbol] ??= connect();
-const open: OpenTerminals = threadGlobal[openSymbol];
+const threadGlobal = globalThis as typeof globalThis & { [openSymbol]?: Map<string, OpenTerminal> };
+threadGlobal[openSymbol] ??= new Map();
+const openTerminals: Map<string, OpenTerminal> = threadGlobal[openSymbol];
 
 export function holdOpen(terminal: OpenTerminal): void {
-	open.terminals.set(terminal.id, terminal);
+	openTerminals.set(terminal.id, terminal);
 }
 
 export function dropOpen(id: string): void {
-	open.terminals.delete(id);
+	openTerminals.delete(id);
 }
 
 export function openTerminal(id: string): OpenTerminal | undefined {
-	return open.terminals.get(id);
+	return openTerminals.get(id);
 }
 
-type Answer = { readonly kind: "held"; readonly screen: string | undefined } | { readonly kind: "nobody" };
-
-async function askHolder(id: string, question: Question): Promise<Answer> {
-	const request = randomUUID();
-	const answered = Promise.withResolvers<Answer>();
-	const timer = setTimeout(() => answered.resolve({ kind: "nobody" }), ANSWER_MS);
-	open.waiting.set(request, (screen) => answered.resolve({ kind: "held", screen }));
-	open.channel.postMessage({ kind: "ask", request, id, question } satisfies ThreadMessage);
-	try {
-		return await answered.promise;
-	} finally {
-		clearTimeout(timer);
-		open.waiting.delete(request);
+answerThreads("open-terminals", (question) => {
+	switch (question.kind) {
+		case "presence":
+			return openTerminals.has(question.id) ? { kind: "presence" } : undefined;
+		case "screen": {
+			const terminal = openTerminals.get(question.id);
+			if (terminal === undefined) return undefined;
+			const screen = encodeProjection(terminal.project());
+			terminal.onRead();
+			return { kind: "screen", screen };
+		}
+		case "hold":
+		case "record":
+		case "records":
+			return undefined;
 	}
-}
+});
 
 export class TerminalResourceError extends Error {
 	constructor(
@@ -109,7 +71,7 @@ function unknownTerminal(id: string): TerminalResourceError {
 }
 
 export async function readTerminal(place: RecordPlace, id: string): Promise<TerminalReading> {
-	const record = readRecord(place, id);
+	const record = await readRecord(place, id);
 	if (record === undefined) throw unknownTerminal(id);
 	if (record.state.kind === "open") {
 		const held = openTerminal(id);
@@ -119,13 +81,12 @@ export async function readTerminal(place: RecordPlace, id: string): Promise<Term
 			return { kind: "open", record, projection };
 		}
 		if (record.ompPid === process.pid) {
-			const answer = await askHolder(id, "screen");
-			if (answer.kind === "held" && answer.screen !== undefined)
-				return { kind: "open", record, projection: decodeProjection(answer.screen) };
+			const answer = await askThreads({ kind: "screen", id });
+			if (answer?.kind === "screen") return { kind: "open", record, projection: decodeProjection(answer.screen) };
 		}
 	}
 	openTerminal(id)?.onRead();
-	const settled = readRecord(place, id) ?? record;
+	const settled = (await readRecord(place, id)) ?? record;
 	const projection = settled.state.kind === "closed" ? await readFinalScreen(place, id) : undefined;
 	if (projection !== undefined) return { kind: "closed", record: settled, projection };
 	return { kind: "cut_off", record: settled, log: (await readLogText(place, id)) ?? "" };
@@ -134,7 +95,7 @@ export async function readTerminal(place: RecordPlace, id: string): Promise<Term
 export async function isOpen(record: TerminalRecord): Promise<boolean> {
 	if (record.state.kind === "closed") return false;
 	if (openTerminal(record.id) !== undefined) return true;
-	return record.ompPid === process.pid && (await askHolder(record.id, "presence")).kind === "held";
+	return record.ompPid === process.pid && (await askThreads({ kind: "presence", id: record.id })) !== undefined;
 }
 
 export type TerminalReadTarget =

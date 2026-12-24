@@ -1,26 +1,35 @@
-import { newTerminalId, openRecord, prepareRecords, recordPlace } from "../src/terminal-record.ts";
-import { holdOpen } from "../src/terminal-resource.ts";
-import { TerminalScreen } from "../src/terminal-screen.ts";
+import { ExecSession } from "../src/session.ts";
+import { recordPlace } from "../src/terminal-record.ts";
+
+export type HolderRequest = { readonly kind: "open"; readonly artifactsDir: string | null } | { readonly kind: "close" };
 
 declare const self: Worker;
 
-self.onmessage = (event: MessageEvent<string>) => {
-	const place = recordPlace(event.data, "");
-	const id = newTerminalId();
-	const screen = new TerminalScreen(40, 5, () => {});
-	screen.write(new TextEncoder().encode("held elsewhere"));
-	prepareRecords(place);
-	openRecord(place, {
-		id,
-		agentId: "Kid",
-		title: "holder",
-		command: "holder",
-		cwd: "/",
-		shell: "bash",
-		ompPid: process.pid,
-		startedAt: Date.now(),
-		state: { kind: "open" },
-	});
-	holdOpen({ id, agentId: "Kid", project: () => screen.project(), onRead: () => {}, operations: undefined });
-	self.postMessage(`term://${id}`);
+let held: ExecSession | undefined;
+
+self.onmessage = async (event: MessageEvent<HolderRequest>) => {
+	const request = event.data;
+	switch (request.kind) {
+		case "open": {
+			const session = ExecSession.spawn("holder", {
+				command: ["/bin/sh", "-c", "printf 'held elsewhere'; sleep 600"],
+				shell: "/bin/sh",
+				displayCommand: "holder",
+				title: "holder",
+				cwd: "/",
+				env: process.env,
+				agentId: "Kid",
+				records: () => recordPlace(request.artifactsDir, ""),
+			});
+			held = session;
+			while (session.liveSnapshot()?.text.includes("held elsewhere") !== true) await Bun.sleep(20);
+			self.postMessage(session.terminalUrl);
+			return;
+		}
+		case "close":
+			held?.terminate();
+			await held?.release();
+			self.postMessage("closed");
+			return;
+	}
 };

@@ -61,7 +61,7 @@ describe("term:// registration", () => {
 		const id = newTerminalId();
 		const url = `term://${id}`;
 		const calls = [];
-		openRecord(recordPlace(null, ""), {
+		await openRecord(recordPlace(null, ""), {
 			id,
 			agentId: "Main",
 			title: "shell",
@@ -74,7 +74,6 @@ describe("term:// registration", () => {
 		});
 		holdOpen({
 			id,
-			agentId: "Main",
 			project: () => screen.project(),
 			onRead: () => {},
 			operations: {

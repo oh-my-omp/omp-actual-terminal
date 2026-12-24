@@ -219,11 +219,10 @@ export class ExecSession {
 			startedAt: self.startedAt,
 			state: { kind: "open" },
 		};
-		openRecord(self.records, record);
 		self.record = record;
+		void openRecord(self.records, record).catch((error) => self.recordFailure(`failed to write the terminal record: ${errorText(error)}`));
 		holdOpen({
 			id: self.terminalId,
-			agentId: self.agentId,
 			project: () => screen.project(),
 			onRead: () => {
 				for (const listener of self.readListeners) listener();
@@ -345,7 +344,9 @@ export class ExecSession {
 	}
 
 	noteEnd(cause: RecordCause): void {
-		if (this.endCause.kind === "exit" && !this.hasExited) this.endCause = cause;
+		if (this.endCause.kind !== "exit" || this.hasExited) return;
+		this.endCause = cause;
+		if (cause.kind === "conversation_ended") this.finalProjection = this.screen?.project();
 	}
 
 	operatedBy(operations: TerminalOperations): void {
@@ -361,11 +362,11 @@ export class ExecSession {
 	private async writeEnding(): Promise<void> {
 		const { record } = this;
 		if (record === undefined) return;
-		this.finalProjection = this.screen?.project();
+		this.finalProjection ??= this.screen?.project();
 		try {
-			if (readRecord(this.records, this.terminalId) === undefined) {
+			if ((await readRecord(this.records, this.terminalId)) === undefined) {
 				const moved = this.conversationRecords();
-				if (readRecord(moved, this.terminalId) !== undefined) this.records = moved;
+				if ((await readRecord(moved, this.terminalId)) !== undefined) this.records = moved;
 			}
 			await closeRecord(
 				this.records,
