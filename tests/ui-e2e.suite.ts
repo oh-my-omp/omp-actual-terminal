@@ -14,9 +14,6 @@ import {
 	type UiSurfaceTarget,
 } from "../src/omomp-shared/ui-e2e.ts";
 
-// One scripted model drives every scenario: a user prompt starts a fixed sequence of tool calls,
-// each picked by how many tool results the model has seen since that prompt.
-
 type WireMessage = { readonly role: string; readonly text: string };
 
 function partText(part: unknown): string {
@@ -34,15 +31,13 @@ function wireMessages(request: UiE2eRequest | undefined): readonly WireMessage[]
 	});
 }
 
-/** The tool results since the newest user prompt holding `prompt`; undefined when no prompt holds it. */
 function resultsSince(messages: readonly WireMessage[], prompt: string): readonly string[] | undefined {
 	const start = messages.findLastIndex((message) => message.role === "user" && message.text.includes(prompt));
 	if (start < 0) return undefined;
 	return messages.slice(start + 1).flatMap((message) => (message.role === "tool" ? [message.text] : []));
 }
 
-/** The job id the run's first terminal reported in its `bash` result. */
-function firstJobId(messages: readonly WireMessage[]): string {
+function firstTerminalId(messages: readonly WireMessage[]): string {
 	for (const message of messages) {
 		const id = message.role === "tool" ? /^job_id: (\S+)$/m.exec(message.text)?.[1] : undefined;
 		if (id !== undefined) return id;
@@ -54,7 +49,6 @@ function toolCall(name: string, args: Readonly<Record<string, unknown>>): UiE2eT
 	return { calls: [{ name, arguments: args }] };
 }
 
-// Every command prints text its own command line does not hold: finding that text proves the output rendered.
 const ECHO_TITLE = "Echo loop";
 const ECHO_COMMAND = `printf 'pty-%s\\n' ready; while read -r line; do echo "got:$line"; done`;
 const ECHO_READY = "pty-ready";
@@ -80,10 +74,14 @@ function reply(request: UiE2eRequest): UiE2eTurn {
 	if (notice !== undefined) {
 		switch (notice.length) {
 			case 0:
-				// Returns while the terminal still runs: its exit a second later is unobserved and wakes the agent.
-				return toolCall("bash", { command: "sleep 1; exit 3", pty: true, title: NOTICE_TITLE, yield_time_ms: 250, on_exit: "wake" });
+				return toolCall("bash", {
+					command: "sleep 1; exit 3",
+					pty: true,
+					title: NOTICE_TITLE,
+					yield_time_ms: 250,
+					on_exit: "wake",
+				});
 			case 1:
-				// Holds the run open past that exit, so the notices are sent mid-run instead of being judged at the stop.
 				return toolCall("bash", { command: "sleep 3" });
 			default:
 				return { text: NOTICE_REPLY };
@@ -91,12 +89,12 @@ function reply(request: UiE2eRequest): UiE2eTurn {
 	}
 	const drive = resultsSince(messages, DRIVE_PROMPT);
 	if (drive !== undefined) {
-		const jobId = firstJobId(messages);
+		const terminalId = firstTerminalId(messages);
 		switch (drive.length) {
 			case 0:
-				return toolCall("write_stdin", { job_id: jobId, chars: "ping\n", yield_time_ms: 1000 });
+				return toolCall("write_stdin", { job_id: terminalId, chars: "ping\n", yield_time_ms: 1000 });
 			case 1:
-				return toolCall("kill_session", { job_id: jobId });
+				return toolCall("kill_session", { job_id: terminalId });
 			case 2:
 				return toolCall("bash", { command: NATIVE_COMMAND });
 			case 3:
@@ -113,8 +111,8 @@ function reply(request: UiE2eRequest): UiE2eTurn {
 	return { text: "unscripted request" };
 }
 
-function runJobId(ctx: CommonVerifyContext): string {
-	return firstJobId(wireMessages(ctx.requests.at(-1)));
+function runTerminalId(ctx: CommonVerifyContext): string {
+	return firstTerminalId(wireMessages(ctx.requests.at(-1)));
 }
 
 const TOOL_RENDER: UiSurfaceTarget = { kind: "tool-render", file: "src/omp-presentation.ts" };
@@ -134,22 +132,18 @@ const ABNORMAL_REASON = "returned abnormally: exit_code=3";
 const WAKE_REASON = "on_exit wake";
 const WAKE_ROW = /exited \(exit_code=3\) after \d+s; on_exit wake$/;
 
-// ------------------------------------------------------------------ TUI
-
 function lastMatch(screen: TuiScreen, needle: string): TuiTextMatch {
 	const hit = screen.findText(needle).at(-1);
 	assert.ok(hit !== undefined, `the TUI shows no ${JSON.stringify(needle)}\n${screen.dumpAnnotated()}`);
 	return hit;
 }
 
-/** The first match of `needle` on `row` at or after `fromCol`. */
 function onRow(screen: TuiScreen, row: number, needle: string, fromCol = 0): TuiTextMatch {
 	const hit = screen.findText(needle).find((match) => match.row === row && match.col >= fromCol);
 	assert.ok(hit !== undefined, `row ${row} holds no ${JSON.stringify(needle)}\n${screen.dumpAnnotated()}`);
 	return hit;
 }
 
-/** The first match of `needle` in the `within` rows below `head`. */
 function below(screen: TuiScreen, head: TuiTextMatch, needle: string, within = 8): TuiTextMatch {
 	const hit = screen.findText(needle).find((match) => match.row > head.row && match.row <= head.row + within);
 	assert.ok(
@@ -159,7 +153,6 @@ function below(screen: TuiScreen, head: TuiTextMatch, needle: string, within = 8
 	return hit;
 }
 
-/** A card's head row: the tool label strong, then the summary in a style of its own. */
 function headRow(screen: TuiScreen, label: string, summary: string): TuiTextMatch {
 	const head = lastMatch(screen, `${label} ${summary}`);
 	const labelPart = onRow(screen, head.row, label, head.col);
@@ -176,13 +169,10 @@ function foreground(match: TuiTextMatch): string {
 	return tuiColorKey(match.dominantStyle.fg);
 }
 
-// ------------------------------------------------------------------ Tern
-
 async function textsOf(screen: TernScreen, selector: string): Promise<readonly string[]> {
 	return (await screen.tree(selector)).map((node) => node.text.replace(/\s+/g, " ").trim());
 }
 
-/** Polls the visible tree until a node under `selector` shows `needle`, and returns that node. */
 async function waitForNode(screen: TernScreen, selector: string, needle: string): Promise<TernTreeNode> {
 	const deadline = Date.now() + 10_000;
 	for (;;) {
@@ -204,6 +194,14 @@ async function waitForNone(screen: TernScreen, selector: string): Promise<void> 
 	}
 }
 
+async function waitForTextGone(screen: TernScreen, selector: string, needle: string): Promise<void> {
+	const deadline = Date.now() + 10_000;
+	while ((await screen.tree(selector)).some((node) => node.text.replace(/\s+/g, " ").includes(needle))) {
+		if (Date.now() > deadline) throw new Error(`Tern still shows ${JSON.stringify(needle)} in ${selector}`);
+		await Bun.sleep(150);
+	}
+}
+
 async function colorOf(screen: TernScreen, selector: string, needle: string): Promise<string> {
 	const match = await screen.findByText(selector, needle);
 	assert.ok(match !== undefined, `Tern shows no ${JSON.stringify(needle)} in ${selector}`);
@@ -211,7 +209,6 @@ async function colorOf(screen: TernScreen, selector: string, needle: string): Pr
 	return match.computed.color;
 }
 
-/** Opens each folded work row, so every tool's card is drawn in full. */
 async function unfoldWork(screen: TernScreen): Promise<void> {
 	for (let attempt = 0; attempt < 12; attempt++) {
 		if ((await screen.tree(".sf-work-line:not(.open)")).length === 0) return;
@@ -246,17 +243,17 @@ export default defineUiE2eSuite({
 			activationMarkers: [STARTED_REPLY, ECHO_READY, STDIN_ECHO, NATIVE_OUTPUT, EXIT_OUTPUT, DRIVEN_REPLY],
 			assertTui(ctx) {
 				const { screen } = ctx;
-				const jobId = runJobId(ctx);
+				const terminalId = runTerminalId(ctx);
 
 				const echo = headRow(screen, "Bash", ECHO_COMMAND);
 				below(screen, echo, ECHO_READY, 3);
-				const background = below(screen, echo, `background · job ${jobId}`);
+				const background = below(screen, echo, `background · terminal ${terminalId}`);
 
-				const write = headRow(screen, "Send input", `# stdin → ${jobId}: "ping\\n"`);
+				const write = headRow(screen, "Send input", `# stdin → ${terminalId}: "ping\\n"`);
 				below(screen, write, STDIN_ECHO, 5);
-				below(screen, write, `background · job ${jobId}`);
+				below(screen, write, `background · terminal ${terminalId}`);
 
-				const kill = headRow(screen, "Terminate session", `# kill ${jobId} (SIGTERM)`);
+				const kill = headRow(screen, "Terminate session", `# kill ${terminalId} (SIGTERM)`);
 				const killed = below(screen, kill, "killed");
 
 				const native = headRow(screen, "Bash", NATIVE_COMMAND);
@@ -286,7 +283,7 @@ export default defineUiE2eSuite({
 			},
 			async assertTern(ctx) {
 				const { screen } = ctx;
-				const jobId = runJobId(ctx);
+				const terminalId = runTerminalId(ctx);
 				await unfoldWork(screen);
 
 				const headlines = await textsOf(screen, ".sf-tool .sf-code");
@@ -297,17 +294,17 @@ export default defineUiE2eSuite({
 					`the plugin drew a bash call without pty: ${JSON.stringify(headlines)}`,
 				);
 				const muted = await textsOf(screen, ".sf-tool .sf-t-muted");
-				for (const text of [`# stdin → ${jobId}: "ping\\n"`, `# kill ${jobId} (SIGTERM)`, "killed"]) {
+				for (const text of [`# stdin → ${terminalId}: "ping\\n"`, `# kill ${terminalId} (SIGTERM)`, "killed"]) {
 					assert.ok(muted.includes(text), `no ${JSON.stringify(text)} in ${JSON.stringify(muted)}`);
 				}
 				const warnings = await textsOf(screen, ".sf-tool .sf-t-warning");
-				assert.deepEqual(warnings, [`background · job ${jobId}`, `background · job ${jobId}`]);
+				assert.deepEqual(warnings, [`background · terminal ${terminalId}`, `background · terminal ${terminalId}`]);
 				assert.deepEqual(await textsOf(screen, ".sf-tool .sf-t-error"), ["exit 5"]);
 				assert.ok((await screen.tree(".sf-tool .sf-ansi")).length >= 4, "a terminal card draws no output pane");
 				for (const output of [ECHO_READY, STDIN_ECHO, NATIVE_OUTPUT, EXIT_OUTPUT]) await screen.expectSurface(output);
 
 				const colors = [
-					await colorOf(screen, ".sf-tool .sf-t-warning", `background · job ${jobId}`),
+					await colorOf(screen, ".sf-tool .sf-t-warning", `background · terminal ${terminalId}`),
 					await colorOf(screen, ".sf-tool .sf-t-muted", "killed"),
 					await colorOf(screen, ".sf-tool .sf-t-error", "exit 5"),
 				];
@@ -339,14 +336,12 @@ export default defineUiE2eSuite({
 				{ kind: "type", text: "/terminals" },
 				{ kind: "key", combo: "Enter" },
 				{ kind: "expect-text", text: PICKER_TITLE },
-				{ kind: "expect-text", text: `${ECHO_TITLE}  running` },
+				{ kind: "expect-text", text: ECHO_TITLE },
 				{ kind: "key", combo: "Enter" },
 				{ kind: "expect-text", text: CONSOLE_FOOTER },
 				{ kind: "type", text: CONSOLE_TYPED },
 				{ kind: "key", combo: "Enter" },
 				{ kind: "expect-text", text: CONSOLE_ECHO },
-				// Esc leaves the Console with the terminal running; omp reads a lone ESC as the Escape key after a
-				// second under the kitty keyboard protocol, so nothing is typed before then.
 				{ kind: "key", combo: "Escape" },
 				{ kind: "wait", ms: 1500 },
 				{ kind: "type", text: "/terminals" },
@@ -358,14 +353,11 @@ export default defineUiE2eSuite({
 			activationMarkers: [NO_TERMINALS, UNKNOWN_TERMINAL, RUNNING_STATUS, CONSOLE_FOOTER, CONSOLE_ECHO],
 			assertTui(ctx) {
 				const { screen } = ctx;
-				const jobId = runJobId(ctx);
-				// The reopened Console: its head, the screen the terminal kept while it was left, and its footer.
-				const head = lastMatch(screen, `Console · ${jobId} ${ECHO_TITLE}  running`);
+				const terminalId = runTerminalId(ctx);
+				const head = lastMatch(screen, `Console · ${terminalId} ${ECHO_TITLE}`);
 				const label = onRow(screen, head.row, "Console · ");
 				const title = onRow(screen, head.row, ECHO_TITLE);
-				const state = onRow(screen, head.row, "running", title.endCol);
 				assert.notEqual(foreground(label), foreground(title), `the Console label looks like the title\n${screen.dumpAnnotated()}`);
-				assert.notEqual(foreground(state), foreground(title), `the running state looks like the title\n${screen.dumpAnnotated()}`);
 				const lines = screen.lines.slice(head.row + 1).map((line) => line.trim());
 				const footer = lines.findIndex((line) => line.startsWith(CONSOLE_FOOTER));
 				assert.ok(footer > 0, `the Console has no footer\n${screen.dumpAnnotated()}`);
@@ -392,7 +384,7 @@ export default defineUiE2eSuite({
 			activationMarkers: [STARTED_REPLY],
 			async assertTern(ctx) {
 				const { screen } = ctx;
-				const jobId = runJobId(ctx);
+				const terminalId = runTerminalId(ctx);
 				await waitForNode(screen, ".sf-seg-t", RUNNING_STATUS);
 
 				await submit(screen, "/terminals nope");
@@ -400,31 +392,27 @@ export default defineUiE2eSuite({
 
 				await submit(screen, "/terminals");
 				await waitForNode(screen, "*", PICKER_TITLE);
-				await waitForNode(screen, ".sf-item-label", `${jobId} ${ECHO_TITLE} running`);
+				await waitForNode(screen, ".sf-item-label", `${terminalId} ${ECHO_TITLE}`);
 				assert.equal((await screen.tree(".sf-item-label")).length, 1, "the picker lists terminals other than the one running");
 				await screen.key("Enter");
 
-				await waitForNode(screen, CONSOLE_COMMAND, `${jobId} ${ECHO_TITLE}`);
+				await waitForNode(screen, CONSOLE_COMMAND, `${terminalId} ${ECHO_TITLE}`);
 				assert.equal((await screen.tree(".sf-overlay.sz-lg.at-top")).length, 1, "the Console is not omp's card at the pane's top");
 				assert.equal((await screen.tree(`${CONSOLE_HEAD} .sf-button`)).length, 2, "the title line lacks Leave and End");
 
-				// Keys typed into the Console reach the terminal; Tern paints its screen as pixels, so the answer is read off the job line.
 				await submit(screen, CONSOLE_TYPED);
 				await waitForNode(screen, ".sf-row.sf-act", `${ECHO_TITLE}${CONSOLE_ECHO}`);
 
-				// Esc leaves the Console; the terminal keeps running.
 				await screen.key("Escape");
 				await waitForNone(screen, ".sf-ov-card");
 				await waitForNode(screen, ".sf-seg-t", RUNNING_STATUS);
 
-				// The title line's End ends the terminal; its last screen stays until the one button left closes it.
-				await submit(screen, `/terminals ${jobId}`);
-				await waitForNode(screen, CONSOLE_COMMAND, `${jobId} ${ECHO_TITLE}`);
+				await submit(screen, `/terminals ${terminalId}`);
+				await waitForNode(screen, CONSOLE_COMMAND, `${terminalId} ${ECHO_TITLE}`);
 				await screen.click(`${CONSOLE_HEAD} .sf-button[data-variant='danger']`);
-				await waitForNode(screen, CONSOLE_HEAD, "exit ");
-				await waitForNone(screen, `${CONSOLE_HEAD} .sf-button[data-variant='danger']`);
-				await screen.click(`${CONSOLE_HEAD} .sf-button`);
 				await waitForNone(screen, ".sf-ov-card");
+				await waitForNone(screen, CONSOLE_HEAD);
+				await waitForTextGone(screen, ".sf-seg-t", "session running");
 			},
 		},
 		{
@@ -442,8 +430,8 @@ export default defineUiE2eSuite({
 			activationMarkers: [ABNORMAL_REASON, WAKE_REASON, NOTICE_REPLY],
 			assertTui(ctx) {
 				const { screen } = ctx;
-				const jobId = runJobId(ctx);
-				const rows = screen.findText(`${NOTICE_TITLE}  ${jobId}  `);
+				const terminalId = runTerminalId(ctx);
+				const rows = screen.findText(`${NOTICE_TITLE}  ${terminalId}  `);
 				const reasons = rows.map((row) => row.lineText.slice(row.endCol).trim());
 				assert.equal(rows.length, 2, `expected one notice row per notice\n${screen.dumpAnnotated()}`);
 				assert.ok(reasons.includes(ABNORMAL_REASON), JSON.stringify(reasons));
@@ -451,35 +439,37 @@ export default defineUiE2eSuite({
 					reasons.some((reason) => WAKE_ROW.test(reason)),
 					JSON.stringify(reasons),
 				);
+				const first = rows.at(0);
+				assert.ok(first !== undefined);
+				const head = onRow(screen, first.row - 1, "2 terminal notices");
+				assert.ok(head.dominantStyle.bold, `the notice head is not strong: ${tuiStyleKey(head.dominantStyle)}`);
 				for (const row of rows) {
-					const head = onRow(screen, row.row - 1, "1 terminal notice");
-					assert.ok(head.dominantStyle.bold, `the notice head is not strong: ${tuiStyleKey(head.dominantStyle)}`);
 					const title = onRow(screen, row.row, NOTICE_TITLE);
-					const id = onRow(screen, row.row, jobId, title.endCol);
+					const id = onRow(screen, row.row, terminalId, title.endCol);
 					assert.ok(title.col > head.col, `the notice row is not inset under its head\n${screen.dumpAnnotated()}`);
 					assert.ok(
 						tuiStylesDiffer(id.dominantStyle, title.dominantStyle),
-						`the job id looks like the title: ${tuiStyleKey(id.dominantStyle)}`,
+						`the terminal id looks like the title: ${tuiStyleKey(id.dominantStyle)}`,
 					);
 				}
 			},
 			async assertTern(ctx) {
 				const { screen } = ctx;
-				const jobId = runJobId(ctx);
+				const terminalId = runTerminalId(ctx);
 				await waitForNode(screen, ".sf-kv-v", WAKE_REASON);
-				assert.deepEqual(await textsOf(screen, ".sf-head"), ["1 terminal notice", "1 terminal notice"]);
+				assert.deepEqual(await textsOf(screen, ".sf-head"), ["2 terminal notices"]);
 				assert.deepEqual(await textsOf(screen, ".sf-kv-k"), [NOTICE_TITLE, NOTICE_TITLE]);
 				const values = await textsOf(screen, ".sf-kv-v");
 				assert.equal(values.length, 2, JSON.stringify(values));
-				assert.ok(values.includes(`${jobId} ${ABNORMAL_REASON}`), JSON.stringify(values));
+				assert.ok(values.includes(`${terminalId} ${ABNORMAL_REASON}`), JSON.stringify(values));
 				assert.ok(
-					values.some((value) => value.startsWith(`${jobId} `) && WAKE_ROW.test(value)),
+					values.some((value) => value.startsWith(`${terminalId} `) && WAKE_ROW.test(value)),
 					JSON.stringify(values),
 				);
 				assert.notEqual(
-					await colorOf(screen, ".sf-kv-v .sf-t-code", jobId),
+					await colorOf(screen, ".sf-kv-v .sf-t-code", terminalId),
 					await colorOf(screen, ".sf-kv-k", NOTICE_TITLE),
-					"the job id looks like the title",
+					"the terminal id looks like the title",
 				);
 			},
 		},

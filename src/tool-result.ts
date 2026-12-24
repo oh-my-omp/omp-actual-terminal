@@ -25,19 +25,17 @@ export interface OutputResultDetails {
 	wall_time_seconds: number;
 	output: string;
 	original_token_count?: number;
-	job_id?: string;
 	exit_code?: number;
 	signal?: string;
 	failure_message?: string;
 	log_path?: string;
-	terminal_id?: string;
+	job_id?: string;
 	terminal_url?: string;
 	cwd?: string;
 	shell?: string;
 	command?: string;
 	truncation?: TruncationResult;
 	output_bytes_total?: number;
-	note?: string;
 	terminal?: TerminalDetails;
 }
 
@@ -78,7 +76,6 @@ export interface ProcessResultDetails extends OutputResultDetails {
 export interface KillResultDetails extends OutputResultDetails {
 	operation: "kill_session";
 	status: KillStatus;
-	found: true;
 	job_id: string;
 	pid?: number;
 	requested_signal: string;
@@ -87,6 +84,7 @@ export interface KillResultDetails extends OutputResultDetails {
 }
 
 interface OutputEnvelopeInput {
+	terminalId: string | undefined;
 	wallTimeSec: number;
 	collected: CollectResult;
 	logPath?: string;
@@ -95,7 +93,7 @@ interface OutputEnvelopeInput {
 
 export interface FinalizeProcessInput extends OutputEnvelopeInput {
 	operation: ProcessOperation;
-	jobId: string | undefined;
+	running: boolean;
 	exitCode: number | null | undefined;
 	signal: NodeJS.Signals | null;
 	failure: string | null;
@@ -107,7 +105,7 @@ export interface FinalizeProcessInput extends OutputEnvelopeInput {
 }
 
 export interface FinalizeKillInput extends OutputEnvelopeInput {
-	jobId: string;
+	terminalId: string;
 	pid?: number;
 	requestedSignal: NodeJS.Signals;
 	exitCode: number | null | undefined;
@@ -146,7 +144,7 @@ type OutputEnvelope = Pick<
 	| "truncation"
 	| "output_bytes_total"
 	| "terminal"
-	| "terminal_id"
+	| "job_id"
 	| "terminal_url"
 >;
 
@@ -191,9 +189,9 @@ function createOutputEnvelope(input: OutputEnvelopeInput): OutputEnvelope {
 			history_may_be_truncated: projection.historyMayBeTruncated,
 		};
 	}
-	if (collected.kind !== "none" && collected.terminalUrl) {
-		envelope.terminal_id = collected.terminalId;
-		envelope.terminal_url = collected.terminalUrl;
+	if (input.terminalId !== undefined) {
+		envelope.job_id = input.terminalId;
+		envelope.terminal_url = `term://${input.terminalId}`;
 	}
 	if (input.totalBytes !== undefined) envelope.output_bytes_total = input.totalBytes;
 	if (truncation.truncated) envelope.truncation = truncation;
@@ -238,14 +236,12 @@ function terminalLines(terminal: TerminalDetails | undefined): string[] {
 
 export function finalizeProcessResult(input: FinalizeProcessInput): ProcessResultDetails {
 	const envelope = createOutputEnvelope(input);
-	const running = input.jobId !== undefined;
 	const shape: ProcessResultDetails = {
 		...envelope,
 		operation: input.operation,
-		status: running ? "running" : "exited",
-		running,
+		status: input.running ? "running" : "exited",
+		running: input.running,
 	};
-	if (input.jobId !== undefined) shape.job_id = input.jobId;
 	if (input.exitCode !== undefined && input.exitCode !== null) shape.exit_code = input.exitCode;
 	if (input.signal) shape.signal = input.signal;
 	if (input.failure) shape.failure_message = input.failure;
@@ -269,8 +265,7 @@ export function finalizeKillResult(input: FinalizeKillInput): KillResultDetails 
 		operation: "kill_session",
 		status: input.killed ? "killed" : "kill_failed",
 		running: !input.killed,
-		found: true,
-		job_id: input.jobId,
+		job_id: input.terminalId,
 		requested_signal: input.requestedSignal,
 		killed: input.killed,
 		escalated: input.escalated,
@@ -325,12 +320,10 @@ function appendOutputSection(lines: string[], shape: OutputResultDetails): strin
 
 export function renderProcessResultText(shape: ProcessResultDetails): string {
 	const lines: string[] = [shape.running ? "[still running]" : "[exited]"];
-	if (shape.terminal_id !== undefined) lines.push(`terminal_id: ${shape.terminal_id}`);
 	if (shape.job_id !== undefined) lines.push(`job_id: ${shape.job_id}`);
 	if (shape.exit_code !== undefined) lines.push(`exit_code: ${shape.exit_code}`);
 	if (shape.signal) lines.push(`signal: ${safeMeta(shape.signal)}`);
 	if (shape.failure_message) lines.push(`failure: ${safeMeta(shape.failure_message)}`);
-	if (shape.note) lines.push(`note: ${safeMeta(shape.note)}`);
 	if (shape.on_exit) lines.push(`on_exit: ${safeMeta(shape.on_exit)}`);
 	if (shape.completion_notification) lines.push(`completion_notification: ${safeMeta(shape.completion_notification)}`);
 	if (shape.completion_delivery) lines.push(`completion_delivery: ${safeMeta(shape.completion_delivery)}`);

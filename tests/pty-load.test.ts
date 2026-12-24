@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import { type BunPtyRuntime, requireBunRuntime, spawnBunPty } from "../src/pty.ts";
 
+const NO_SUCH_PID = 0x3fffffff;
+
 const spawnOptions = {
 	command: [process.execPath],
 	cwd: process.cwd(),
@@ -36,7 +38,7 @@ describe("Bun PTY lifecycle", () => {
 	it("replays data and exit when Bun invokes callbacks before spawn returns", () => {
 		const terminal = new Bun.Terminal({});
 		terminal.close();
-		const subprocess = { pid: 123, terminal };
+		const subprocess = { pid: NO_SUCH_PID, terminal };
 		const runtime: BunPtyRuntime = {
 			spawn(_command, options) {
 				options.terminal.data(terminal, new TextEncoder().encode("EARLY_DATA"));
@@ -56,12 +58,12 @@ describe("Bun PTY lifecycle", () => {
 		});
 		assert.equal(output, "EARLY_DATA");
 		assert.deepEqual(exit, [0, null, undefined]);
-		assert.equal(child.processExited, true);
+		assert.equal(child.write(new Uint8Array([13])), false);
 	});
 
 	it("waits for terminal closure after an early Bun process exit", () => {
 		const terminal = new Bun.Terminal({});
-		const subprocess = { pid: 123, terminal };
+		const subprocess = { pid: NO_SUCH_PID, terminal };
 		let emitData: ((value: string) => void) | undefined;
 		let closeTerminal: (() => void) | undefined;
 		const runtime: BunPtyRuntime = {

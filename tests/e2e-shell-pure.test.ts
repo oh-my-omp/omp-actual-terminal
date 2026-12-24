@@ -17,7 +17,7 @@ it("Windows: an invalid explicit shell is refused before launch without a fallba
 				}),
 			/not found on PATH/,
 		);
-		assert.equal((await h.call("list_sessions", {})).details.running_count, 0);
+		assert.equal((await h.call("list_sessions", {})).details.sessions.length, 0);
 	} finally {
 		await h.shutdown();
 	}

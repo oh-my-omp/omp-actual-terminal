@@ -1,9 +1,11 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { newTerminalId, openRecord, recordPlace } from "../src/terminal-record.ts";
+import { closeRecord, newTerminalId, openRecord, recordPlace } from "../src/terminal-record.ts";
 import { dropOpen, holdOpen } from "../src/terminal-resource.ts";
 import { TerminalScreen } from "../src/terminal-screen.ts";
 import { initializeTerminalUrls, parseInternalUrlRouterHost } from "../src/terminal-url.ts";
+
+const UNKNOWN_TERMINAL = "0123456789abcdef";
 
 describe("term:// registration", () => {
 	beforeEach(() => {
@@ -42,26 +44,29 @@ describe("term:// registration", () => {
 		expect(InternalUrlRouter.instance().getHandler("term")).toBe(foreign);
 	});
 
-	test("writes reach the terminal the address names, and only while it is open", async () => {
+	test("writes reach the terminal the address names: its owner only, and only while it is open", async () => {
 		await initializeTerminalUrls();
 		const router = InternalUrlRouter.instance();
 		const handler = router.getHandler("term");
 		expect(handler).toBeDefined();
-		expect(handler.promptReference?.()).toContain("write term://<terminal_id>/kill");
+		const probe = newTerminalId();
+		expect(handler.promptReference?.()).toContain("write term://<job_id>/kill");
 		expect(handler.spec.write?.via).toBe("handler");
 		expect(handler.spec.write?.payload).toBe("verbatim");
 		expect(handler.spec.write?.scope).toBe("workspace");
-		expect(handler.spec.write?.tier(new URL("term://bg_1/kill"), "", undefined)).toBe("exec");
-		expect(handler.spec.write?.cancels?.(new URL("term://bg_1"))).toBe(false);
-		expect(handler.spec.write?.cancels?.(new URL("term://bg_1/kill"))).toBe(true);
-		expect(handler.spec.write?.cancels?.(new URL("term://bg_1/monitor"))).toBe(true);
-		expect(handler.spec.write?.cancels?.(new URL("term://bg_1/on_exit"))).toBe(false);
+		expect(handler.spec.write?.tier(new URL(`term://${probe}/kill`), "", undefined)).toBe("exec");
+		expect(handler.spec.write?.cancels?.(new URL(`term://${probe}`))).toBe(false);
+		expect(handler.spec.write?.cancels?.(new URL(`term://${probe}/kill`))).toBe(true);
+		expect(handler.spec.write?.cancels?.(new URL(`term://${probe}/monitor`))).toBe(true);
+		expect(handler.spec.write?.cancels?.(new URL(`term://${probe}/on_exit`))).toBe(false);
 
 		const screen = new TerminalScreen(40, 5, () => {});
 		const id = newTerminalId();
 		const url = `term://${id}`;
+		const owner = { session: { getAgentId: () => "Main" } };
+		const otherAgent = { session: { getAgentId: () => "Kid" } };
 		const calls = [];
-		await openRecord(recordPlace(null, ""), {
+		const record = {
 			id,
 			agentId: "Main",
 			title: "shell",
@@ -71,11 +76,13 @@ describe("term:// registration", () => {
 			ompPid: process.pid,
 			startedAt: Date.now(),
 			state: { kind: "open" },
-		});
+		};
+		const place = recordPlace(null, "");
+		await openRecord(place, record);
 		holdOpen({
 			id,
+			agentId: "Main",
 			project: () => screen.project(),
-			onRead: () => {},
 			operations: {
 				writeStdin: async (content) => {
 					calls.push(["stdin", content]);
@@ -99,19 +106,28 @@ describe("term:// registration", () => {
 			await expect(router.resolve(`${url}/kill`)).rejects.toThrow(/write-only/);
 			await expect(router.resolve(`${url}/on_exit`)).rejects.toThrow(/write-only/);
 			await expect(router.resolve(`${url}/monitor`)).rejects.toThrow(/write-only/);
-			expect((await router.write(url, "echo hello"))?.isError).toBeUndefined();
-			await router.write(`${url}/kill`, "SIGINT");
-			await router.write(`${url}/kill?signal=SIGKILL`, "");
-			await router.write(`${url}/on_exit`, "wake");
-			await router.write(`${url}/monitor`, "cancel");
-			await expect(router.write(`${url}/on_exit`, "bad")).rejects.toThrow(/requires content "wake" or "none"/);
-			await expect(router.write(`${url}/monitor`, "start")).rejects.toThrow(/requires content "cancel"/);
+			expect((await router.write(url, "echo hello", owner))?.isError).toBeUndefined();
+			await router.write(`${url}/kill`, "SIGINT", owner);
+			await router.write(`${url}/kill?signal=SIGKILL`, "", owner);
+			await router.write(`${url}/on_exit`, "wake", owner);
+			await router.write(`${url}/monitor`, "cancel", owner);
+			await expect(router.write(`${url}/on_exit`, "bad", owner)).rejects.toThrow(/requires content "wake" or "none"/);
+			await expect(router.write(`${url}/monitor`, "start", owner)).rejects.toThrow(/requires content "cancel"/);
+			await expect(router.write(url, "echo hello", otherAgent)).rejects.toThrow(`not_terminal_owner: Terminal ${id} belongs to agent Main`);
+			await expect(router.write(`${url}/kill`, "SIGINT", otherAgent)).rejects.toThrow(`not_terminal_owner: Terminal ${id}`);
+			await expect(router.write(url, "echo hello")).rejects.toThrow(`not_terminal_owner: Terminal ${id}`);
+			await expect(router.write(url, "echo hello", { session: {} })).rejects.toThrow(`not_terminal_owner: Terminal ${id}`);
 			expect(calls).toEqual([["stdin", "echo hello"], ["kill", "SIGINT"], ["kill", "SIGKILL"], ["on_exit", "wake"], ["monitor"]]);
 		} finally {
 			dropOpen(id);
 			screen.release();
 		}
-		await expect(router.write(url, "late")).rejects.toThrow(`terminal_closed: Terminal ${id}`);
-		await expect(router.write("term://0123456789abcdef", "nobody")).rejects.toThrow(/unknown_terminal/);
+		await closeRecord(place, record, { endedAt: Date.now(), cause: { kind: "exit" }, exitCode: 0, signal: null, failure: null }, undefined);
+		await expect(router.write(url, "late", owner)).rejects.toThrow(`terminal_closed: Terminal ${id} is closed`);
+		await expect(router.write(url, "late", otherAgent)).rejects.toThrow(`terminal_closed: Terminal ${id}`);
+		await expect(router.write(`term://${UNKNOWN_TERMINAL}`, "nobody", owner)).rejects.toThrow(
+			`unknown_terminal: This conversation has no terminal ${UNKNOWN_TERMINAL}`,
+		);
+		await expect(router.write(`term://${UNKNOWN_TERMINAL}`, "nobody")).rejects.toThrow(/unknown_terminal/);
 	});
 });

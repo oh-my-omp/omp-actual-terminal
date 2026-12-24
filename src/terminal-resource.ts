@@ -4,15 +4,15 @@ import { answerThreads, askThreads } from "./thread-exchange.ts";
 
 export interface TerminalOperations {
 	writeStdin(content: string, toolCallId?: string, signal?: AbortSignal): Promise<{ text: string; isError: boolean }>;
-	kill(signal: string | undefined, toolCallId?: string): Promise<{ text: string; killed: boolean }>;
+	kill(signal: string | undefined): Promise<{ text: string; killed: boolean }>;
 	setOnExit(policy: "wake" | "none"): string;
 	cancelMonitor(): string;
 }
 
 export interface OpenTerminal {
 	readonly id: string;
+	readonly agentId: string;
 	readonly project: () => TerminalProjection;
-	readonly onRead: () => void;
 	operations: TerminalOperations | undefined;
 }
 
@@ -39,10 +39,7 @@ answerThreads("open-terminals", (question) => {
 			return openTerminals.has(question.id) ? { kind: "presence" } : undefined;
 		case "screen": {
 			const terminal = openTerminals.get(question.id);
-			if (terminal === undefined) return undefined;
-			const screen = encodeProjection(terminal.project());
-			terminal.onRead();
-			return { kind: "screen", screen };
+			return terminal === undefined ? undefined : { kind: "screen", screen: encodeProjection(terminal.project()) };
 		}
 		case "hold":
 		case "record":
@@ -53,7 +50,13 @@ answerThreads("open-terminals", (question) => {
 
 export class TerminalResourceError extends Error {
 	constructor(
-		readonly code: "unknown_terminal" | "invalid_terminal_target" | "terminal_page_out_of_range" | "no_final_screen" | "terminal_closed",
+		readonly code:
+			| "unknown_terminal"
+			| "terminal_closed"
+			| "not_terminal_owner"
+			| "invalid_terminal_target"
+			| "terminal_page_out_of_range"
+			| "no_final_screen",
 		message: string,
 	) {
 		super(`${code}: ${message}`);
@@ -70,22 +73,34 @@ function unknownTerminal(id: string): TerminalResourceError {
 	return new TerminalResourceError("unknown_terminal", `This conversation has no terminal ${id}; read term:// lists its terminals.`);
 }
 
+export function closedTerminal(id: string): TerminalResourceError {
+	return new TerminalResourceError(
+		"terminal_closed",
+		`Terminal ${id} is closed and takes no more operations; read term://${id} for its record.`,
+	);
+}
+
+export async function refusedTerminal(place: RecordPlace, id: string, caller: string | undefined): Promise<TerminalResourceError> {
+	const record = await readRecord(place, id);
+	if (record === undefined) return unknownTerminal(id);
+	if (record.agentId === caller || !(await isOpen(record))) return closedTerminal(id);
+	return new TerminalResourceError(
+		"not_terminal_owner",
+		`Terminal ${id} belongs to agent ${record.agentId}, and only that agent operates it; reading term://${id} works for every agent.`,
+	);
+}
+
 export async function readTerminal(place: RecordPlace, id: string): Promise<TerminalReading> {
 	const record = await readRecord(place, id);
 	if (record === undefined) throw unknownTerminal(id);
 	if (record.state.kind === "open") {
 		const held = openTerminal(id);
-		if (held !== undefined) {
-			const projection = held.project();
-			held.onRead();
-			return { kind: "open", record, projection };
-		}
+		if (held !== undefined) return { kind: "open", record, projection: held.project() };
 		if (record.ompPid === process.pid) {
 			const answer = await askThreads({ kind: "screen", id });
 			if (answer?.kind === "screen") return { kind: "open", record, projection: decodeProjection(answer.screen) };
 		}
 	}
-	openTerminal(id)?.onRead();
 	const settled = (await readRecord(place, id)) ?? record;
 	const projection = settled.state.kind === "closed" ? await readFinalScreen(place, id) : undefined;
 	if (projection !== undefined) return { kind: "closed", record: settled, projection };

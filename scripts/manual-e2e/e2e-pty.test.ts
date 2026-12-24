@@ -66,14 +66,6 @@ describe("omp-actual-terminal PTY mode", () => {
 		const result = await h.call("write_stdin", { job_id: id, chars: "hello\r", yield_time_ms: 2000 });
 		await assertOutput(result.details.output, echo.details.terminal_url, /GOT:hello\|/);
 		const quit = await h.call("write_stdin", { job_id: id, chars: "quit\r", yield_time_ms: 3000 });
-		let exitCode: number | null | undefined = quit.details.exit_code;
-		if (exitCode === undefined) {
-			await waitFor(async () => {
-				const list = await h.call("list_sessions", {});
-				exitCode = list.details.sessions.find((session) => session.job_id === id)?.exit_code;
-				return exitCode !== undefined;
-			});
-		}
-		assert.equal(exitCode, 7, `fixture did not exit on quit: ${JSON.stringify(quit.details)}`);
+		assert.deepEqual([quit.details.running, quit.details.exit_code], [false, 7], JSON.stringify(quit.details));
 	});
 });

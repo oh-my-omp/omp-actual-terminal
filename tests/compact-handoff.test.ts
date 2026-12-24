@@ -22,25 +22,21 @@ import type { NoticeMessage } from "../src/terminal-notice.ts";
 import { MAIN_AGENT } from "./harness.ts";
 
 const preview: PtySessionSource = {
-	id: "bg_1",
+	id: "0f3c9a5d7b21",
 	title: "astro preview 4391",
 	displayCommand: "node_modules/.bin/astro preview --port 4391",
 	cwd: "/repo/site",
-	hasExited: false,
-	exitCode: null,
 	pid: 4242,
-	terminalUrl: "term://bg_1-astro",
+	terminalUrl: "term://0f3c9a5d7b21",
 	logPath: "/tmp/omp-actual-terminal-1.log",
 };
 const build: PtySessionSource = {
-	id: "bg_2",
+	id: "5e8d2b1c4a90",
 	title: "build check",
 	displayCommand: "bun run build",
 	cwd: "/repo",
-	hasExited: true,
-	exitCode: 0,
 	pid: 4243,
-	terminalUrl: "term://bg_2-build",
+	terminalUrl: "term://5e8d2b1c4a90",
 	logPath: "/tmp/omp-actual-terminal-2.log",
 };
 
@@ -148,7 +144,6 @@ describe("omp-actual-terminal compact handoff", () => {
 		expect(sender.queuedCount()).toBe(2);
 		expect(retries).toHaveLength(1);
 
-		// A retry that runs in the same millisecond holds the notices for another.
 		retries.shift()?.();
 		expect(sent).toHaveLength(1);
 		expect(retries).toHaveLength(1);
@@ -170,7 +165,6 @@ describe("omp-actual-terminal compact handoff", () => {
 		const retries: Array<() => void> = [];
 		const sent: Array<{ at: number; content: string }> = [];
 		const sender = createCompactNoticeSender({
-			// omp stamps the message late in a call that returns a millisecond after it started.
 			sendImmediate: (m) => {
 				now++;
 				sent.push({ at: now, content: m.content });
@@ -192,14 +186,14 @@ describe("omp-actual-terminal compact handoff", () => {
 		]);
 	});
 
-	test("Plane 2B emits inactiveClaim when SessionStore is empty and emits claim + delta-stream PTY table when active", async () => {
+	test("Plane 2B emits inactiveClaim when no terminal is open and emits claim + delta-stream PTY table when open", async () => {
 		const terminals: PtySessionSource[] = [];
 		const h = await handoff(terminals);
 		const empty = await h.compacting();
 		expect(getSharedCompactCoordinator().getLastPrepared(h.sessionManager)?.inactiveStatefulPluginIds).toContain("omp-actual-terminal");
 		expectClaim(
 			empty,
-			/^harness-provided \[omp-actual-terminal\].*Zero live PTY terminals exist at compaction.*source="omp-actual-terminal\/sessions".*NEVER list historical prefix terminal[^\n]*$(?![\s\S])/,
+			/^harness-provided \[omp-actual-terminal\].*Zero live PTY terminals exist at compaction.*source="omp-actual-terminal\/sessions".*NEVER list historical prefix `job_id`s[^\n]*$/,
 		);
 		await h.commit(100000);
 		expect(await h.start()).toEqual([]);
@@ -210,7 +204,7 @@ describe("omp-actual-terminal compact handoff", () => {
 		const active = await h.compacting();
 		expectClaim(active, "[omp-actual-terminal]");
 		expectClaim(active, `source="${COMPACT_HANDOFF_SOURCE}"`);
-		expectClaim(active, "2 terminal(s): 1 running, 1 exited");
+		expectClaim(active, "2 open terminal(s)");
 		await h.commit(450000);
 		expect(isCompacting(h.sessionManager)).toBe(false);
 		const results = await h.start();
@@ -220,8 +214,8 @@ describe("omp-actual-terminal compact handoff", () => {
 			"0.message.content",
 			expect.stringContaining("[Authoritative PTY Terminal Table — omp-actual-terminal]"),
 		);
-		expect(results).toHaveProperty("0.message.content", expect.stringContaining("bg_1 [running] pid=4242 term://bg_1-astro"));
-		expect(results).toHaveProperty("0.message.content", expect.stringContaining("bg_2 [exited(0)] pid=4243 term://bg_2-build"));
+		expect(results).toHaveProperty("0.message.content", expect.stringContaining("job_id=0f3c9a5d7b21 pid=4242 term://0f3c9a5d7b21"));
+		expect(results).toHaveProperty("0.message.content", expect.stringContaining("job_id=5e8d2b1c4a90 pid=4243 term://5e8d2b1c4a90"));
 		expect(results).toHaveProperty("0.message.content", expect.stringContaining("/tmp/omp-actual-terminal-1.log"));
 	});
 
@@ -229,12 +223,10 @@ describe("omp-actual-terminal compact handoff", () => {
 		const formatted = formatPtySessionsSnapshot({
 			sessions: [
 				{
-					jobId: "echo",
+					terminalId: "0f3c9a5d7b21",
 					title: "red  \u001b[31mtitle",
 					command: "echo\n\u001b[31mred",
 					cwd: "/repo",
-					status: "running",
-					exitCode: null,
 					pid: 100,
 					terminalUrl: undefined,
 					logPath: "/tmp/a.log",
@@ -244,8 +236,8 @@ describe("omp-actual-terminal compact handoff", () => {
 		expect(formatted).toContain("| red \u001b[31mtitle | cwd=/repo | cmd=`echo \u001b[31mred` |");
 	});
 
-	test("Plane 2B before_agent_start reads live SessionStore state when PTY exits during compaction", async () => {
-		const terminals = [preview];
+	test("Plane 2B before_agent_start reads live state when a PTY exits during compaction", async () => {
+		const terminals = [preview, build];
 		const h = await handoff(terminals);
 		await h.emit({
 			type: "session_before_compact",
@@ -263,13 +255,12 @@ describe("omp-actual-terminal compact handoff", () => {
 			signal: new AbortController().signal,
 		});
 		expect(isCompacting(h.sessionManager)).toBe(true);
-		expectClaim(await h.compacting(), "1 terminal(s): 1 running, 0 exited");
-		terminals[0] = { ...preview, hasExited: true, exitCode: 0 };
+		expectClaim(await h.compacting(), "2 open terminal(s)");
+		terminals.splice(1);
 		await h.commit(450000);
 		const results = await h.start();
 		expect(results).toHaveLength(1);
-		expect(results).toHaveProperty("0.message.content", expect.stringContaining(`<system-reminder source="${COMPACT_HANDOFF_SOURCE}">`));
-		expect(results).toHaveProperty("0.message.content", expect.stringContaining("bg_1 [exited(0)]"));
-		expect(results).not.toHaveProperty("0.message.content", expect.stringContaining("bg_1 [running]"));
+		expect(JSON.stringify(results)).toContain("job_id=0f3c9a5d7b21");
+		expect(JSON.stringify(results)).not.toContain("5e8d2b1c4a90");
 	});
 });

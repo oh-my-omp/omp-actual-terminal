@@ -14,8 +14,8 @@ const PROMPTER = [
 	"process.stdin.on('data', () => setTimeout(() => process.stdout.write('\\r\\nNext? [y/N] '), 50));",
 ].join("");
 
-function prompter(id: string, alerts: NoticeAlert[]): ExecSession {
-	return ExecSession.spawn(id, {
+function prompter(alerts: NoticeAlert[]): ExecSession {
+	return ExecSession.spawn({
 		title: "Test terminal",
 		agentId: "Main",
 		records: memoryRecords,
@@ -36,16 +36,17 @@ async function close(session: ExecSession): Promise<void> {
 describe("session input-wait alerts", () => {
 	it("alerts once for an unseen prompt, again for a new prompt, and goes stale once a result shows it", async (t) => {
 		const alerts: NoticeAlert[] = [];
-		const session = prompter("bg_9201", alerts);
+		const session = prompter(alerts);
 		t.after(() => close(session));
 		await delay(600);
 		assert.equal(alerts.length, 1, "one alert per prompt screen");
+		assert.equal(session.hasExited, false, "alert arrives while the terminal is open");
 		const [first] = alerts;
 		assert.ok(first?.notice.body.kind === "input_wait");
 		assert.equal(first.notice.body.prompt, "inline");
 		assert.deepEqual(first.notice.body.lines, ["Proceed? [Y/n]"]);
 		assert.match(buildNoticeMessage([first.notice]).content, /appears to be waiting for input/);
-		assert.equal(first.notice.identity.jobId, "bg_9201");
+		assert.equal(first.notice.identity.terminalId, session.id);
 		assert.equal(first.current(), true);
 
 		session.write(encoder.encode("y"));
@@ -62,7 +63,7 @@ describe("session input-wait alerts", () => {
 
 	it("stays silent when the attached tool result shows the prompt", async (t) => {
 		const alerts: NoticeAlert[] = [];
-		const session = prompter("bg_9202", alerts);
+		const session = prompter(alerts);
 		t.after(() => close(session));
 		const result = await session.collect({ deadlineMs: Date.now() + 500 });
 		assert.ok(result.kind === "screen" && result.observation.kind === "rendered");
@@ -79,7 +80,7 @@ describe("session input-wait alerts", () => {
 			"process.stdout.write('\\x1b]7501;state=blocked:kind=question:app=claude\\x07Continue? [Y/n] ');",
 			"process.stdin.on('data', () => process.stdout.write('\\x1b]7501;state=clear\\x07\\r\\nOverwrite? [Y/n] '));",
 		].join("");
-		const session = ExecSession.spawn("bg_9204", {
+		const session = ExecSession.spawn({
 			title: "Test terminal",
 			agentId: "Main",
 			records: memoryRecords,
@@ -127,7 +128,7 @@ describe("session input-wait alerts", () => {
 				debounceMs: 5,
 			}),
 		});
-		const session = ExecSession.spawn("bg_9203", {
+		const session = ExecSession.spawn({
 			title: "Test terminal",
 			agentId: "Main",
 			records: memoryRecords,
@@ -143,6 +144,7 @@ describe("session input-wait alerts", () => {
 		});
 		await coordinator.startMonitor(session, { condition: "NEVER_PRINTED" });
 		await delay(600);
+		assert.equal(session.hasExited, false, "alert arrives while the terminal is open");
 		assert.deepEqual(
 			delivered
 				.flatMap((m) => m.details.notices)

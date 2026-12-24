@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { PluginSettingsReader } from "./plugin-settings.ts";
-import { IS_WINDOWS, isPosixShell, shellBase, type TerminalShell } from "./shell.ts";
+import { IS_WINDOWS, isPosixShell, posixQuote, shellBase, type TerminalShell } from "./shell.ts";
 
 export const INIT_FILE_KEY = "exec.initFile";
 
@@ -53,18 +53,16 @@ export async function loadInitFile(read: PluginSettingsReader | undefined, cwd: 
 	return parseInitFile(settings, cwd);
 }
 
-function posixQuote(text: string): string {
-	return `'${text.replaceAll("'", `'\\''`)}'`;
-}
-
 const STATUS_VAR = "__omp_actual_terminal_init_status";
 
-export type ShellScript = { readonly kind: "ready"; readonly cmd: string } | { readonly kind: "unusable"; readonly reason: string };
+export type InitLines =
+	| { readonly kind: "ready"; readonly lines: readonly string[] }
+	| { readonly kind: "unusable"; readonly reason: string };
 
-export function shellScript(initFile: InitFile, shell: TerminalShell, cmd: string, isWindows: boolean = IS_WINDOWS): ShellScript {
+export function initLines(initFile: InitFile, shell: TerminalShell, isWindows: boolean = IS_WINDOWS): InitLines {
 	switch (initFile.kind) {
 		case "none":
-			return { kind: "ready", cmd };
+			return { kind: "ready", lines: [] };
 		case "invalid":
 			return { kind: "unusable", reason: initFile.reason };
 		case "file":
@@ -84,7 +82,6 @@ export function shellScript(initFile: InitFile, shell: TerminalShell, cmd: strin
 		`${STATUS_VAR}=$?`,
 		`if [ "$${STATUS_VAR}" -ne 0 ]; then exit "$${STATUS_VAR}"; fi`,
 		`unset ${STATUS_VAR}`,
-		`eval ${posixQuote(cmd)}`,
 	];
-	return { kind: "ready", cmd: lines.join("\n") };
+	return { kind: "ready", lines };
 }

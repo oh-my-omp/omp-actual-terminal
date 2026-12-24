@@ -18,10 +18,6 @@ function posixQuote(text: string): string {
 	return `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
-export function stubJobManager(maxRunningJobs = 100): AsyncJobManager {
-	return new AsyncJobManager({ maxRunningJobs });
-}
-
 export function stubNativeBash(): NonNullable<ReturnType<BoundSession["getToolByName"]>> {
 	return {
 		name: "bash",
@@ -43,7 +39,7 @@ export interface SessionTools {
 
 export function stubBoundSession(
 	sessionManager: SessionManager,
-	jobs: AsyncJobManager = stubJobManager(),
+	jobs: AsyncJobManager = new AsyncJobManager({ maxRunningJobs: 100 }),
 	{ settings, bash }: SessionTools = { settings: Settings.isolated(), bash: stubNativeBash() },
 ): BoundSession {
 	return {
@@ -58,7 +54,7 @@ export function stubBoundSession(
 
 export function stubTerminalHost(overrides: Partial<TerminalHost> = {}, session?: BoundSession): TerminalHost {
 	return {
-		lookup: () => (session === undefined ? undefined : { parentId: undefined, session }),
+		lookup: () => session,
 		settings: session?.settings ?? Settings.isolated(),
 		servicesEnabled: () => true,
 		seed: async () => ({ env: processEnv(), script: "" }),

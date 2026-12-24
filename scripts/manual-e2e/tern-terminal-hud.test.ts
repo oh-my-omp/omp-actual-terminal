@@ -116,10 +116,8 @@ interface CustomCall {
 	readonly resolved: boolean;
 }
 
-let nextActivation = 0;
-
 function mountHud(t: TestContext, hasUI = true) {
-	const store = new SessionStore({ maxSessions: 20, lruProtectedCount: 0 });
+	const store = new SessionStore();
 	const calls: CustomCall[] = [];
 	const killCalls: string[] = [];
 	const sessions: ExecSession[] = [];
@@ -127,8 +125,6 @@ function mountHud(t: TestContext, hasUI = true) {
 	const selects: { readonly title: string; readonly options: string[] }[] = [];
 	let pick: (options: string[]) => string | undefined = () => undefined;
 	const commands = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
-	const prefix = `bg_${++nextActivation}_`;
-	let nextSpawnId = 1;
 	const terminal = signal({ columns: 100, rows: 50 });
 	const host: ExtensionUiHost = {
 		requestRender() {},
@@ -195,9 +191,8 @@ function mountHud(t: TestContext, hasUI = true) {
 				(listener) => session.onExit(listener),
 				"killed child exits",
 			);
-			session.terminate("SIGKILL");
+			session.kill("SIGKILL");
 			await ended;
-			store.remove(id);
 			return true;
 		},
 	);
@@ -206,7 +201,7 @@ function mountHud(t: TestContext, hasUI = true) {
 
 	t.after(async () => {
 		for (const call of calls) call.root.handlers.onAction?.(LEAVE_ACTION, actionEvent(LEAVE_ACTION));
-		for (const session of sessions) session.terminate("SIGKILL");
+		for (const session of sessions) session.kill("SIGKILL");
 		await Promise.all(
 			sessions.map((session) =>
 				waitFor(
@@ -217,7 +212,6 @@ function mountHud(t: TestContext, hasUI = true) {
 			),
 		);
 		await Promise.all(sessions.map((session) => session.release()));
-		for (const session of sessions) store.remove(session.id);
 	});
 
 	return {
@@ -245,7 +239,7 @@ function mountHud(t: TestContext, hasUI = true) {
 			return call;
 		},
 		spawn(command = [process.execPath, "-e", "process.stdin.resume()"], size = { cols: 80, rows: 24 }): ExecSession {
-			const session = ExecSession.spawn(`${prefix}${nextSpawnId++}`, {
+			const session = ExecSession.spawn({
 				title: "Test terminal",
 				agentId: "Main",
 				records: () => ({ kind: "memory", conversation: "" }),
@@ -312,17 +306,11 @@ describe("Console node structure", () => {
 		const session = h.spawn();
 		const { root } = h.open(session.id);
 		assert.equal(root.kind, "col");
-		assert.deepEqual(headSpans(root), [
-			{ t: "Console · ", s: "muted" },
-			{ t: `${session.id} ` },
-			{ t: "Test terminal" },
-			{ t: "  " },
-			{ t: "running", s: "accent" },
-		]);
+		assert.deepEqual(headSpans(root), [{ t: "Console · ", s: "muted" }, { t: `${session.id} ` }, { t: "Test terminal" }]);
 		assert.deepEqual(buttons(root), [KILL_ACTION, LEAVE_ACTION]);
 	});
 
-	it("takes the card of omp's own Console in Tern: its sheet, title line, buttons and grid", async (t) => {
+	it("takes the card of omp's own Console in Tern: its sheet, title line, buttons and grid, and closes itself when the terminal exits", async (t) => {
 		setNativeRenderingForTest(true);
 		t.after(() => setNativeRenderingForTest(false));
 		const hostConsole = await importHostConsole();
@@ -341,15 +329,14 @@ describe("Console node structure", () => {
 		const { cols, rows } = session.styledScreen()?.view ?? {};
 		assert.deepEqual({ cols, rows }, hostConsole.gridFor(100, 50));
 
-		session.terminate("SIGKILL");
+		session.kill("SIGKILL");
 		await waitFor(
-			() => session.hasExited,
-			(listener) => session.onExit(listener),
-			"the child exits",
+			() => call.resolved,
+			(listener) => h.store.subscribe(listener),
+			"the child's exit closes its Console",
 		);
-		assert.deepEqual(buttons(call.root), [LEAVE_ACTION], "a finished terminal can only be left");
-		call.root.handlers.onAction?.(LEAVE_ACTION, actionEvent(LEAVE_ACTION));
 		await call.promise;
+		assert.equal(call.resolved, true);
 	});
 });
 
@@ -411,23 +398,6 @@ describe("Console with real terminals", () => {
 		assertTailInView(paintedRows(root), ["Keys go to the terminal", "End", "Leave"]);
 	});
 
-	it("shows the newest lines above Leave for a finished terminal taller than the Console", async (t) => {
-		const h = mountHud(t);
-		const session = h.spawn([process.execPath, "-e", "for (let i = 1; i <= 200; i++) process.stdout.write('line ' + i + '\\n')"], {
-			cols: 80,
-			rows: 80,
-		});
-		await waitFor(
-			() => session.hasExited,
-			(listener) => session.onExit(listener),
-			"the child exits",
-		);
-		await screenShows(session, "line 200");
-		const { root } = h.open(session.id);
-
-		assertTailInView(paintedRows(root), ["Terminal finished", "Leave"]);
-	});
-
 	it("leaves the terminal running on Esc and gives it back the size its call started it with", async (t) => {
 		const h = mountHud(t);
 		const session = h.spawn(SIZER);
@@ -452,7 +422,7 @@ describe("Console with real terminals", () => {
 		await screenShows(session, "got after size 24 80");
 	});
 
-	it("stops forwarding keys once its child exits and drops End", async (t) => {
+	it("closes once its child exits", async (t) => {
 		const h = mountHud(t);
 		const session = h.spawn([
 			process.execPath,
@@ -463,15 +433,13 @@ describe("Console with real terminals", () => {
 		const call = h.open(session.id);
 		typeKeys(call.root, "exit\r");
 		await waitFor(
-			() => session.hasExited,
-			(listener) => session.onExit(listener),
-			"the child exits",
+			() => call.resolved,
+			(listener) => h.store.subscribe(listener),
+			"the child's exit closes its Console",
 		);
-		const writes = t.mock.method(session, "write");
-
-		typeKeys(call.root, "ignored-after-exit");
-		assert.equal(writes.mock.callCount(), 0, "the Console gates writes rather than relying on ExecSession to reject them");
-		assert.deepEqual(buttons(call.root), [LEAVE_ACTION]);
+		await call.promise;
+		assert.equal(call.resolved, true);
+		assert.equal(session.hasExited, true);
 		assert.deepEqual(h.killCalls, []);
 	});
 
@@ -483,13 +451,14 @@ describe("Console with real terminals", () => {
 
 		call.root.handlers.onAction?.(KILL_ACTION, actionEvent(KILL_ACTION));
 		await waitFor(
-			() => h.store.get(session.id) === undefined,
+			() => call.resolved,
 			(listener) => h.store.subscribe(listener),
-			"End removes the ended terminal",
+			"End closes its Console once the terminal leaves the store",
 		);
+		await call.promise;
 		assert.deepEqual(h.killCalls, [session.id]);
 		assert.equal(session.hasExited, true);
-		assert.equal(await call.promise, undefined);
+		assert.equal(h.store.get(session.id), undefined);
 		assert.equal(call.resolved, true, "a terminal that left the store closes its Console");
 	});
 
@@ -497,7 +466,12 @@ describe("Console with real terminals", () => {
 		const h = mountHud(t);
 		const first = h.spawn();
 		const call = h.open(first.id);
-		h.store.remove(first.id);
+		first.kill("SIGKILL");
+		await waitFor(
+			() => call.resolved,
+			(listener) => h.store.subscribe(listener),
+			"the terminal's exit closes its Console",
+		);
 		await call.promise;
 		assert.equal(call.resolved, true);
 
@@ -536,13 +510,13 @@ describe("terminals command", () => {
 			"the first terminal is listed",
 		);
 		assert.ok(
-			listed.some((option) => option.startsWith(`${second.id} `) && option.includes("Test terminal") && option.includes("running")),
-			"a row names the job id, title and state",
+			listed.some((option) => option.startsWith(`${second.id} `) && option.includes("Test terminal")),
+			"a row names the terminal id and title",
 		);
 		assert.equal(h.calls.length, 1, "picking a terminal opens one Console");
 		const [call] = h.calls;
 		assert.ok(call);
-		assert.deepEqual(headSpans(call.root), consoleHead({ id: second.id, title: "Test terminal", state: { kind: "running" } }, second.id));
+		assert.deepEqual(headSpans(call.root), consoleHead({ id: second.id, title: "Test terminal" }));
 	});
 
 	it("opens nothing when the person dismisses the list", async (t) => {
@@ -553,7 +527,7 @@ describe("terminals command", () => {
 		assert.equal(h.calls.length, 0);
 	});
 
-	it("opens a named job id without a list and completes job ids", async (t) => {
+	it("opens a named terminal id without a list and completes terminal ids", async (t) => {
 		const h = mountHud(t);
 		const session = h.spawn();
 		assert.deepEqual(
@@ -566,9 +540,9 @@ describe("terminals command", () => {
 		assert.equal(h.calls.length, 1);
 	});
 
-	it("reports an unknown job id, an empty list and an open Console instead of opening", async (t) => {
+	it("reports an unknown terminal id, an empty list and an open Console instead of opening", async (t) => {
 		const h = mountHud(t);
-		await h.run("bg_missing");
+		await h.run("0123456789abcdef");
 		await h.run("");
 		const session = h.spawn();
 		h.open(session.id);
@@ -580,7 +554,7 @@ describe("terminals command", () => {
 		);
 		const [missing, empty, showing] = h.notices;
 		assert.ok(missing && empty && showing);
-		assert.match(missing.message, /no terminal bg_missing/);
+		assert.match(missing.message, /no terminal 0123456789abcdef/);
 		assert.match(empty.message, /no terminals to open/);
 		assert.match(showing.message, /already showing/);
 	});

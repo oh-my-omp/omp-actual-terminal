@@ -49,7 +49,7 @@ const baseFields = {
 	),
 	title: Type.Optional(
 		Type.String({
-			description: `${PTY_ONLY}, and required there: terminal name in list_sessions, omp's jobs page, the Console and every notice; one nonblank line, at most ${MAX_TITLE_CHARS} characters kept.`,
+			description: `${PTY_ONLY}: optional label shown with the terminal in list_sessions, omp's jobs page, the Console and notices; one line, at most ${MAX_TITLE_CHARS} characters kept. Without it the command is the label. It does not address the terminal; \`job_id\` does.`,
 		}),
 	),
 	shell: Type.Optional(
@@ -134,7 +134,7 @@ export type Deadline = { readonly kind: "none" } | { readonly kind: "after"; rea
 export interface TerminalRequest {
 	readonly command: string;
 	readonly cwd: string | undefined;
-	readonly title: string;
+	readonly label: string;
 	readonly shell: string | undefined;
 	readonly cols: number | undefined;
 	readonly rows: number | undefined;
@@ -180,13 +180,7 @@ export function parseBashCall(input: unknown): BashCall {
 	if (params.ready !== undefined) {
 		throw new Error("bash: `ready` only applies to a named service; add `name` to start a service, or drop `ready` to open a terminal.");
 	}
-	const title = parseTerminalTitle(params.title);
-	if (title === undefined) {
-		throw new Error(
-			`bash: \`title\` is required with \`pty: true\` — a short nonblank name for this terminal (at most ${MAX_TITLE_CHARS} characters shown); notices and list_sessions identify the terminal by it.`,
-		);
-	}
-	const notify = params.notify;
+	const { command, notify } = params;
 	if (notify !== undefined) {
 		try {
 			new RegExp(notify);
@@ -198,9 +192,9 @@ export function parseBashCall(input: unknown): BashCall {
 	return {
 		kind: "terminal",
 		request: {
-			command: params.command,
+			command,
 			cwd: params.cwd,
-			title,
+			label: parseTerminalTitle(params.title) ?? parseTerminalTitle(command) ?? command,
 			shell: params.shell,
 			cols: params.cols,
 			rows: params.rows,

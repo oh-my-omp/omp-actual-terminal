@@ -10,8 +10,6 @@ function finalScreen(text: string): FinalScreenOutput {
 	const lines = text.split("\n");
 	return {
 		kind: "final-screen",
-		terminalId: "test",
-		terminalUrl: "term://test",
 		projection: {
 			view: { screen: "normal", cols: 120, rows: lines.length, cursor: { row: 1, col: 1 } },
 			retainedLines: lines,
@@ -35,7 +33,8 @@ function screenResult(observation: TerminalObservation) {
 		operation: "write_stdin",
 		wallTimeSec: 0.1,
 		collected: { kind: "screen", observation },
-		jobId: "bg_5",
+		terminalId: "0f3c9a5d7b21",
+		running: true,
 		exitCode: undefined,
 		signal: null,
 		failure: null,
@@ -49,7 +48,8 @@ describe("bounded tool results", () => {
 			wallTimeSec: 0.25,
 			collected: finalScreen("hello\nworld\n"),
 			totalBytes: 12,
-			jobId: "bg_7",
+			terminalId: "0f3c9a5d7b21",
+			running: true,
 			exitCode: undefined,
 			signal: null,
 			failure: null,
@@ -62,7 +62,7 @@ describe("bounded tool results", () => {
 		assert.equal(details.operation, "bash");
 		assert.equal(details.status, "running");
 		assert.equal(details.running, true);
-		assert.equal(details.job_id, "bg_7");
+		assert.equal(details.job_id, "0f3c9a5d7b21");
 		assert.equal(details.output, "hello\nworld\n");
 		assert.match(renderProcessResultText(details), /^\[still running\]/);
 	});
@@ -73,7 +73,7 @@ describe("bounded tool results", () => {
 			wallTimeSec: 0.5,
 			collected: finalScreen(raw),
 			totalBytes: Buffer.byteLength(raw),
-			jobId: "bg_42",
+			terminalId: "5e8d2b1c4a90",
 			pid: 1234,
 			requestedSignal: "SIGTERM",
 			exitCode: undefined,
@@ -109,7 +109,8 @@ describe("bounded tool results", () => {
 			operation: "bash",
 			wallTimeSec: 0,
 			collected: finalScreen("small output"),
-			jobId: undefined,
+			terminalId: undefined,
+			running: false,
 			exitCode: -1,
 			signal: null,
 			failure: huge,
@@ -129,7 +130,8 @@ describe("bounded tool results", () => {
 			operation: "write_stdin",
 			wallTimeSec: 0.1,
 			collected: finalScreen(dangerous),
-			jobId: "bg_5",
+			terminalId: "0f3c9a5d7b21",
+			running: true,
 			exitCode: undefined,
 			signal: null,
 			failure: null,
@@ -195,8 +197,9 @@ describe("bounded tool results", () => {
 		const details = finalizeProcessResult({
 			operation: "bash",
 			wallTimeSec: 0.1,
-			collected: { kind: "final-screen", projection, terminalId: "unit", terminalUrl: "term://unit" },
-			jobId: undefined,
+			collected: { kind: "final-screen", projection },
+			terminalId: undefined,
+			running: false,
 			exitCode: 0,
 			signal: null,
 			failure: null,
@@ -214,11 +217,11 @@ describe("bounded tool results", () => {
 		assert.doesNotMatch(renderProcessResultText(details), /screen_changed:|history_lines:/);
 	});
 
-	it("represents a failed kill as a live, retained session", () => {
+	it("represents a failed kill as a live, retained terminal", () => {
 		const details = finalizeKillResult({
 			wallTimeSec: 2.5,
 			collected: finalScreen("last diagnostic\n"),
-			jobId: "bg_9",
+			terminalId: "7a1e4c0d9b38",
 			pid: 999,
 			requestedSignal: "SIGTERM",
 			exitCode: undefined,

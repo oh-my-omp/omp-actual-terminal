@@ -27,7 +27,8 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 			yield_time_ms: 6000,
 		});
 		assert.ok(Date.now() - started < 5000, "the deadline, not the yield, must end the call");
-		assert.equal(r.details.job_id, undefined);
+		assert.equal(r.details.running, false);
+		assert.equal(typeof r.details.job_id, "string");
 		assert.equal(r.details.status, "exited");
 		assert.match(r.details.output, /before-deadline/);
 		assert.match(r.details.failure_message ?? "", /timeout: ended after 1s/);
@@ -50,16 +51,16 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		assert.ok(listed.details.sessions.find((s) => s.job_id === r.details.job_id)?.monitor);
 	});
 
-	it("names the code once when notify's monitor finds the terminal already ended", async () => {
-		const stall = setTimeout(() => Bun.sleepSync(600), 60);
-		try {
-			const r = await h.call("bash", { command: "sleep 0.2", pty: true, title: "Gone", notify: "never-printed", yield_time_ms: 5000 });
-			assert.equal(r.details.exit_code, 0);
-			assert.equal(r.details.monitor, "not started (job_not_running): terminal is no longer running");
-			assert.ok(textOf(r).split("\n").includes(`monitor: ${r.details.monitor}`), textOf(r));
-		} finally {
-			clearTimeout(stall);
-		}
+	it("a command that ends within the call returns its final result, reports its monitor as started, and sends no notice afterwards", async () => {
+		const r = await h.call("bash", { command: "sleep 0.2", pty: true, title: "Gone", notify: "never-printed", yield_time_ms: 5000 });
+		assert.equal(r.details.running, false);
+		assert.equal(r.details.exit_code, 0);
+		assert.equal(typeof r.details.job_id, "string");
+		assert.equal(r.details.monitor, 'started condition="never-printed"');
+		assert.ok(textOf(r).split("\n").includes(`monitor: ${r.details.monitor}`), textOf(r));
+		const before = notices(h).length;
+		await Bun.sleep(800);
+		assert.deepEqual(notices(h).slice(before), []);
 	});
 
 	it("names the code once when the call is cancelled before notify's monitor starts", async () => {

@@ -41,7 +41,7 @@ export function bashDocumentation(ompBash: () => string): Documentation {
 		},
 		{
 			name: "lifecycle",
-			when: "before relying on a terminal after its command returned, when a notice mentions a reclaim, or before setting `on_exit: wake`",
+			when: "before ending your run or going idle with a terminal open, when an operation answers that a terminal is unknown, closed or another agent's, or before setting `on_exit: wake`",
 			body: file("lifecycle.md"),
 		},
 		{
@@ -63,7 +63,7 @@ export const writeStdinDocumentation = documented("write_stdin", "Send input to 
 export const setOnExitDocumentation = documented("set_on_exit", "Change a terminal's on_exit policy without stopping the process.", [
 	{
 		name: "wake",
-		when: "before arming or disarming an exit wake, including after a terminal is evicted",
+		when: "before arming or disarming an exit wake",
 		body: file("set-on-exit-wake.md"),
 	},
 ]);
@@ -80,21 +80,21 @@ export const monitorDocumentation = documented(
 	],
 );
 
-export const killSessionDocumentation = documented("kill_session", "Terminate a terminal's process, escalating to SIGKILL after 2 s.", [
+export const killSessionDocumentation = documented("kill_session", "End a terminal you opened, escalating to SIGKILL after 2 s.", [
 	{
 		name: "termination",
-		when: "before terminating a terminal, or when termination fails or the terminal stays listed",
+		when: "before terminating a terminal, or when termination fails",
 		body: file("kill-session-termination.md"),
 	},
 ]);
 
 export const listSessionsDocumentation = documented(
 	"list_sessions",
-	"List this omp run's terminals, running or returned and not yet reclaimed, with lifecycle state.",
+	"List the terminals you opened that are still open, with their `job_id` and state.",
 	[
 		{
 			name: "inventory",
-			when: "before interpreting the inventory, lifecycle state or exit-wake effects of a listing",
+			when: "before interpreting a listing, or when looking for a terminal it does not show",
 			body: file("list-sessions-inventory.md"),
 		},
 	],

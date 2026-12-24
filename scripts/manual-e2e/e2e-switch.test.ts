@@ -5,71 +5,87 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { IS_WINDOWS } from "../../src/shell.ts";
-import { createHarness, waitFor } from "../../tests/harness.ts";
+import { createHarness } from "../../tests/harness.ts";
 
-it("session_switch to a new or different session clears running and returned terminals and suppresses old notices, while session_branch and same-session reload keep them", async () => {
+it("switching to another conversation and session_branch end the terminals, while reloading the same session file keeps them", async () => {
 	const cwd = process.cwd();
 	const dir = mkdtempSync(join(tmpdir(), "omp-terminal-switch-"));
 	try {
 		const sessionManager = SessionManager.create(cwd, dir);
 		await sessionManager.ensureOnDisk();
-		const fileC = sessionManager.getSessionFile();
-		assert.ok(fileC);
+		const firstFile = sessionManager.getSessionFile();
+		assert.ok(firstFile);
 		await sessionManager.newSession();
 		const h = await createHarness({ cwd, sessionManager });
-		const list = async () => (await h.call("list_sessions", {})).details;
+		const list = async () => (await h.call("list_sessions", {})).details.sessions;
+		const ids = async () => (await list()).map((session) => session.job_id);
+		const openLive = async (title: string) => {
+			const { details } = await h.call("bash", { pty: true, title, command: "sleep 15", yield_time_ms: 250, on_exit: "wake" });
+			assert.equal(details.running, true);
+			const id = details.job_id;
+			assert.ok(id !== undefined, JSON.stringify(details));
+			const pid = (await list()).find((session) => session.job_id === id)?.pid;
+			assert.ok(typeof pid === "number");
+			return { id, pid };
+		};
+		const alive = (pid: number): void => {
+			if (!IS_WINDOWS) process.kill(pid, 0);
+		};
+		const gone = (pid: number): void => {
+			if (!IS_WINDOWS) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+		};
 		try {
 			await h.start();
-			const exited = await h.call("bash", {
-				pty: true,
-				title: "PrevExited",
-				command: "sleep 0.4; exit 3",
-				yield_time_ms: 250,
-				on_exit: "wake",
-			});
-			assert.equal(exited.details.status, "running");
-			assert.ok(
-				await waitFor(async () => {
-					const sessions = await list();
-					return sessions.running_count === 0 && sessions.returned_count === 1;
-				}),
-			);
-			const live = await h.call("bash", { pty: true, title: "PrevLive", command: "sleep 15", yield_time_ms: 250, on_exit: "wake" });
-			assert.equal(live.details.status, "running");
-			const livePid = (await list()).sessions.find((s) => s.job_id === live.details.job_id)?.pid;
-			const kept = new Set([live.details.job_id, exited.details.job_id]);
+
+			const reloaded = await openLive("KeptOnSameFileReload");
 			await sessionManager.ensureOnDisk();
-			const previousSessionFile = sessionManager.getSessionFile();
-			assert.ok(previousSessionFile);
+			const currentFile = sessionManager.getSessionFile();
+			assert.ok(currentFile);
 			const current = h.contextFor({ sessionManager });
-			await h.emit({ type: "session_branch", reason: "branch", previousSessionFile }, current);
-			assert.deepEqual(new Set((await list()).sessions.map((s) => s.job_id)), kept);
-			await sessionManager.setSessionFile(previousSessionFile);
-			await h.emit({ type: "session_switch", reason: "resume", previousSessionFile }, current);
-			assert.deepEqual(new Set((await list()).sessions.map((s) => s.job_id)), kept);
+			await h.emit({ type: "session_switch", reason: "resume", previousSessionFile: currentFile }, current);
+			assert.deepEqual(await ids(), [reloaded.id]);
+			alive(reloaded.pid);
 
-			const beforeSwitch = h.sent.length;
+			const beforeBranch = h.sent.length;
+			await h.emit({ type: "session_branch", reason: "branch", previousSessionFile: currentFile }, current);
+			assert.deepEqual(await ids(), []);
+			gone(reloaded.pid);
+			await h.emit({ type: "agent_end", messages: [], willContinue: false, awaitingAsyncWork: false }, current);
+			await Bun.sleep(400);
+			assert.deepEqual(h.sent.slice(beforeBranch), []);
+
+			const branched = await openLive("EndedByNewSession");
 			await sessionManager.newSession();
-			const ctxB = h.contextFor({ sessionManager });
-			await h.emit({ type: "session_switch", reason: "new", previousSessionFile }, ctxB);
-			assert.deepEqual((await list()).sessions, []);
-			if (!IS_WINDOWS) {
-				assert.ok(typeof livePid === "number");
-				assert.throws(() => process.kill(livePid, 0), { code: "ESRCH" });
-			}
-			await h.emit({ type: "agent_end", messages: [], willContinue: false, awaitingAsyncWork: false }, ctxB);
-			await Bun.sleep(300);
-			assert.deepEqual(h.sent.slice(beforeSwitch), []);
+			const ctxNew = h.contextFor({ sessionManager });
+			const beforeNew = h.sent.length;
+			await h.emit({ type: "session_switch", reason: "new", previousSessionFile: currentFile }, ctxNew);
+			assert.deepEqual(await ids(), []);
+			gone(branched.pid);
+			await h.emit({ type: "agent_end", messages: [], willContinue: false, awaitingAsyncWork: false }, ctxNew);
+			await Bun.sleep(400);
+			assert.deepEqual(h.sent.slice(beforeNew), []);
 
-			const liveB = await h.call("bash", { pty: true, title: "SessBLive", command: "sleep 15", yield_time_ms: 250 });
-			assert.equal(liveB.details.status, "running");
-			const fileB = sessionManager.getSessionFile();
-			await sessionManager.setSessionFile(fileC);
-			const ctxC = h.contextFor({ sessionManager });
-			await h.emit({ type: "session_switch", reason: "resume", previousSessionFile: fileB }, ctxC);
-			assert.deepEqual((await list()).sessions, []);
-			await h.emit({ type: "agent_end", messages: [], willContinue: false, awaitingAsyncWork: false }, ctxC);
-			assert.deepEqual(h.sent.slice(beforeSwitch), []);
+			const switched = await openLive("EndedByOtherFile");
+			await sessionManager.ensureOnDisk();
+			const otherFile = sessionManager.getSessionFile();
+			assert.ok(otherFile);
+			await sessionManager.setSessionFile(firstFile);
+			const ctxFirst = h.contextFor({ sessionManager });
+			const beforeOther = h.sent.length;
+			await h.emit({ type: "session_switch", reason: "resume", previousSessionFile: otherFile }, ctxFirst);
+			assert.deepEqual(await ids(), []);
+			gone(switched.pid);
+			await h.emit({ type: "agent_end", messages: [], willContinue: false, awaitingAsyncWork: false }, ctxFirst);
+			await Bun.sleep(400);
+			assert.deepEqual(h.sent.slice(beforeOther), []);
+
+			const kept = await openLive("KeptOnOtherFileReload");
+			await sessionManager.ensureOnDisk();
+			await h.emit({ type: "session_switch", reason: "resume", previousSessionFile: firstFile }, ctxFirst);
+			assert.deepEqual(await ids(), [kept.id]);
+			alive(kept.pid);
+			await h.call("kill_session", { job_id: kept.id });
+			assert.deepEqual(await ids(), []);
 		} finally {
 			await h.shutdown();
 		}

@@ -20,6 +20,10 @@ export function shellBase(shellBin: string): string {
 	return base.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
 }
 
+export function posixQuote(text: string): string {
+	return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
 const POSIX_SHELL_PATTERN = /(?:^|[\\/])(?:sh|bash|dash|ash|ksh|zsh)(?:\.exe)?$/i;
 
 export function isPosixShell(shell: string): boolean {

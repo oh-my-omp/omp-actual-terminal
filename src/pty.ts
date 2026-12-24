@@ -2,10 +2,17 @@ import { spawn as cpSpawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { resolve as resolvePath } from "node:path";
 
+import { sessionGroups } from "./session-processes.ts";
 import { findOnPath, IS_WINDOWS, isFile, resolveBinary } from "./shell.ts";
 
 export const DEFAULT_PTY_COLS = 120;
 export const DEFAULT_PTY_ROWS = 80;
+
+const LEFTOVER_TERM_GRACE_MS = 500;
+const LEFTOVER_KILL_GRACE_MS = 500;
+const EXIT_POLL_MS = 20;
+const DRAINED_AFTER_QUIET_POLLS = 10;
+const DRAIN_LIMIT_MS = 2000;
 
 export interface SpawnOptions {
 	command: readonly string[];
@@ -19,16 +26,12 @@ export type ExitCallback = (exitCode: number | null, signal: NodeJS.Signals | nu
 
 export interface SpawnedChild {
 	readonly pid: number | undefined;
-	readonly processExited: boolean;
-	readonly processExit: ProcessExit | undefined;
 	write(data: Uint8Array): boolean;
 	/** Changes the terminal's size the child sees; false once the terminal is gone. */
 	resize(cols: number, rows: number): boolean;
 	onData(handler: (chunk: Uint8Array) => void): () => void;
 	onExit(handler: ExitCallback): void;
-	onProcessExit(handler: (exit: ProcessExit) => void): () => void;
 	kill(signal?: NodeJS.Signals): void;
-	signalGroup(signal: NodeJS.Signals | 0): boolean;
 }
 
 type BunPtyProcess = Pick<Bun.Subprocess, "pid" | "terminal">;
@@ -88,13 +91,29 @@ function killWindowsTree(pid: number): void {
 	}
 }
 
-function sendSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
-	try {
-		process.kill(pid, signal);
-		return true;
-	} catch {
-		return false;
+function signalSession(leader: number, signal: NodeJS.Signals): void {
+	for (const group of sessionGroups(leader)) {
+		try {
+			process.kill(-group, signal);
+		} catch {}
 	}
+}
+
+async function sessionGone(leader: number, withinMs: number, beforeWait: () => void): Promise<boolean> {
+	const deadline = performance.now() + withinMs;
+	while (sessionGroups(leader).size > 0) {
+		if (performance.now() >= deadline) return false;
+		beforeWait();
+		await Bun.sleep(EXIT_POLL_MS);
+	}
+	return true;
+}
+
+async function endLeftovers(leader: number): Promise<void> {
+	signalSession(leader, "SIGTERM");
+	signalSession(leader, "SIGCONT");
+	if (await sessionGone(leader, LEFTOVER_TERM_GRACE_MS, () => {})) return;
+	await sessionGone(leader, LEFTOVER_KILL_GRACE_MS, () => signalSession(leader, "SIGKILL"));
 }
 
 function notifyEach<A extends unknown[]>(handlers: Iterable<(...args: A) => void>, ...args: A): void {
@@ -103,10 +122,6 @@ function notifyEach<A extends unknown[]>(handlers: Iterable<(...args: A) => void
 			handler(...args);
 		} catch {}
 	}
-}
-
-function killPosixProcessGroup(pid: number, signal: NodeJS.Signals): void {
-	if (!sendSignal(-pid, signal)) sendSignal(pid, signal);
 }
 
 function assertSpawnable(opts: SpawnOptions): void {
@@ -121,11 +136,11 @@ export function spawnChild(opts: SpawnOptions): SpawnedChild {
 	return spawnBunPty(requireBunRuntime(), opts);
 }
 
-export type ProcessExit = {
-	exitCode: number | null;
-	signal: NodeJS.Signals | null;
-	failureMessage?: string;
-};
+interface ProcessExit {
+	readonly exitCode: number | null;
+	readonly signal: NodeJS.Signals | null;
+	readonly failureMessage?: string;
+}
 
 function bunSignalName(signalCode: number | string | null): NodeJS.Signals | null {
 	if (typeof signalCode === "number") return signalCode === 0 ? null : signalNameFromNumber(signalCode);
@@ -142,10 +157,10 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 
 	const dataHandlers = new Set<(chunk: Uint8Array) => void>();
 	const exitHandlers = new Set<ExitCallback>();
-	const processExitHandlers = new Set<(exit: ProcessExit) => void>();
-	let processExited = false;
+	let leftoversEnded = false;
 	let terminalClosed = false;
 	let finalized = false;
+	let chunksSeen = 0;
 	let processExit: ProcessExit | undefined;
 	let terminal: Bun.Terminal | undefined;
 	let bufferingInitialData = true;
@@ -153,6 +168,7 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 
 	const emitData = (chunk: Uint8Array) => {
 		if (finalized) return;
+		chunksSeen++;
 		if (bufferingInitialData) {
 			pendingData.push(chunk.slice());
 			return;
@@ -161,11 +177,35 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 	};
 
 	const finalize = () => {
-		if (finalized || !terminalClosed || !processExit) return;
+		if (finalized || !terminalClosed || !leftoversEnded || !processExit) return;
 		finalized = true;
 		notifyEach(exitHandlers, processExit.exitCode, processExit.signal, processExit.failureMessage);
 		exitHandlers.clear();
 		dataHandlers.clear();
+	};
+
+	const drained = async (): Promise<void> => {
+		const deadline = performance.now() + DRAIN_LIMIT_MS;
+		let seen = chunksSeen;
+		let quietPolls = 0;
+		while (!terminalClosed && quietPolls < DRAINED_AFTER_QUIET_POLLS && performance.now() < deadline) {
+			await Bun.sleep(EXIT_POLL_MS);
+			quietPolls = chunksSeen === seen ? quietPolls + 1 : 0;
+			seen = chunksSeen;
+		}
+	};
+
+	const closeAfterExit = async (leader: number): Promise<void> => {
+		if (sessionGroups(leader).size > 0) await endLeftovers(leader);
+		leftoversEnded = true;
+		terminalClosed ||= terminal?.closed === true;
+		finalize();
+		if (finalized) return;
+		await drained();
+		if (terminalClosed) return;
+		terminal?.close();
+		terminalClosed = true;
+		finalize();
 	};
 
 	const child = runtime.spawn([file, ...args], {
@@ -186,7 +226,6 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 			},
 		},
 		onExit(subprocess, exitCode, signalCode, error) {
-			processExited = true;
 			terminal = subprocess.terminal ?? terminal;
 			const signal = bunSignalName(signalCode);
 			processExit = {
@@ -194,10 +233,7 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 				signal,
 				...(error ? { failureMessage: `process error: ${error.message}` } : {}),
 			};
-			if (terminal?.closed) terminalClosed = true;
-			notifyEach(processExitHandlers, processExit);
-			processExitHandlers.clear();
-			finalize();
+			void closeAfterExit(subprocess.pid);
 		},
 	});
 	terminal = child.terminal;
@@ -205,15 +241,9 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 
 	return {
 		pid: child.pid,
-		get processExited() {
-			return processExited;
-		},
-		get processExit() {
-			return processExit;
-		},
 		write(data) {
 			const activeTerminal = terminal;
-			if (finalized || processExited || !activeTerminal || activeTerminal.closed) return false;
+			if (processExit || !activeTerminal || activeTerminal.closed) return false;
 			try {
 				activeTerminal.write(data);
 				return true;
@@ -223,7 +253,7 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 		},
 		resize(cols, rows) {
 			const activeTerminal = terminal;
-			if (finalized || processExited || !activeTerminal || activeTerminal.closed) return false;
+			if (processExit || !activeTerminal || activeTerminal.closed) return false;
 			try {
 				activeTerminal.resize(cols, rows);
 				return true;
@@ -248,35 +278,10 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 			}
 			exitHandlers.add(handler);
 		},
-		onProcessExit(handler) {
-			if (processExit) {
-				const exit = processExit;
-				let active = true;
-				queueMicrotask(() => {
-					if (active) handler(exit);
-				});
-				return () => {
-					active = false;
-				};
-			}
-			processExitHandlers.add(handler);
-			return () => processExitHandlers.delete(handler);
-		},
 		kill(signal = "SIGTERM") {
 			if (finalized) return;
-			if (IS_WINDOWS) {
-				if (!processExited) killWindowsTree(child.pid);
-				return;
-			}
-			if (!processExited) {
-				killPosixProcessGroup(child.pid, signal);
-				return;
-			}
-			sendSignal(-child.pid, signal);
-		},
-		signalGroup(signal) {
-			if (IS_WINDOWS) return false;
-			return sendSignal(-child.pid, signal);
+			if (!IS_WINDOWS) signalSession(child.pid, signal);
+			else if (!processExit) killWindowsTree(child.pid);
 		},
 	};
 }

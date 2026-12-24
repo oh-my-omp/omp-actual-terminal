@@ -36,8 +36,6 @@ function finalScreen(text: string): FinalScreenOutput {
 	const lines = text.split("\n");
 	return {
 		kind: "final-screen",
-		terminalId: "test",
-		terminalUrl: "term://test",
 		projection: {
 			view: { screen: "normal", cols: 120, rows: lines.length, cursor: { row: 1, col: 1 } },
 			retainedLines: lines,
@@ -67,9 +65,10 @@ const exitedDetails: ProcessResultDetails = {
 
 const processInput: FinalizeProcessInput = {
 	operation: "bash",
+	running: false,
 	wallTimeSec: 0.25,
 	collected: finalScreen("last output\n"),
-	jobId: undefined,
+	terminalId: undefined,
 	exitCode: 0,
 	signal: null,
 	failure: null,
@@ -80,7 +79,7 @@ const killInput: FinalizeKillInput = {
 	wallTimeSec: 0.003,
 	collected: finalScreen("last output\n"),
 	totalBytes: 12,
-	jobId: "bg_1",
+	terminalId: "5e8d2b1c4a90",
 	pid: 45828,
 	requestedSignal: "SIGTERM",
 	exitCode: undefined,
@@ -129,7 +128,7 @@ describe("omp shell result presentation", () => {
 	});
 
 	for (const operation of ["bash", "write_stdin"] as const) {
-		it(`presents a yielded live ${operation} result as backgrounded`, () => {
+		it(`presents a yielded live ${operation} result as open`, () => {
 			const details: ProcessResultDetails = {
 				chunk_id: "6cba2f",
 				wall_time_seconds: 0.501,
@@ -140,16 +139,16 @@ describe("omp shell result presentation", () => {
 				operation,
 				status: "running",
 				running: true,
-				job_id: "bg_1",
+				job_id: "0f3c9a5d7b21",
 				cwd: "/repo",
 				command: "sleep 3; echo done",
 				tool_time_utc: "2026-10-10T11:34:59.455Z",
 			};
 			const view = processView(details);
-			assert.equal(view.kind, "backgrounded");
+			assert.equal(view.kind, "open");
 			assert.deepEqual(toShellResult(view), {
 				content: [{ type: "text", text: "" }],
-				details: { wallTimeMs: 501, async: { state: "running", jobId: "bg_1", type: "bash" } },
+				details: { wallTimeMs: 501, terminalId: "0f3c9a5d7b21" },
 				isError: false,
 			});
 		});
@@ -157,7 +156,7 @@ describe("omp shell result presentation", () => {
 
 	it("presents partial details as streaming without terminal or background metadata", () => {
 		const details = {
-			job_id: "bg_1",
+			job_id: "0f3c9a5d7b21",
 			pid: 45842,
 			running: true,
 			total_bytes: 18,
@@ -259,37 +258,18 @@ describe("omp shell result presentation", () => {
 		});
 	});
 
-	for (const isError of [false, undefined]) {
-		it(`marks no-such-session kill as an error with outer isError=${isError}`, () => {
-			const view = parseResultView(
-				{
-					details: { operation: "kill_session", status: "kill_failed", running: false, job_id: "bg_9", found: false },
-					content: [{ type: "text", text: "No such terminal: bg_9" }],
-					isError,
-				},
-				false,
-			);
-			assert.deepEqual(view, { kind: "message", text: "No such terminal: bg_9", isError: true });
-			assert.deepEqual(toShellResult(view), {
-				content: [{ type: "text", text: "No such terminal: bg_9" }],
-				details: {},
-				isError: true,
-			});
-		});
-	}
-
 	it("preserves thrown-error text and error status without details", () => {
 		const view = parseResultView(
 			{
 				details: undefined,
-				content: [{ type: "text", text: "unknown job_id: bg_999999" }],
+				content: [{ type: "text", text: "unknown job_id: 0f3c9a5d7b21" }],
 				isError: true,
 			},
 			false,
 		);
-		assert.deepEqual(view, { kind: "message", text: "unknown job_id: bg_999999", isError: true });
+		assert.deepEqual(view, { kind: "message", text: "unknown job_id: 0f3c9a5d7b21", isError: true });
 		assert.deepEqual(toShellResult(view), {
-			content: [{ type: "text", text: "unknown job_id: bg_999999" }],
+			content: [{ type: "text", text: "unknown job_id: 0f3c9a5d7b21" }],
 			details: {},
 			isError: true,
 		});
@@ -342,17 +322,21 @@ describe("omp shell result presentation", () => {
 
 describe("omp shell argument presentation", () => {
 	it("describes required input, escaped stdin, and base64 byte counts as shell comments", () => {
-		assert.deepEqual(writeStdinShellArgs({ job_id: "bg_1" }), { command: "# stdin → bg_1: (input required)" });
-		assert.deepEqual(writeStdinShellArgs({ job_id: "bg_1", chars: "" }), { command: "# stdin → bg_1: (input required)" });
-		assert.deepEqual(writeStdinShellArgs({ job_id: "bg_1", chars: "q\n" }), { command: '# stdin → bg_1: "q\\n"' });
-		assert.deepEqual(writeStdinShellArgs({ job_id: "bg_1", chars_b64: "aGk=" }), { command: "# stdin → bg_1: 2 bytes" });
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# stdin → 0f3c9a5d7b21: (input required)" });
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars: "" }), {
+			command: "# stdin → 0f3c9a5d7b21: (input required)",
+		});
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars: "q\n" }), { command: '# stdin → 0f3c9a5d7b21: "q\\n"' });
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars_b64: "aGk=" }), {
+			command: "# stdin → 0f3c9a5d7b21: 2 bytes",
+		});
 		assert.deepEqual(writeStdinShellArgs({}), { command: "# stdin → ?: (input required)" });
 		assert.deepEqual(writeStdinShellArgs(undefined), { command: "# stdin → ?: (input required)" });
 	});
 
 	it("describes default and custom kill signals, including streamed missing args", () => {
-		assert.deepEqual(killShellArgs({ job_id: "bg_1" }), { command: "# kill bg_1 (SIGTERM)" });
-		assert.deepEqual(killShellArgs({ job_id: "bg_1", signal: "SIGINT" }), { command: "# kill bg_1 (SIGINT)" });
+		assert.deepEqual(killShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# kill 0f3c9a5d7b21 (SIGTERM)" });
+		assert.deepEqual(killShellArgs({ job_id: "0f3c9a5d7b21", signal: "SIGINT" }), { command: "# kill 0f3c9a5d7b21 (SIGINT)" });
 		assert.deepEqual(killShellArgs(undefined), { command: "# kill ? (SIGTERM)" });
 	});
 });
@@ -452,7 +436,7 @@ describe("omp shell card hooks", () => {
 		assert.equal(glyphOf(headOf(call))?.kind, "spinner");
 		const streaming = cardNode(
 			bash.renderResult(
-				{ details: { operation: "bash", job_id: "bg_1", running: true, output: "tick\n" }, content: [] },
+				{ details: { operation: "bash", job_id: "0f3c9a5d7b21", running: true, output: "tick\n" }, content: [] },
 				{ expanded: false, isPartial: true },
 				undefined,
 				{ command: "sleep 9", pty: true },
@@ -500,12 +484,36 @@ describe("omp shell card hooks", () => {
 		});
 
 		const background: AgentToolResult = {
-			details: { async: { state: "running", jobId: "bg_7", type: "bash" } },
+			details: { async: { state: "running", jobId: "3d9e1f7a2c64", type: "bash" } },
 			content: [],
 		};
 		const live = cardNode(bash.renderResult(background, collapsed, undefined, { command: "sleep 9" }));
 		assert.equal(glyphOf(headOf(live)), undefined);
 		assert.equal(spanTokens(lastText(live))[0]?.s, "warning");
+	});
+
+	it("names an open terminal and a native background job in the footer", () => {
+		const terminal = cardNode(
+			bash.renderResult(
+				{
+					details: { operation: "bash", status: "running", job_id: "0f3c9a5d7b21", running: true, output: "tick\n" },
+					content: [],
+				},
+				collapsed,
+				undefined,
+				{ command: "sleep 9", pty: true },
+			),
+		);
+		assert.equal(spanTokens(lastText(terminal))[0]?.t, "background · terminal 0f3c9a5d7b21");
+		const job = cardNode(
+			bash.renderResult(
+				{ details: { async: { state: "running", jobId: "3d9e1f7a2c64", type: "bash" } }, content: [] },
+				collapsed,
+				undefined,
+				{ command: "sleep 9" },
+			),
+		);
+		assert.equal(spanTokens(lastText(job))[0]?.t, "background · job 3d9e1f7a2c64");
 	});
 });
 
@@ -533,7 +541,7 @@ describe("host presentation activation", () => {
 		const factory = withHostPresentation((host): ActivatedExtension => {
 			activations++;
 			host.registerTool(definition);
-			return { store: () => new SessionStore({ maxSessions: 10, lruProtectedCount: 2 }), kill: async () => false };
+			return { store: () => new SessionStore(), kill: async () => false };
 		});
 		assert.throws(() => factory(api), {
 			name: "Error",

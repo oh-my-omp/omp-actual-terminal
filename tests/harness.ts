@@ -8,14 +8,18 @@ import type {
 	ExtensionUIContext,
 	SendMessageHandler,
 } from "@oh-my-pi/pi-coding-agent";
-import type { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { BUILTIN_TOOLS, Settings, type ToolSession } from "@oh-my-pi/pi-coding-agent";
+import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/noop-ui-context";
 import type { ExtensionRuntime as RuntimeActions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
+import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { type NormalizedCustomMessagePayload, normalizeCustomMessagePayload } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import type { AgentHost } from "../src/agent-park.ts";
+import { type AgentHost, agentHostOf } from "../src/agent-run.ts";
 import type { BashParams } from "../src/bash-tool.ts";
 import {
 	activate,
@@ -36,13 +40,12 @@ import type { MonitorScriptResult } from "../src/script-result.ts";
 import type { ShellHost } from "../src/shell-host.ts";
 import type { StopHost } from "../src/stop-gate.ts";
 import type { TerminalHost } from "../src/terminal-host.ts";
-import type { LifecycleClock } from "../src/terminal-lifecycle.ts";
-import { parseNotices, type RenderedNotice } from "../src/terminal-notice.ts";
+import { type NoticeTimers, parseNotices, type RenderedNotice } from "../src/terminal-notice.ts";
 import { type RecordPlace, recordPlace } from "../src/terminal-record.ts";
 import { readTerminal } from "../src/terminal-resource.ts";
 import type { TerminalProjection } from "../src/terminal-screen.ts";
 import type { ProcessResultDetails } from "../src/tool-result.ts";
-import { type SessionTools, stubBoundSession, stubJobManager, stubShellHost, stubTerminalHost } from "./stub-shell.ts";
+import { type SessionTools, stubBoundSession, stubShellHost, stubTerminalHost } from "./stub-shell.ts";
 
 export interface ToolContract {
 	readonly bash: { readonly params: BashParams; readonly details: ProcessResultDetails };
@@ -73,15 +76,116 @@ export interface Notification {
 	readonly type: Parameters<ExtensionUIContext["notify"]>[1];
 }
 
+export const MAIN_AGENT: ExtensionAgentIdentity = { kind: "main", id: "Main", name: "main", depth: 0 };
+
+export function subagent(id: string): ExtensionAgentIdentity {
+	return { kind: "sub", id, name: "task", depth: 1, parentId: MAIN_AGENT.id };
+}
+
+interface AgentRun {
+	runStartedAt: number | undefined;
+	dispose: () => Promise<void>;
+}
+
+export interface PluginInstances {
+	readonly shutdown: () => Promise<void>;
+	readonly revive: () => Promise<void>;
+}
+
+export class OmpAgents {
+	readonly registry = new AgentRegistry();
+	readonly lifecycle = new AgentLifecycleManager(this.registry);
+	readonly jobs: AsyncJobManager;
+	readonly host: AgentHost = agentHostOf(this.registry, () => this.lifecycle);
+	private readonly runs = new Map<string, AgentRun>();
+
+	constructor(maxRunningJobs = 100) {
+		this.jobs = new AsyncJobManager({ maxRunningJobs });
+	}
+
+	launch(id: string): AgentRef {
+		const run: AgentRun = { runStartedAt: Date.now(), dispose: async () => {} };
+		this.runs.set(id, run);
+		return this.registry.register({
+			id,
+			displayName: id,
+			kind: "sub",
+			parentId: MAIN_AGENT.id,
+			// SAFETY: the registry and the lifecycle read only `runStartedAt` and `dispose` of a session that is never messaged.
+			session: run as unknown as AgentSessionHandle,
+			status: "running",
+		});
+	}
+
+	ref(id: string): AgentRef {
+		const ref = this.registry.get(id);
+		if (ref === undefined) throw new Error(`no agent ${id}`);
+		return ref;
+	}
+
+	accept(id: string): void {
+		this.registry.markResultAccepted(id, this.ref(id));
+	}
+
+	idle(id: string): void {
+		const run = this.runs.get(id);
+		if (run !== undefined) run.runStartedAt = undefined;
+		this.registry.setStatus(id, "idle", this.ref(id));
+	}
+
+	async finishFirstRun(id: string, instances?: PluginInstances): Promise<void> {
+		this.idle(id);
+		await this.jobs.cancelAndReapOwnerJobs(id, Date.now() + 5000);
+		const run = this.runs.get(id);
+		const { session } = this.ref(id);
+		if (instances === undefined || run === undefined || session === null) {
+			this.lifecycle.adopt(id, { idleTtlMs: 0 }, this.ref(id));
+			return;
+		}
+		run.dispose = instances.shutdown;
+		const revive = async (ref: AgentRef): Promise<AgentSessionHandle> => {
+			this.registry.attachSession(id, session, ref.sessionFile, ref);
+			this.registry.setStatus(id, "running", ref);
+			await instances.revive();
+			return session;
+		};
+		this.lifecycle.adopt(id, { idleTtlMs: 0, revive }, this.ref(id));
+	}
+
+	resume(id: string): void {
+		const run = this.runs.get(id);
+		if (run !== undefined) run.runStartedAt = Date.now();
+		this.registry.setStatus(id, "running", this.ref(id));
+	}
+
+	wakeRow(id: string): { readonly progress: (text: string) => Promise<void>; readonly settle: () => void } {
+		const settled = Promise.withResolvers<string>();
+		let report: ((text: string) => Promise<void>) | undefined;
+		this.jobs.register(
+			"task",
+			id,
+			({ reportProgress }) => {
+				report = reportProgress;
+				return settled.promise;
+			},
+			{ id, agentId: id, ownerId: MAIN_AGENT.id },
+		);
+		return { progress: async (text) => report?.(text), settle: () => settled.resolve("answered") };
+	}
+
+	kill(id: string): void {
+		this.registry.setStatus(id, "aborted", this.ref(id));
+	}
+}
+
 export interface HarnessOptions {
 	readonly host?: Partial<TerminalHost>;
 	readonly bound?: boolean;
 	readonly sessionTools?: SessionTools;
-	readonly jobs?: AsyncJobManager;
-	readonly lifecycleClock?: LifecycleClock;
+	readonly omp?: OmpAgents;
+	readonly timers?: NoticeTimers;
 	readonly stopHost?: StopHost;
 	readonly pluginSettings?: PluginSettingsReader;
-	readonly agentHost?: AgentHost;
 	readonly shellHost?: ShellHost;
 	readonly agent?: ExtensionAgentIdentity;
 	readonly cwd?: string;
@@ -96,6 +200,7 @@ export interface HarnessOptions {
 export interface Harness {
 	readonly extension: Extension;
 	readonly activated: ActivatedExtension;
+	readonly omp: OmpAgents;
 	readonly events: EventBus;
 	readonly context: ExtensionContext;
 	readonly sessionManager: SessionManager;
@@ -112,11 +217,11 @@ export interface Harness {
 	emit(event: ExtensionEvent, context?: ExtensionContext): Promise<unknown[]>;
 	contextFor(members: Partial<Pick<ExtensionContext, "sessionManager" | "agent" | "ui" | "hasUI" | "cwd">>): ExtensionContext;
 	notices(): RenderedNotice[];
+	readUrl(url: string): Promise<string>;
+	writeUrl(url: string, content: string): Promise<AgentToolResult<unknown>>;
 	start(): Promise<void>;
 	shutdown(): Promise<void>;
 }
-
-export const MAIN_AGENT: ExtensionAgentIdentity = { kind: "main", id: "Main", name: "main", depth: 0 };
 
 function hasDetails<D>(result: AgentToolResult<D>): result is ToolResult<D> {
 	return result.details !== undefined;
@@ -159,10 +264,11 @@ export function uiContext(overrides: Partial<ExtensionUIContext> = {}): Extensio
 export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
 	const cwd = options.cwd ?? process.cwd();
 	const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd);
-	const jobs = options.jobs ?? stubJobManager();
+	const omp = options.omp ?? new OmpAgents();
+	const agent = options.agent ?? MAIN_AGENT;
 	const terminalHost = stubTerminalHost(
 		options.host,
-		options.bound === false ? undefined : stubBoundSession(sessionManager, jobs, options.sessionTools),
+		options.bound === false ? undefined : stubBoundSession(sessionManager, omp.jobs, options.sessionTools),
 	);
 	const sent: SentMessage[] = [];
 	const notifications: Notification[] = [];
@@ -181,7 +287,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			hasUI: members.hasUI ?? options.hasUI ?? false,
 			cwd: members.cwd ?? cwd,
 			sessionManager: members.sessionManager ?? sessionManager,
-			agent: members.agent ?? options.agent ?? MAIN_AGENT,
+			agent: members.agent ?? agent,
 			model: undefined,
 			invokeTool: options.invokeTool,
 		});
@@ -195,17 +301,12 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	let activated: ActivatedExtension | undefined;
 	const extension = await loadExtensionFromFactory(
 		(api) => {
-			activated = activate(
-				api,
-				undefined,
-				terminalHost,
-				undefined,
-				options.lifecycleClock ?? {},
-				options.stopHost,
-				options.pluginSettings,
-				options.agentHost,
-				options.shellHost ?? stubShellHost,
-			);
+			activated = activate(api, () => "dark", terminalHost, omp.host, {
+				timers: options.timers,
+				stopHost: options.stopHost,
+				pluginSettings: options.pluginSettings,
+				shellHost: options.shellHost ?? stubShellHost,
+			});
 		},
 		cwd,
 		events,
@@ -256,9 +357,19 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		if (!hasDetails(result)) throw new Error(`${name} returned no details`);
 		return result;
 	};
+	const toolSession: ToolSession = {
+		cwd,
+		hasUI: false,
+		getSessionFile: () => null,
+		getSessionSpawns: () => null,
+		getArtifactsDir: () => sessionManager.getArtifactsDir(),
+		getAgentId: () => agent.id,
+		settings: Settings.isolated({}),
+	};
 	return {
 		extension,
 		activated,
+		omp,
 		events,
 		context,
 		sessionManager,
@@ -271,6 +382,16 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		emit,
 		contextFor,
 		notices: () => sent.flatMap((entry) => parseNotices(entry.message.details) ?? []),
+		readUrl: async (url) => {
+			const read = await BUILTIN_TOOLS.read(toolSession);
+			if (read === null) throw new Error("omp has no read tool");
+			return textOf(await read.execute(`read-${++calls}`, { path: url }));
+		},
+		writeUrl: async (url, content) => {
+			const write = await BUILTIN_TOOLS.write(toolSession);
+			if (write === null) throw new Error("omp has no write tool");
+			return write.execute(`write-${++calls}`, { path: url, content });
+		},
 		start: async () => {
 			await emit({ type: "session_start" });
 		},

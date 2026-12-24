@@ -3,7 +3,7 @@ import { detectInputPrompt, inputWaitNotice } from "./input-wait.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
 import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monitor-subscription.ts";
 import { Gate, Notify } from "./notify.ts";
-import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type ProcessExit, type SpawnedChild, spawnChild } from "./pty.ts";
+import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type SpawnedChild, spawnChild } from "./pty.ts";
 import { SessionLog } from "./session-log.ts";
 import type { NoticeAlert } from "./terminal-notice.ts";
 import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
@@ -68,8 +68,7 @@ export interface SessionState {
 }
 
 export class ExecSession {
-	readonly id: string;
-	readonly terminalId = newTerminalId();
+	readonly id = newTerminalId();
 	readonly agentId: string;
 	private readonly conversationRecords: () => RecordPlace;
 	private records: RecordPlace;
@@ -109,13 +108,10 @@ export class ExecSession {
 		exitedAt: null,
 	};
 	private readonly exitListeners = new Set<(session: ExecSession) => void>();
-	private readonly readListeners = new Set<() => void>();
 	private readonly protocol: TerminalProtocolState;
-	private lastUsedAt: number;
 	private child!: SpawnedChild;
 
-	private constructor(id: string, opts: SessionSpawnOptions) {
-		this.id = id;
+	private constructor(opts: SessionSpawnOptions) {
 		this.agentId = opts.agentId;
 		this.conversationRecords = opts.records;
 		this.records = opts.records();
@@ -125,7 +121,6 @@ export class ExecSession {
 		this.title = opts.title;
 		this.cwd = opts.cwd;
 		this.startedAt = Date.now();
-		this.lastUsedAt = this.startedAt;
 		this.lastOutputAtMs = this.startedAt;
 		this.pid = undefined; // set in `start`
 		this.size = { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
@@ -134,7 +129,7 @@ export class ExecSession {
 			onWake: (body, current) => {
 				opts.onProtocolAlert?.({
 					notice: {
-						identity: { jobId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
+						identity: { terminalId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
 						body,
 					},
 					current,
@@ -143,8 +138,8 @@ export class ExecSession {
 		});
 	}
 
-	static spawn(id: string, opts: SessionSpawnOptions): ExecSession {
-		const self = new ExecSession(id, opts);
+	static spawn(opts: SessionSpawnOptions): ExecSession {
+		const self = new ExecSession(opts);
 
 		try {
 			prepareRecords(self.records);
@@ -209,7 +204,7 @@ export class ExecSession {
 		const screen = new TerminalScreen(cols, rows, (reply) => void self.write(reply), opts.appearance);
 		self.screen = screen;
 		const record: TerminalRecord = {
-			id: self.terminalId,
+			id: self.id,
 			agentId: self.agentId,
 			title: self.title,
 			command: self.displayCommand,
@@ -222,11 +217,9 @@ export class ExecSession {
 		self.record = record;
 		void openRecord(self.records, record).catch((error) => self.recordFailure(`failed to write the terminal record: ${errorText(error)}`));
 		holdOpen({
-			id: self.terminalId,
+			id: self.id,
+			agentId: self.agentId,
 			project: () => screen.project(),
-			onRead: () => {
-				for (const listener of self.readListeners) listener();
-			},
 			operations: undefined,
 		});
 		screen.onProtocolEvent((event) => self.protocol.apply(event));
@@ -305,7 +298,7 @@ export class ExecSession {
 			alerted = fingerprint;
 			onAlert({
 				notice: inputWaitNotice({
-					jobId: this.id,
+					terminalId: this.id,
 					title: this.title,
 					command: this.displayCommand,
 					prompt,
@@ -340,17 +333,26 @@ export class ExecSession {
 	}
 
 	get logPath(): string | undefined {
-		return logPathOf(this.records, this.terminalId);
+		return logPathOf(this.records, this.id);
 	}
 
 	noteEnd(cause: RecordCause): void {
 		if (this.endCause.kind !== "exit" || this.hasExited) return;
 		this.endCause = cause;
-		if (cause.kind === "conversation_ended") this.finalProjection = this.screen?.project();
+		switch (cause.kind) {
+			case "conversation_ended":
+			case "run_ended":
+				this.finalProjection = this.screen?.project();
+				return;
+			case "exit":
+			case "killed":
+			case "timeout":
+				return;
+		}
 	}
 
 	operatedBy(operations: TerminalOperations): void {
-		const held = openTerminal(this.terminalId);
+		const held = openTerminal(this.id);
 		if (held !== undefined) held.operations = operations;
 	}
 
@@ -364,9 +366,9 @@ export class ExecSession {
 		if (record === undefined) return;
 		this.finalProjection ??= this.screen?.project();
 		try {
-			if ((await readRecord(this.records, this.terminalId)) === undefined) {
+			if ((await readRecord(this.records, this.id)) === undefined) {
 				const moved = this.conversationRecords();
-				if ((await readRecord(moved, this.terminalId)) !== undefined) this.records = moved;
+				if ((await readRecord(moved, this.id)) !== undefined) this.records = moved;
 			}
 			await closeRecord(
 				this.records,
@@ -419,15 +421,6 @@ export class ExecSession {
 			});
 		}
 		return () => this.exitListeners.delete(listener);
-	}
-
-	onTerminalRead(listener: () => void): () => void {
-		this.readListeners.add(listener);
-		return () => this.readListeners.delete(listener);
-	}
-
-	onShellExit(listener: (exit: ProcessExit) => void): () => void {
-		return this.child?.onProcessExit(listener) ?? (() => {});
 	}
 
 	liveSnapshot(): TerminalSnapshot | undefined {
@@ -537,7 +530,7 @@ export class ExecSession {
 			const screen = this.screen;
 			if (!screen) return NO_OUTPUT;
 			opts.beforeObserve?.();
-			return { kind: "screen", observation: screen.observe(), terminalId: this.terminalId, terminalUrl: this.terminalUrl };
+			return { kind: "screen", observation: screen.observe() };
 		} finally {
 			detach();
 		}
@@ -549,27 +542,25 @@ export class ExecSession {
 		await this.closeRecord();
 		const projection = this.finalProjection;
 		if (projection === undefined) return NO_OUTPUT;
-		return { kind: "final-screen", projection, terminalId: this.terminalId, terminalUrl: `term://${this.terminalId}` };
+		return { kind: "final-screen", projection };
 	}
 
 	get terminalUrl(): string | undefined {
-		return this.record === undefined ? undefined : `term://${this.terminalId}`;
+		return this.record === undefined ? undefined : `term://${this.id}`;
 	}
 
 	async release(): Promise<void> {
-		this.readListeners.clear();
 		if (this.record !== undefined) {
 			await this.outputClosed.closed();
 			await this.closeRecord();
 		}
-		dropOpen(this.terminalId);
+		dropOpen(this.id);
 		this.detachScreen()?.release();
 	}
 
 	async releaseForShutdown(): Promise<void> {
-		this.readListeners.clear();
 		await this.closeRecord();
-		dropOpen(this.terminalId);
+		dropOpen(this.id);
 		this.detachScreen()?.release();
 	}
 
@@ -600,22 +591,6 @@ export class ExecSession {
 		return this.state.hasExited;
 	}
 
-	get shellExited(): boolean {
-		return this.child.processExited;
-	}
-
-	signalProcessGroup(signal: NodeJS.Signals | 0): boolean {
-		return this.child?.signalGroup(signal) ?? false;
-	}
-
-	processesRemain(): boolean {
-		return !this.hasExited || this.signalProcessGroup(0);
-	}
-
-	get shellExit(): ProcessExit | undefined {
-		return this.child?.processExit;
-	}
-
 	get exitCode(): number | null {
 		return this.state.exitCode;
 	}
@@ -638,17 +613,5 @@ export class ExecSession {
 
 	get lastOutputAt(): number {
 		return this.lastOutputAtMs;
-	}
-
-	get lastUsed(): number {
-		return this.lastUsedAt;
-	}
-
-	touch(): void {
-		this.lastUsedAt = Date.now();
-	}
-
-	terminate(signal: NodeJS.Signals = "SIGTERM"): void {
-		this.kill(signal);
 	}
 }

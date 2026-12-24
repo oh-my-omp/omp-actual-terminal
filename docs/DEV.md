@@ -71,25 +71,29 @@ indexed by concern:
 | The session-shell seed, shell process, URL mounts and terminal environment | `src/terminal-host.ts` (`loadTerminalHost`) |
 | Tool-owned topics (`read help://<tool>/<topic>`), short descriptions and topic indexes for all six PTY tools | `src/tool-docs.ts`, `src/topics/*.md`; typed definitions in `src/index.ts` |
 | Session lifecycle (spawn, write, kill, session-log wiring) | `src/session.ts` |
-| Session registry, LRU eviction, shutdown | `src/session-store.ts` |
-| Terminals as omp jobs: registration before spawn, the protocol status lines and screen as the job's progress, the job's status and last screen at the return, cancels from omp's jobs page; the root agent as owner | `src/terminal-job.ts`; `runTerminal`, `terminateSessionById` and `endRuntime` in `src/index.ts`; `rootAgentOf` in `src/session-binding.ts` |
+| An agent's open terminals and their limit | `src/session-store.ts`; the refusal at the limit in `openTerminalSession` (`src/index.ts`) |
+| Terminals as omp jobs: registration before spawn, the protocol status lines and screen as the job's progress, the job's status and last screen at the end, cancels from omp's jobs page; the main agent as the row's owner | `src/terminal-job.ts`; `openTerminalSession`, `terminateSession` and `endRuntime` in `src/index.ts`; `jobsOf` in `src/session-binding.ts` |
 | Per-call observation (`CollectResult`: screen, final screen or none) | `src/collect.ts`; produced by `ExecSession.collect` in `src/session.ts` |
 | Event-driven, monotonic waits: collection, shutdown and kill confirmation | `src/long-wait.ts` |
 | Human duration labels, the bash card's wall time and host UTC time | `src/format-time.ts` |
-| `on_exit: "wake"` completion scheduling (exactly-once) and monitor ownership | `src/completion.ts` (`setOnExit`, tombstones, flush) |
-| Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with title, `job_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
-| Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors, silent collection of returned terminals; a finished agent woken only by a terminal problem (`isTerminalProblem` over the notice body: `abnormal_return` or a `program_status` error; the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `TerminalLifecycle.collectReturned`, `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
+| `on_exit: "wake"` completion scheduling (exactly-once) and monitor ownership | `src/completion.ts` (`setOnExit`, flush) |
+| Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with label, `job_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
+| Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors; a finished agent woken only by a terminal problem (`isTerminalProblem` over the notice body: `abnormal_return` or a `program_status` error; the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
 | Compaction handoff PTY terminal table & notice barrier; the one path of notices to omp (`createCompactNoticeSender`): no two notice messages in one millisecond, where omp draws only the first, and the notices held meanwhile sent as one | `src/compact-handoff-wiring.ts`, `src/omomp-shared/compact-handoff.ts`, `src/omomp-shared/context-delta.ts`; `tests/compact-handoff.test.ts`, `one terminal's exit notices` in `tests/completion.test.ts` |
 | Structured stop/config diagnostics and boundary-only English/Chinese rendering | `src/stop-reasons.ts`; producers in `stop-config.ts`, `stop-gate.ts` and `terminal-notice.ts`, human notifications in `src/index.ts` |
-| Terminal lifecycle: return, reads, silent linger of a normal return with no process left, TTL, grace, reclaim, reclaimed-terminal record, minute sweep; the `notice.graceReclaim` plugin setting gating the grace reclaim notice | `src/terminal-lifecycle.ts`; `src/plugin-settings.ts` (omp's `getPluginSettings`, loaded by `loadPluginSettingsReader`); reclaim, leftover-group kill and setting parsing/warnings in `src/index.ts`; `onShellExit`/`onTerminalRead`/`signalProcessGroup` in `src/session.ts` |
-| A subagent's terminals across omp's idle park: agent registry/lifecycle reader, parked runtimes, revive-then-deliver | `src/agent-park.ts`; `createRuntime`, `deliverNotice`, `endRuntime` and the `session_start`/`session_shutdown` handlers in `src/index.ts`; `finished` in `src/terminal-notice.ts`; `tests/agent-park.test.ts` |
+| How a terminal ended (normal or abnormal return) and the abnormal-return notice | `src/terminal-lifecycle.ts` |
+| The end of a terminal at its main process's exit, with every process left in it | `src/pty.ts`; which processes belong to a terminal in `src/session-processes.ts`; `tests/pty-exit.test.ts` |
+| The run of an agent: whether it may open a terminal, when it ends, the hidden job row through which omp ends a subagent's first run | `src/agent-run.ts`; `createRuntime`, `endRuntime` and the `session_start`, `session_switch`, `session_branch` and `session_shutdown` handlers in `src/index.ts` |
+| Who may operate a terminal: the errors for unknown, closed and other agents' terminals, for the tools and `term://` writes alike | `src/terminal-resource.ts` |
+| omp's stored plugin settings (`getPluginSettings`, loaded by `loadPluginSettingsReader`) | `src/plugin-settings.ts` |
 | Rendered terminal screen: emulator, history + screen observations, snapshots, query replies, protocol events | `src/terminal-screen.ts` (owned by `ExecSession`); the libghostty-vt binding in `src/ghostty-vt.ts` over `vendor/ghostty-vt-small.wasm`; the event ADT and OSC 99 assembly in `src/terminal-protocol.ts` |
 | On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/session-log.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
 | Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | C-style escape decoding for `chars` | `src/unescape.ts` |
-| Bun.Terminal backend, runtime admission, spawn preflight, shell-exit events, process-group signals, Windows tree-kill | `src/pty.ts` |
+| Bun.Terminal backend, runtime admission, spawn preflight, signals to a terminal's processes, Windows tree-kill | `src/pty.ts` |
 | Shell selection & argv construction; omp's cmd.exe test loaded at factory time | `src/shell.ts`; `src/shell-host.ts` |
+| What a terminal starts: its command, with the seed script and the init file | `src/terminal-launch.ts`; `tests/terminal-launch.test.ts` |
 | `exec.initFile` plugin setting: parse, path resolution, the source-then-`eval` script for POSIX shells | `src/exec-init.ts`; omp's POSIX-shell test in `src/shell.ts` (`isPosixShell`); read per call in `runTerminal` (`src/index.ts`); `tests/exec-init.test.ts` |
 | omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |
 | Node construction (`element`) and external text made safe for nodes (`nodeText`) | `src/nodes.ts` |
@@ -100,14 +104,14 @@ indexed by concern:
 | Terminal ids and records: a conversation's `terminal.d/`, or the main thread's memory without a session file, saved screens, endings | `src/terminal-record.ts`; written by `ExecSession` (`closeRecord`) in `src/session.ts`; `encodeProjection` in `src/terminal-screen.ts`; `tests/terminal-record.test.ts` |
 | `term://` reads, listing, writes and screenshots; the pages and closing notes `read` shows | `src/terminal-resource.ts`, `src/terminal-url.ts`, `src/line-page.ts`, `src/terminal-image.ts`; `tests/line-page.test.ts` |
 | Questions between omp's threads over a `BroadcastChannel`: screens of terminals another thread holds open, records kept in the main thread | `src/thread-exchange.ts` |
-| Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `RuntimeHost.judge` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
+| Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `CompletionCoordinatorOptions.judge`, set by `createRuntime` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
-| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `runWriteStdin` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
+| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `writeToSession` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
 | Host session binding: the session whose own `bash` the plugin's is built on, and the settings its schema reads | `src/session-binding.ts`; `registerBash` and `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code and the shared Biome base, declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
 | Terminal yield and PTY size limits | top of `src/bash-tool.ts` |
-| `write_stdin` yield, early-exit grace, session-store limits | top of `src/index.ts` |
+| `write_stdin` yield, session limits | top of `src/index.ts` |
 
 ## Dev loop
 
@@ -139,16 +143,16 @@ omp --no-extensions -e "$PWD/src/index.ts" --no-session
 Ask the model to start a long-running command through `bash` with
 `pty: true`, drive input with `write_stdin`, and terminate it with
 `kill_session`. Bash/write/kill must draw bash cards whose state matches the
-call's exit and, once a call has returned the `job_id`, the terminal's job in
-the tray (a non-zero exit fails both); a call that returned the exit leaves no
-job in the tray or on the jobs page;
+call's exit and, once a call has returned with the terminal open, the
+terminal's job in the tray (a non-zero exit fails both); a call that returned
+the exit leaves no job in the tray or on the jobs page;
 in the ANSI TUI the card's first row is a head row with that state, `Bash` and
 the command. In Tern a `bash` call without `pty` must look exactly as without
 the plugin; monitor/set-on-exit/list use omp's default cards. Running
 terminals appear in the tray, the jobs page and one status-line entry, never
 as a widget above the input.
-A terminal must start without a Console; `/terminals` must list it — job id,
-title and state, a subagent's terminal too — and open its Console, which takes
+A terminal must start without a Console; `/terminals` must list it — terminal id
+and label, a subagent's terminal too — and open its Console, which takes
 typed keys and keeps the terminal running after Esc; `/terminals <job_id>`
 must open one directly, and the command's notices (no interactive UI, an
 unknown id, no terminals, a Console already showing) must appear where they
@@ -160,7 +164,7 @@ For a fresh non-interactive tool execution:
 
 ```bash
 omp --no-extensions -e "$PWD/src/index.ts" --mode json --no-session \
-  -p 'Call bash with {"command":"echo omp-only-ok","pty":true,"title":"smoke"}. Reply done.'
+  -p 'Call bash with {"command":"echo omp-only-ok","pty":true}. Reply done.'
 ```
 
 ## Running specific test files
@@ -217,7 +221,7 @@ the step that requalifies it on an omp upgrade:
 
 | Stand-in | Upstream behaviour it hides | Requalified by |
 |---|---|---|
-| `stubTerminalHost` (`tests/stub-shell.ts`): the terminal runs `bash -c COMMAND` with the process environment as its seed and no mounts | How omp's shell process (`shellProcessCommand`, pi-shell) starts the command, which process group its children join and how they take SIGTERM and SIGHUP; the orphan oracle proves the group kill only for what `bash -c` starts | [Session shell](#session-shell) for what a terminal sees; [Agent park](#agent-park)'s quit check is the only real-omp check that no terminal process survives |
+| `stubTerminalHost` (`tests/stub-shell.ts`): the terminal runs `bash -c COMMAND` with the process environment as its seed and no mounts | How omp's shell process (`shellProcessCommand`, pi-shell) starts the command, which process group its children join and how they take SIGTERM and SIGHUP; the orphan oracle proves the group kill only for what `bash -c` starts | [Session shell](#session-shell) for what a terminal sees; [Agent runs](#agent-runs) is the only real-omp check that no terminal process survives |
 | `runtime.sendMessage` appends each notice to `sent` at once (`createHarness` in `tests/harness.ts`) | omp's message queue: when a notice reaches the model, whether an idle notice starts a turn, whether repeats merge; "one wake per exit" and the withheld wake count notices the plugin sent, not turns omp ran | [Notice delivery, monitors, input waits and lifecycle](#notice-delivery-monitors-input-waits-and-lifecycle) |
 | Run events the test emits: `session_start`, `agent_start`, `session_stop` then `agent_end` with no messages, and a `tool_execution_end` after each call | Whether omp still emits them, in that order, and the values it fills in (`willContinue`, `awaitingAsyncWork`, `last_assistant_message`) | [Stop gate](#stop-gate) |
 | `auto_compaction_start` and `auto_compaction_end` emitted on the compacting session's context | Whether omp emits both around every compaction, on that session's context | None |
@@ -304,13 +308,11 @@ loop; see the existing `\x` and `\u` branches for the pattern.
 The constants in the README's `## Constants` section live in the module that
 owns them: `MIN_YIELD_TIME_MS`, `MAX_YIELD_TIME_MS` and
 `DEFAULT_TERMINAL_YIELD_MS` at the top of `src/bash-tool.ts`;
-`DEFAULT_WRITE_STDIN_YIELD_MS`, early-exit grace, session-store limits and
+`DEFAULT_WRITE_STDIN_YIELD_MS`, session limits and
 `INPUT_WAIT_QUIET_MS` at the top of `src/index.ts`; `TERMINAL_HISTORY_CELLS`
 in `src/terminal-screen.ts`, `DEFAULT_REMIND_AFTER_MS` and
 `DEFAULT_JUDGE_INTERVAL_MS` in `src/monitor-subscription.ts`,
-`JUDGE_DEADLINE_MS` in `src/screen-judge.ts`, `RECLAIM_TTL_MS`,
-`RECLAIM_GRACE_MS`, `RECLAIM_LINGER_MS` and `LIFECYCLE_SWEEP_MS` in
-`src/terminal-lifecycle.ts`, `MAX_SESSION_LOG_BYTES` and
+`JUDGE_DEADLINE_MS` in `src/screen-judge.ts`, `MAX_SESSION_LOG_BYTES` and
 `SESSION_LOG_TAIL_BYTES` in `src/session-log.ts`, the output caps in the host's
 `DEFAULT_MAX_BYTES` / `DEFAULT_MAX_LINES` (`@oh-my-pi/pi-coding-agent/tools/streaming-output`). When you touch one:
 
@@ -357,9 +359,9 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 ## Debugging aids
 
 - **Terminal records** in `terminal.d/` of the conversation's artifacts
-  directory: `<terminal_id>.json` (owner, command, times, ending),
-  `<terminal_id>.screen.json` (history and final screen) and
-  `<terminal_id>.log`, the child's readable, sanitized output with
+  directory: `<job_id>.json` (owner, command, times, ending),
+  `<job_id>.screen.json` (history and final screen) and
+  `<job_id>.log`, the child's readable, sanitized output with
   alternate-screen markers, capped at 8 MiB (newest ~4 MiB kept under
   `[log truncated: earlier <N> bytes omitted]`). Run omp with
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
@@ -370,9 +372,9 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
   `details.output` (clean body). If the TUI shows a header like
   `[still running]\njob_id: …` verbatim, the renderer is failing
   and falling back to omp's default. Check `src/omp-presentation.ts`.
-- **`list_sessions` tool** (invokable from the LLM side) is the
-  quickest way to audit what's stored, including each returned terminal's
-  lifecycle phase and whether it has been read.
+- **`read term://`** (from the LLM side) is the quickest way to audit every
+  terminal of the conversation, open and closed, with its agent and ending;
+  `list_sessions` shows the calling agent's open ones.
 - **omp's `/reload` output** echoes the extensions it loaded — check
   that this extension is among them.
 
@@ -529,7 +531,7 @@ readers get the notes at the end of the content. Read all retained rows,
 `/screen`, the bare read inside `tmux` (it must equal `/screen`),
 positive/negative pages, head/tail and unknown-key/page errors through real
 `read`; confirm a parent reads its subagent's address, `term://` lists both
-with their agents, post-exit/kill/LRU access and two reloads preserve URLs
+with their agents, post-exit/kill access and two reloads preserve URLs
 without consuming observations or re-registering, and after quitting with a
 terminal running the resumed conversation reads its last screen.
 Requalify root `@oh-my-pi/pi-natives.rasterizeSvg`: PNG bytes, system-font
@@ -544,7 +546,7 @@ reloads of the same version do not.
 ### Terminal jobs
 
 `@oh-my-pi/pi-coding-agent/async/job-manager` must still export
-`AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process, foreground})`
+`AsyncJobManagerApi` whose `register(type, label, run, {ownerId, process, foreground, queued, holdsRun})`
 returns the job id (named from `process.command`, e.g. `npm-test`), calls
 `run` with an abort `signal` and a `reportProgress(text)` that sets the job's
 `progressText`, and throws its own
@@ -556,14 +558,13 @@ result returned inline; `watchJobs(ids)` / `unwatchJobs(ids)` and
 of the run's awaited work, and `cancel(id)` must abort `run` and keep the job
 `cancelled` whatever `run` returns, and
 change nothing for a job that is no longer running. The bound
-AgentSession must still expose `asyncJobManager`, a subagent's being its
-root's, and `AgentRegistry` entries `parentId`. Through real omp, in a main
-agent and a subagent: a terminal's `bash` result must carry the `job_id` the
-manager returned, which `write_stdin` and `kill_session` accept; the main
-session's jobs page and `/jobs` must list the terminal under its `title`; an
-exit 0 must show the job
+AgentSession must still expose `asyncJobManager`, a subagent's being the main
+agent's, and a job owned by `MAIN_AGENT_ID` must be listed and cancellable on
+the main session's jobs page. Through real omp, in a main agent and a subagent:
+the main session's jobs page and `/jobs` must list the terminal under its label
+(its `title`, else the command); an exit 0 must show the job
 completed, a non-zero exit failed and `kill_session` cancelled, each with the
-last screen above how it returned on the jobs page and the tray card, whose
+  last screen above how it ended on the jobs page and the tray card, whose
 `progressText` takes that text too; cancelling the job from the jobs page must
 end the terminal as the Console's End does; a call that returned the
 terminal's exit must leave no job on the jobs page, in `read proc://` or in
@@ -578,7 +579,7 @@ boundary (`/dump`) and start no turn after the final answer, and one sent
 while idle must start a model turn without an additional user prompt. Verify
 monitor default/custom limits, batching, advisory, last partial output,
 human/model termination, End/wake merging, rendered prompts and redraws, and
-the notice drawn in ANSI and Tern as one section with a row per notice (title,
+the notice drawn in ANSI and Tern as one section with a row per notice (label,
 `job_id`, reason) in the omomp language. With a short
 `remind_after_ms`, a silent monitor must send exactly one `monitor_silent`
 notice on its own, and a delivered match must restart its clock. Without any
@@ -593,12 +594,9 @@ in `list_sessions` and the job's progress text; neither wakes for a report
 printed while the `bash` call that started the terminal or a `write_stdin`
 call (including a report printed in reaction to its input) holds the
 terminal, before or after that call returns.
-For the lifecycle, a real `read term://` of a
-returned terminal must mark it read (`list_sessions` `lifecycle.read`), and an
-idle agent must be woken by a reclaim-due notice; after the grace its terminal
-must leave `list_sessions` with its background jobs gone, with no further
-notice while `notice.graceReclaim` is off and one `reclaimed` notice after it
-is turned on in `/settings` without a restart.
+For the end of a terminal, an interactive shell that started a background job
+and exits must leave `list_sessions` at once with that job gone, and its
+`term://` address must read as closed.
 `@oh-my-pi/pi-coding-agent/extensibility/plugins/loader` must still export
 `getPluginSettings(plugin, cwd)` returning the merged stored values without
 defaults.
@@ -610,14 +608,13 @@ defaults.
 `last_assistant_message`; the functions `loadStopHost` loads must exist with
 the shapes `stop-gate.ts` parses, and the bound AgentSession must still expose
 `settings`, `modelRegistry.resolver`, `sessionId`, `sessionManager` and
-`agent.metadataForProvider`/`telemetry`. Through real omp with a returned,
-unread background terminal: a final answer that finishes the task must start
-no notice turn and remove the terminal from `list_sessions`, and afterwards a
-running terminal's `on_exit: "wake"` exit must start no turn while its
+`agent.metadataForProvider`/`telemetry`. Through real omp with an open
+background terminal: after a final answer that finishes the task, a
+terminal's `on_exit: "wake"` exit must start no turn while a
 non-zero exit starts one with `abnormal_return`; an answer that leaves work
 open must deliver one merged notice; a notice raised during a long tool call
 must reach the model right after that call's result, in the same run;
-`stop: off` must drop lifecycle notices and keep monitor and protocol ones; and `judge`,
+`stop: off` must drop `abnormal_return` notices and keep monitor and protocol ones; and `judge`,
 `llm` and `todo` must each decide when chosen explicitly.
 
 ### Judge monitors
@@ -632,20 +629,28 @@ ready screen that triggers a turn, and appear in `list_sessions` as
 `judge=… every=…`; with no judge model bound, starting must fail with
 `judge_unavailable`.
 
-### Agent park
+### Agent runs
 
-`@oh-my-pi/pi-coding-agent/registry/agent-registry` must still export `AgentRegistry` with `global()`,
-`get(id)` and `onChange()` emitting `removed` and `status_changed` with the
-entry as `ref`, and `@oh-my-pi/pi-coding-agent/registry/agent-lifecycle` must
-stay mapped for plugins with `AgentLifecycleManager.global()`,
-`isParking(id, ref)` (true through the park's `session_shutdown`),
-`has(id, ref)` and `ensureLive(id)` (resolving after the revived activation's
-`session_start`). Through real omp with `task.agentIdleTtlMs` lowered: a
-parked subagent's running terminal must survive and be driven by the same
-`job_id` after a revive; a parked subagent's `on_exit: "wake"` exit must
-not revive it; its non-zero exit must revive it and deliver one
-`abnormal_return`; quitting the main session must leave no process of a
-parked subagent's terminal.
+`@oh-my-pi/pi-coding-agent/registry/agent-registry` must still export
+`MAIN_AGENT_ID` and `AgentRegistry` with `global()`, `get(id)` and `onChange()`
+emitting `removed`, `status_changed` and `metadata_changed` with the entry as
+`ref`; `ref.lifecycle.acceptedAt` must still be set when a run hands in its
+result and cleared when the next run starts.
+`@oh-my-pi/pi-coding-agent/registry/agent-lifecycle` must stay mapped for
+plugins with `AgentLifecycleManager.global()` and `has(id, ref)`: false through
+a subagent's first run, true from the end of that run on, also at the
+`session_start` of a revived one. omp must still abort a subagent's own jobs,
+foreground ones included, at the end of its first run, and list the later runs
+its parent waits for as `task` jobs carrying `agentId`.
+
+Through real omp, with a terminal open each time: a subagent that hands in its
+result, an isolated one, one the parent cancels and one running in a worker
+thread must leave no process of the terminal within seconds of the parent's
+result, the isolated one's result arriving no later than without a terminal; a
+subagent omp reminds to hand in its result must keep its terminal; a woken one
+must be able to open a terminal that ends with that run, also when it answers
+only with a message; and `/new`, `/resume`, `/fork`, a branch and quitting the
+main session must leave no process of the main agent's terminals.
 
 ### Presentation
 
