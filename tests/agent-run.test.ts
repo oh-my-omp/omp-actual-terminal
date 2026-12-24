@@ -83,7 +83,7 @@ describe("a subagent's terminals", { skip: IS_WINDOWS }, () => {
 		assert.ok(await gone(first.pid));
 
 		const second = await open(child);
-		omp.registry.setActivity("Kid", "working", omp.ref("Kid"));
+		omp.registry.setHistory("Kid", {});
 		assert.equal(child.activated.store().size, 1, "only a new hand-over ends the terminal");
 		assert.ok(alive(second.pid));
 		omp.accept("Kid");
