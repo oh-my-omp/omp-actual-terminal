@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-25
+
 ### Added
 
 - Added the `backend` plugin setting with `ghostty` and `tern` values, defaulting to `ghostty`
