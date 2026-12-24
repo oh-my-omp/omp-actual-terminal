@@ -64,7 +64,7 @@ import { TerminalEndings } from "./terminal-lifecycle.ts";
 import { NoticeDispatcher, type NoticeGate, type NoticeMessage, type NoticeTimers, renderNoticeMessage } from "./terminal-notice.ts";
 import { type ProtocolSummary, protocolSummaryLines } from "./terminal-protocol-state.ts";
 import { type RecordCause, type RecordPlace, recordPlace } from "./terminal-record.ts";
-import { closedTerminal, refusedTerminal, type TerminalOperations, TerminalResourceError } from "./terminal-resource.ts";
+import { closedTerminal, openTerminal, refusedTerminal, type TerminalOperations, TerminalResourceError } from "./terminal-resource.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import {
 	bashDocumentation,
@@ -1299,8 +1299,12 @@ export function activate(
 
 	const ownTerminal = async (eventCtx: ExtensionContext, terminalId: string): Promise<ExecSession> => {
 		const session = ctx.store.get(terminalId);
-		if (session === undefined) throw await refusedTerminal(conversationRecords(eventCtx), terminalId, agentId);
-		return session;
+		if (session !== undefined) return session;
+		const closing = ctx.store.closing().some(({ id }) => id === terminalId);
+		if (!closing && openTerminal(terminalId)?.agentId === agentId) {
+			throw new Error(`Terminal ${terminalId} is open, but bash did not open it; write to term://${terminalId} instead.`);
+		}
+		throw await refusedTerminal(conversationRecords(eventCtx), terminalId, agentId);
 	};
 
 	const sessionSettings = (): Settings => (binding.kind === "bound" ? binding.session.settings : terminalHost.settings);
