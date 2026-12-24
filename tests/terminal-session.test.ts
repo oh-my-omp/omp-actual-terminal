@@ -7,11 +7,12 @@ import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { LocalProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
 
+import { ExecSession } from "../src/session.ts";
 import { sessionGroups } from "../src/session-processes.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { loadTerminalHost, type TerminalHost } from "../src/terminal-host.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
-import { createHarness, type Harness, type HarnessOptions, MAIN_AGENT, OmpAgents, textOf, waitFor } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, MAIN_AGENT, memoryRecords, OmpAgents, textOf, waitFor } from "./harness.ts";
 
 const realHost = await loadTerminalHost();
 
@@ -228,6 +229,31 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 			}, 3000),
 		);
 		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x\r" }), new RegExp(`terminal_closed: .*term://${id}`));
+	});
+
+	it("does not call the agent's own open terminal of another plugin closed", { timeout: 15_000 }, async (t) => {
+		const h = await started(t);
+		const other = ExecSession.spawn({
+			command: ["sh", "-c", "cat"],
+			shell: "sh",
+			title: "container",
+			cwd: tmpdir(),
+			env: process.env,
+			agentId: MAIN_AGENT.id,
+			records: memoryRecords,
+		});
+		t.after(() => other.kill("SIGKILL"));
+		assert.match(await h.readUrl(`term://${other.id}`), /agent Main \[open/);
+		const calls = [
+			["write_stdin", { job_id: other.id, chars: "x\r" }],
+			["set_on_exit", { job_id: other.id, on_exit: "none" }],
+			["monitor", { job_id: other.id }],
+			["kill_session", { job_id: other.id }],
+		] as const;
+		for (const [tool, params] of calls) {
+			await assert.rejects(h.call(tool, params), new RegExp(`Terminal ${other.id} is open, .*write to term://${other.id} instead`), tool);
+		}
+		assert.equal(other.hasExited, false);
 	});
 
 	it("still reports an exit wake and a monitor's end after it closed", { timeout: 15_000 }, async (t) => {

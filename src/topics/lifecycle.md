@@ -8,6 +8,7 @@
   - `unknown_terminal`: the conversation has no terminal with this id. Take the `job_id` a result returned; a title or job name is not one.
   - `terminal_closed`: the terminal has ended. Read the `term://` address in the error, or open a new terminal.
   - `not_terminal_owner`: another agent opened it. Read it, message the agent the error names, or open your own.
+- The tools here operate only terminals opened with `bash`. For an open terminal of yours that another tool opened, such as a container session, they say it is open and name the `term://` address to write to.
 
 ## When it ends
 

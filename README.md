@@ -872,6 +872,10 @@ anyone else with an error, and so does an id that names no open terminal:
 | `terminal_closed` | The terminal has ended; the error gives the `term://` address of its record. |
 | `not_terminal_owner` | Another agent opened it; the error names that agent. Reading it still works. |
 
+These tools operate only terminals opened with `bash`. For an open terminal of
+the same agent that another plugin opened, such as a container session, they
+say that it is open and name the `term://` address to write to.
+
 Reading works for every agent of the conversation, and a person can type into
 any terminal in its Console and end it there or on omp's jobs page.
 
