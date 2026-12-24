@@ -4,12 +4,13 @@ import { pageLines } from "./line-page.ts";
 import { registerInternalScheme } from "./omomp-shared/internal-url.ts";
 import { oneLine, sanitizeOutputText } from "./output-safety.ts";
 import { writeTerminalImage } from "./terminal-image.ts";
-import { listRecords, type RecordEnding, type RecordPlace, readRecord, recordPlace, type TerminalRecord } from "./terminal-record.ts";
+import { listRecords, type RecordEnding, type RecordPlace, recordPlace, type TerminalRecord } from "./terminal-record.ts";
 import {
 	isOpen,
 	openTerminal,
 	parseTerminalTarget,
 	readTerminal,
+	refusedTerminal,
 	type TerminalOperations,
 	type TerminalReading,
 	TerminalResourceError,
@@ -73,6 +74,8 @@ function endingText({ cause, exitCode, signal, failure }: RecordEnding): string 
 			return [`timeout=${cause.seconds}s`, ...status].join(" ");
 		case "conversation_ended":
 			return ["closed with the conversation", ...status].join(" ");
+		case "run_ended":
+			return ["closed at the end of its agent's run", ...status].join(" ");
 	}
 }
 
@@ -111,12 +114,11 @@ function readingNote({ kind, record }: TerminalReading): string {
 	return lines.join("\n");
 }
 
-async function operationsOf(place: RecordPlace, id: string): Promise<TerminalOperations> {
-	if ((await readRecord(place, id)) === undefined)
-		throw new TerminalResourceError("unknown_terminal", `This conversation has no terminal ${id}; read term:// lists its terminals.`);
-	const operations = openTerminal(id)?.operations;
-	if (operations !== undefined) return operations;
-	throw new TerminalResourceError("terminal_closed", `Terminal ${id} takes no more input; read term://${id} for its record.`);
+async function operationsOf(context: WriteContext | undefined, id: string): Promise<TerminalOperations> {
+	const caller = context?.session?.getAgentId?.() ?? undefined;
+	const held = openTerminal(id);
+	if (caller !== undefined && held?.agentId === caller && held.operations !== undefined) return held.operations;
+	throw await refusedTerminal(callerRecords(context), id, caller);
 }
 
 export async function initializeTerminalUrls(): Promise<void> {
@@ -142,7 +144,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 		},
 		promptReference(): string {
 			return [
-				"term:// — PTY terminals of this conversation, readable after they close and after omp restarts",
+				"term:// — PTY terminals of this conversation, readable by every agent, after they close and after omp restarts; only the agent that opened a terminal writes to it",
 				"  read term://                                      list every agent's terminals, open and closed",
 				"  read term://<terminal_id>                         retained history (normal screen) or active screen (alternate screen), then its command, directory, times and ending",
 				"  read term://<terminal_id>/screen                  visible screen text",
@@ -198,7 +200,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 					"term:// is read-only; write to term://<terminal_id>, term://<terminal_id>/kill, term://<terminal_id>/on_exit, or term://<terminal_id>/monitor.",
 				);
 			}
-			const operations = await operationsOf(callerRecords(context), host);
+			const operations = await operationsOf(context, host);
 			const toolCallId = context?.toolCall?.id;
 			switch (path) {
 				case "":
@@ -216,7 +218,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 					if (querySignal && bodySignal && querySignal.toUpperCase() !== bodySignal.toUpperCase()) {
 						throw new Error(`term://${host}/kill: conflicting signals in query (${querySignal}) and body (${bodySignal}).`);
 					}
-					const { text, killed } = await operations.kill(querySignal ?? bodySignal, toolCallId);
+					const { text, killed } = await operations.kill(querySignal ?? bodySignal);
 					return {
 						content: [{ type: "text", text }],
 						details: { touchesNoFiles: true },

@@ -2,12 +2,11 @@ import { strict as assert } from "node:assert";
 import { it } from "node:test";
 import { createHarness } from "./harness.ts";
 
-it("set_on_exit unknown job_id returns found: false", async () => {
+it("set_on_exit on an unknown terminal_id throws unknown_terminal", async () => {
 	const h = await createHarness();
 	try {
 		await h.start();
-		const r = await h.call("set_on_exit", { job_id: "bg_99999", on_exit: "none" });
-		assert.equal(r.details.found, false);
+		await assert.rejects(() => h.call("set_on_exit", { terminal_id: "0123456789abcdef", on_exit: "none" }), /unknown_terminal/);
 	} finally {
 		await h.shutdown();
 	}

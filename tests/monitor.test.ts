@@ -1,8 +1,12 @@
 import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { type MonitorSession, MonitorSubscription } from "../src/monitor-subscription.ts";
-import type { NoticeOutcome } from "../src/terminal-notice.ts";
+import { CompletionCoordinator } from "../src/completion.ts";
+import { MonitorError, type MonitorSession, MonitorSubscription } from "../src/monitor-subscription.ts";
+import { ExecSession } from "../src/session.ts";
+import { IS_WINDOWS } from "../src/shell.ts";
+import { NoticeDispatcher, type NoticeOutcome } from "../src/terminal-notice.ts";
 import { type TerminalLineSubscription, TerminalScreen } from "../src/terminal-screen.ts";
 
 const encoder = new TextEncoder();
@@ -102,7 +106,7 @@ describe("monitor source and delivery", () => {
 
 	it("prefers pending matches over a due reminder and serializes End after an in-flight reminder", async () => {
 		const fake: MonitorSession = {
-			id: "bg_1",
+			id: "0f3c9a5d7b21",
 			title: "Pending monitor",
 			hasExited: false,
 			exitCode: null,
@@ -158,7 +162,7 @@ describe("monitor source and delivery", () => {
 
 	it("a withheld return ends the monitor and consumes its terminal's wake", async () => {
 		const fake: MonitorSession = {
-			id: "bg_1",
+			id: "0f3c9a5d7b21",
 			title: "Finished monitor",
 			hasExited: false,
 			exitCode: null,
@@ -192,5 +196,38 @@ describe("monitor source and delivery", () => {
 		subscription.lines(["M second"]);
 		await delay(400);
 		assert.deepEqual(sent, ["monitor_match"], "nothing more is submitted after the monitor ended");
+	});
+});
+
+describe("monitor start on a terminal that has already exited", { skip: IS_WINDOWS }, () => {
+	it("is refused with terminal_not_running and leaves no monitor behind", async (t) => {
+		const dir = mkdtempSync("/tmp/omp-monitor-");
+		const session = ExecSession.spawn({
+			title: "Exited probe",
+			agentId: "Main",
+			records: () => ({ kind: "directory", dir }),
+			shell: "bash",
+			command: [process.execPath, "-e", "process.exit(0)"],
+			cwd: dir,
+			env: process.env,
+		});
+		const exited = Promise.withResolvers<void>();
+		session.onExit(() => exited.resolve());
+		try {
+			assert.equal(session.failureMessage, null, "spawn must succeed");
+			await exited.promise;
+			t.after(() => rmSync(dir, { recursive: true, force: true }));
+			assert.equal(session.hasExited, true);
+			const coordinator = new CompletionCoordinator({ notices: new NoticeDispatcher({ send: () => {} }) });
+			const failure = await coordinator.startMonitor(session).then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			assert.ok(failure instanceof MonitorError);
+			assert.equal(failure.code, "terminal_not_running");
+			assert.equal(coordinator.monitorStatus(session.id), undefined);
+		} finally {
+			await session.release();
+		}
 	});
 });

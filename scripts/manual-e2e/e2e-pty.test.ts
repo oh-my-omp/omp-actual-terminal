@@ -50,30 +50,22 @@ describe("omp-actual-terminal PTY mode", () => {
 
 	it("write_stdin drives a Python REPL over PTY", { skip: !hasRealPython3(), timeout: 15_000 }, async () => {
 		const repl = await h.call("bash", { pty: true, title: "Python REPL", command: "python3 -q", yield_time_ms: 800 });
-		const id = repl.details.job_id;
+		const id = repl.details.terminal_id;
 		assert.ok(typeof id === "string", `REPL did not stay alive: ${JSON.stringify(repl.details)}`);
-		const result = await h.call("write_stdin", { job_id: id, chars: "print(2 + 40)\r", yield_time_ms: 2000 });
+		const result = await h.call("write_stdin", { terminal_id: id, chars: "print(2 + 40)\r", yield_time_ms: 2000 });
 		await assertOutput(result.details.output, repl.details.terminal_url, /^42$/m);
-		await h.call("write_stdin", { job_id: id, chars: "exit()\r", yield_time_ms: 1500 });
+		await h.call("write_stdin", { terminal_id: id, chars: "exit()\r", yield_time_ms: 1500 });
 	});
 
 	it("write_stdin round-trips input through a Node line-echo fixture", { timeout: 15_000 }, async () => {
 		const fixture =
 			'node -e \'let b="";process.stdin.on("data",d=>{b+=d.toString();let i;while((i=b.search(/[\\r\\n]/))>=0){const line=b.slice(0,i).trim();b=b.slice(i+1);if(line){process.stdout.write("GOT:"+line+"|\\n");if(line==="quit")process.exit(7);}}})\'';
 		const echo = await h.call("bash", { pty: true, title: "Line echo", command: fixture, yield_time_ms: 1500 });
-		const id = echo.details.job_id;
+		const id = echo.details.terminal_id;
 		assert.ok(typeof id === "string", `fixture did not stay alive: ${JSON.stringify(echo.details)}`);
-		const result = await h.call("write_stdin", { job_id: id, chars: "hello\r", yield_time_ms: 2000 });
+		const result = await h.call("write_stdin", { terminal_id: id, chars: "hello\r", yield_time_ms: 2000 });
 		await assertOutput(result.details.output, echo.details.terminal_url, /GOT:hello\|/);
-		const quit = await h.call("write_stdin", { job_id: id, chars: "quit\r", yield_time_ms: 3000 });
-		let exitCode: number | null | undefined = quit.details.exit_code;
-		if (exitCode === undefined) {
-			await waitFor(async () => {
-				const list = await h.call("list_sessions", {});
-				exitCode = list.details.sessions.find((session) => session.job_id === id)?.exit_code;
-				return exitCode !== undefined;
-			});
-		}
-		assert.equal(exitCode, 7, `fixture did not exit on quit: ${JSON.stringify(quit.details)}`);
+		const quit = await h.call("write_stdin", { terminal_id: id, chars: "quit\r", yield_time_ms: 3000 });
+		assert.deepEqual([quit.details.running, quit.details.exit_code], [false, 7], JSON.stringify(quit.details));
 	});
 });

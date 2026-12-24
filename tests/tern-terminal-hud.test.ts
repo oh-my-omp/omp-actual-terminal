@@ -2,55 +2,24 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type KeyEvent, setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
 import { type HostConsole, importHostConsole } from "../src/host-internals.ts";
-import {
-	consoleGrid,
-	consoleHead,
-	consoleKeyBytes,
-	openTerminalConsole,
-	type TerminalEntry,
-	type TerminalState,
-} from "../src/tern-terminal-hud.ts";
+import { consoleGrid, consoleHead, consoleKeyBytes, openTerminalConsole } from "../src/tern-terminal-hud.ts";
 import { uiContext } from "./harness.ts";
-
-function entry(state: TerminalState): TerminalEntry {
-	return {
-		id: "bg_7",
-		title: "Terminal 7",
-		state,
-		screen: { text: "\x1b[31mscreen-7\x1b[0m", view: { screen: "normal", cols: 100, rows: 24, cursor: { row: 1, col: 1 } } },
-	};
-}
-
-const exited = (exitCode: number | null): TerminalState => ({ kind: "exited", exitCode, signal: null, failure: null });
 
 function keyEvent(id: string, text?: string): KeyEvent {
 	return text === undefined ? { id, kind: "press", raw: id } : { id, text, kind: "press", raw: text };
 }
 
-describe("Console head", () => {
-	it("names the terminal's id, title and state, and says removed once it is no longer stored", () => {
-		for (const [state, label, tone] of [
-			[{ kind: "running" }, "running", "accent"],
-			[exited(0), "exit 0", "success"],
-			[exited(1), "exit 1", "error"],
-			[{ kind: "exited", exitCode: 0, signal: null, failure: "spawn\nfailed" }, "failed: spawn failed", "error"],
-		] satisfies [TerminalState, string, string][]) {
-			const value = entry(state);
-			assert.deepEqual(consoleHead(value, value.id), [
-				{ t: "Console · ", s: "muted" },
-				{ t: "bg_7 " },
-				{ t: value.title },
-				{ t: "  " },
-				{ t: label, s: tone },
-			]);
-		}
-		assert.deepEqual(consoleHead(undefined, "bg_7"), [{ t: "Console · ", s: "muted" }, { t: "bg_7 " }, { t: "removed", s: "muted" }]);
-	});
+it("heads the Console with the terminal's id and title", () => {
+	assert.deepEqual(consoleHead({ id: "0f3c9a5d7b21", title: "Terminal 7" }), [
+		{ t: "Console · ", s: "muted" },
+		{ t: "0f3c9a5d7b21 " },
+		{ t: "Terminal 7" },
+	]);
 });
 
 it("opens nothing for an id no activation stores", () => {
 	const ui = uiContext({ custom: () => assert.fail("a missing terminal must not open a Console") });
-	assert.equal(openTerminalConsole("bg_missing", ui), false);
+	assert.equal(openTerminalConsole("0f3c9a5d7b21", ui), false);
 });
 
 async function ompConsole(): Promise<HostConsole> {

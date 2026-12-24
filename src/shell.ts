@@ -20,15 +20,23 @@ export function shellBase(shellBin: string): string {
 	return base.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
 }
 
+export function posixQuote(text: string): string {
+	return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
 const POSIX_SHELL_PATTERN = /(?:^|[\\/])(?:sh|bash|dash|ash|ksh|zsh)(?:\.exe)?$/i;
 
 export function isPosixShell(shell: string): boolean {
 	return POSIX_SHELL_PATTERN.test(shell);
 }
 
-export function buildShellCommand(shellBin: string, cmd: string): string[] {
+export function isPowerShell(shellBin: string): boolean {
 	const base = shellBase(shellBin);
-	if (base === "powershell" || base === "pwsh") {
+	return base === "powershell" || base === "pwsh";
+}
+
+export function buildShellCommand(shellBin: string, cmd: string): string[] {
+	if (isPowerShell(shellBin)) {
 		// No -NonInteractive: in a PTY it
 		// would block interactive prompts the session is meant to answer.
 		return [shellBin, "-NoProfile", "-NoLogo", "-Command", cmd];

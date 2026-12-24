@@ -465,15 +465,13 @@ const SAMPLE_CHILD_SCRIPT = [
 	"process.stdout.write(text);",
 ].join("\n");
 
-let nextSessionId = 9000;
-
 async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Promise<Buffer> {
 	const previous = process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 	if (rawLog) process.env.OMP_ACTUAL_TERMINAL_RAW_LOG = "1";
 	else delete process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 	let session: ExecSession;
 	try {
-		session = ExecSession.spawn(`log_${nextSessionId++}`, {
+		session = ExecSession.spawn({
 			title: "Sample log child",
 			agentId: "Main",
 			records: () => ({ kind: "directory", dir }),

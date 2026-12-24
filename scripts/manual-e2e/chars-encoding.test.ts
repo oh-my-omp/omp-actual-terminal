@@ -20,12 +20,12 @@ async function capture(input: Pick<WriteStdinParams, "chars" | "chars_b64">): Pr
 			command: "stty raw -echo && printf raw-ready && exec cat > stdin.bin",
 			yield_time_ms: 300,
 		});
-		const { job_id, log_path } = details;
-		assert.ok(job_id);
+		const { terminal_id, log_path } = details;
+		assert.ok(terminal_id);
 		assert.ok(log_path);
 		assert.ok(await waitFor(() => readFileSync(log_path, "utf8").includes("raw-ready")), "raw mode was never set");
-		await h.call("write_stdin", { job_id, ...input, yield_time_ms: 250 });
-		await h.call("kill_session", { job_id });
+		await h.call("write_stdin", { terminal_id, ...input, yield_time_ms: 250 });
+		await h.call("kill_session", { terminal_id });
 		await delay(50);
 		return readFileSync(join(cwd, "stdin.bin"));
 	} finally {

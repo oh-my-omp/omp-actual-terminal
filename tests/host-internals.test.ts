@@ -146,6 +146,13 @@ const DYNAMIC_IMPORTS: readonly (readonly [string, () => Promise<string[]>])[] =
 			}),
 	],
 	[
+		"@oh-my-pi/pi-coding-agent/subprocess/worker-client",
+		async () =>
+			gaps("subprocess/worker-client", await import("@oh-my-pi/pi-coding-agent/subprocess/worker-client"), {
+				resolveCliEntryCmd: "function",
+			}),
+	],
+	[
 		"@oh-my-pi/pi-coding-agent/task/settings",
 		async () => gaps("task/settings", await import("@oh-my-pi/pi-coding-agent/task/settings"), { ovnfsCommand: "function" }),
 	],

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { resolveInitPath, shellScript } from "../src/exec-init.ts";
+import { initLines, resolveInitPath } from "../src/exec-init.ts";
 import type { PluginSettingsReader } from "../src/plugin-settings.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
@@ -43,27 +43,17 @@ describe("exec.initFile", () => {
 			await h.start();
 			const { details: r } = await h.call("bash", { pty: true, title: "init test", command: "touch ran", shell: "bash" });
 			assert.equal(r.failure_message, message, JSON.stringify(r));
-			assert.equal(r.job_id, undefined);
+			assert.equal(r.terminal_id, undefined);
 			assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
 			assert.equal(existsSync(join(root, "ran")), false, "nothing may run");
 		}
 	});
 
-	it("refuses non-POSIX shells while a file is configured", () => {
+	it("applies to every POSIX shell, by name or path", () => {
 		const file = { kind: "file", path: "/tmp/init.sh" } as const;
-		for (const shell of ["/usr/bin/fish", "pwsh", "powershell.exe"]) {
-			assert.equal(shellScript(file, { kind: "explicit", shell }, "echo hi").kind, "unusable", shell);
-		}
 		for (const shell of ["/bin/bash", "/bin/zsh", "/bin/sh", "dash", "C:\\Git\\bin\\bash.exe"]) {
-			assert.equal(shellScript(file, { kind: "explicit", shell }, "echo hi").kind, "ready", shell);
+			assert.equal(initLines(file, { kind: "explicit", shell }).kind, "ready", shell);
 		}
-	});
-
-	it("sources the file and expands aliases in the session's shell too", () => {
-		const file = { kind: "file", path: "/tmp/init.sh" } as const;
-		const script = shellScript(file, { kind: "session" }, "greet one");
-		assert.equal(script.kind, "ready");
-		assert.match(script.cmd, /shopt -s expand_aliases/);
 	});
 
 	it("resolves ~ to the home directory and other relative paths against the session cwd", () => {

@@ -4,8 +4,19 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Added
+
+- `bash` with `pty: true` and no `command` opens an interactive shell that takes several commands in turn through `write_stdin` and keeps variables and directory between them
+
 ### Changed
 
+- **Breaking:** a terminal ends with the run of the agent that opened it: when a subagent hands in its result, fails or is stopped, and when the main agent's conversation is switched, forked or branched or omp quits. An open terminal no longer outlives its subagent
+- **Breaking:** `write_stdin`, `monitor`, `set_on_exit` and `kill_session` take the random `terminal_id` a `bash` call with `pty: true` returned instead of `job_id`; results, notices, `list_sessions` and `/terminals` use it as well, and omp's own job ids and titles no longer address a terminal
+- Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
+- A terminal closes as soon as its main process exits, and the processes it left in the background end with it
+- `title` is optional for terminals; without it the command is the label
+- With 64 terminals open, opening another fails instead of ending an older one
+- `list_sessions` lists only the calling agent's open terminals; `read term://` lists all of them, closed ones included
 - `bash` is now built on the session's own `bash`: approvals, approval details and the description in `help://bash/shell` are the ones omp gives that session
 - A terminal's history, final screen and log are kept with the conversation instead of the system temp directory: its `term://` address stays readable after it closes and after omp restarts, for every agent of the conversation, and ends with the terminal's command, directory, times and ending
 - `term://` addresses use a random terminal id that is never reused, returned as `terminal_id`; `read term://` lists the terminals of every agent in the conversation, open and closed, with their owner
@@ -13,6 +24,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Removed
 
+- The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting
+- Terminals of an idle subagent surviving until it is woken again
 - The compression, 7-day retention and 256 MiB quota for terminal logs in the system temp directory; new logs are deleted with their conversation
 
 ## [0.20.3] - 2026-12-23

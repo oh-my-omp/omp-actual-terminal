@@ -52,8 +52,7 @@ export interface MonitorStatus {
 export class MonitorError extends Error {
 	constructor(
 		readonly code:
-			| "unknown_job"
-			| "job_not_running"
+			| "terminal_not_running"
 			| "invalid_condition"
 			| "invalid_judge"
 			| "invalid_judge_interval_ms"
@@ -363,7 +362,7 @@ export class MonitorSubscription implements MonitorListener {
 			return;
 		}
 		const identity = {
-			jobId: this.session.id,
+			terminalId: this.session.id,
 			title: this.session.title,
 			terminalUrl: this.session.terminalUrl,
 			logPath: this.session.logPath,

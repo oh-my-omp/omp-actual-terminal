@@ -14,7 +14,8 @@ export type RecordCause =
 	| { readonly kind: "exit" }
 	| { readonly kind: "killed" }
 	| { readonly kind: "timeout"; readonly seconds: number }
-	| { readonly kind: "conversation_ended" };
+	| { readonly kind: "conversation_ended" }
+	| { readonly kind: "run_ended" };
 
 export interface RecordEnding {
 	readonly endedAt: number;
@@ -175,6 +176,7 @@ function parseCause(value: unknown): RecordCause | undefined {
 		case "exit":
 		case "killed":
 		case "conversation_ended":
+		case "run_ended":
 			return { kind: value.kind };
 		case "timeout":
 			return typeof value.seconds === "number" ? { kind: "timeout", seconds: value.seconds } : undefined;

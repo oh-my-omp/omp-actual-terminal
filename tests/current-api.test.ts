@@ -6,7 +6,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { activate } from "../src/index.ts";
 import { stubExtensionApi, stubExtensionContext } from "../src/omomp-shared/host-stub.ts";
-import { MAIN_AGENT, uiContext } from "./harness.ts";
+import { MAIN_AGENT, OmpAgents, uiContext } from "./harness.ts";
 import { stubBoundSession, stubTerminalHost } from "./stub-shell.ts";
 
 test("session startup preserves builtin bash without a keep-builtin-bash flag", async () => {
@@ -22,7 +22,7 @@ test("session startup preserves builtin bash without a keep-builtin-bash flag", 
 	const { handlers, flags } = await loadExtensionFromFactory(
 		(pi) => {
 			pi.getFlag = () => assert.fail("startup must not require a builtin-bash flag");
-			activate(pi, undefined, host);
+			activate(pi, () => "dark", host, new OmpAgents().host);
 		},
 		cwd,
 		new EventBus(),
@@ -68,5 +68,5 @@ test("a rejected run-event registration fails activation rather than selecting a
 			if (event === "agent_end") throw new Error("registration rejected");
 		},
 	});
-	assert.throws(() => activate(pi, undefined, stubTerminalHost()), /registration rejected/);
+	assert.throws(() => activate(pi, () => "dark", stubTerminalHost(), new OmpAgents().host), /registration rejected/);
 });

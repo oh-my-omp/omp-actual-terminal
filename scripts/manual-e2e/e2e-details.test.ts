@@ -22,9 +22,9 @@ describe("terminal result details", () => {
 	async function startSleeper() {
 		const { details } = await h.call("bash", { pty: true, title: "Test command", command: "sleep 10", yield_time_ms: 200 });
 		assert.equal(details.status, "running");
-		assert.ok(typeof details.job_id === "string");
+		assert.ok(typeof details.terminal_id === "string");
 		assert.ok(typeof details.log_path === "string" && details.log_path.length > 0);
-		return { job_id: details.job_id, log_path: details.log_path };
+		return { terminal_id: details.terminal_id, log_path: details.log_path };
 	}
 
 	it("external abort breaks the yield but leaves session alive", async () => {
@@ -34,10 +34,10 @@ describe("terminal result details", () => {
 		const elapsed = performance.now() - started;
 		assert.ok(signal.aborted);
 		assert.ok(elapsed < 2000, `should have returned near abort time; elapsed=${elapsed}ms`);
-		assert.ok(typeof details.job_id === "string");
+		assert.ok(typeof details.terminal_id === "string");
 		const list = await h.call("list_sessions", {});
-		assert.ok(list.details.sessions.some((s) => s.job_id === details.job_id && s.running));
-		await h.call("kill_session", { job_id: details.job_id });
+		assert.ok(list.details.sessions.some((s) => s.terminal_id === details.terminal_id));
+		await h.call("kill_session", { terminal_id: details.terminal_id });
 	});
 
 	it("response includes cwd, command, yield_time_ms in details and header", async () => {
@@ -60,18 +60,18 @@ describe("terminal result details", () => {
 	it("list_sessions entries include log_path", async () => {
 		const sleeper = await startSleeper();
 		const { details } = await h.call("list_sessions", {});
-		assert.equal(details.running_count, 1);
-		const entry = details.sessions.find((s) => s.job_id === sleeper.job_id);
+		assert.equal(details.sessions.length, 1);
+		const entry = details.sessions.find((s) => s.terminal_id === sleeper.terminal_id);
 		assert.ok(entry);
 		assert.equal(entry.log_path, sleeper.log_path);
 		assert.ok(existsSync(sleeper.log_path));
-		await h.call("kill_session", { job_id: sleeper.job_id });
+		await h.call("kill_session", { terminal_id: sleeper.terminal_id });
 	});
 
 	it("kill_session details include log_path", async () => {
 		const sleeper = await startSleeper();
-		const { details } = await h.call("kill_session", { job_id: sleeper.job_id });
-		assert.ok(details.found);
+		const { details } = await h.call("kill_session", { terminal_id: sleeper.terminal_id });
+		assert.equal(details.killed, true);
 		assert.equal(details.log_path, sleeper.log_path);
 	});
 });

@@ -9,7 +9,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 
 import { IS_WINDOWS } from "../src/shell.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
-import { createHarness, type Harness, MAIN_AGENT, waitFor } from "./harness.ts";
+import { createHarness, type Harness, subagent, waitFor } from "./harness.ts";
 import type { HolderRequest } from "./terminal-holder.worker.ts";
 
 const root = mkdtempSync(join(tmpdir(), "terminal-record-"));
@@ -139,10 +139,30 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		assert.match(reading.notes, /closed with the conversation/);
 	});
 
+	it("save the ending and final screen of a terminal that exits just before omp quits", async (t) => {
+		const sessionManager = persisted("quit");
+		const harness = await started(t, { sessionManager });
+		const { id, url } = await open(harness, "printf 'last words'; read x; exit 5");
+		const session = harness.activated.store().get(id);
+		assert.ok(session !== undefined);
+		const exited = Promise.withResolvers<void>();
+		session.onExit(() => exited.resolve());
+		session.write(new TextEncoder().encode("\r"));
+		await exited.promise;
+		await harness.shutdown();
+		const dir = artifactsOf(sessionManager);
+		assert.equal(JSON.parse(readFileSync(join(dir, "terminal.d", `${id}.json`), "utf8")).state.kind, "closed");
+		const reading = await readIn(dir, `${url}:raw`);
+		assert.match(reading.content, /last words/);
+		assert.match(reading.notes, /\[closed: exited exit_code=5\]/);
+	});
+
 	it("let one agent read another agent's terminal and list both with their owners", async (t) => {
 		const sessionManager = persisted("shared");
 		const parent = await started(t, { sessionManager });
-		const child = await started(t, { sessionManager, agent: { ...MAIN_AGENT, kind: "sub", id: "Kid", name: "kid", depth: 1 } });
+		const { omp } = parent;
+		omp.launch("Kid");
+		const child = await started(t, { sessionManager, omp, agent: subagent("Kid") });
 		const own = await open(parent, "echo parent-text; sleep 600");
 		const kid = await open(child, "echo kid-text; sleep 600");
 		const dir = artifactsOf(sessionManager);

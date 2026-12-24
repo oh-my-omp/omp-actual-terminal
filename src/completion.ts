@@ -31,7 +31,7 @@ export interface CompletionSessionLike {
 }
 
 export interface CompletionSnapshot {
-	jobId: string;
+	terminalId: string;
 	title: string;
 	command: string;
 	cwd: string;
@@ -45,7 +45,7 @@ export interface CompletionSnapshot {
 }
 
 interface CompletionRecord {
-	jobId: string;
+	terminalId: string;
 	armed: boolean;
 	exited: boolean;
 	observed: boolean;
@@ -166,7 +166,7 @@ export class CompletionCoordinator {
 		if (result !== "accepted") {
 			subscription.cancel();
 			throw new MonitorError(
-				result === "not_running" ? "job_not_running" : "monitor_cancelled",
+				result === "not_running" ? "terminal_not_running" : "monitor_cancelled",
 				result === "not_running" ? "terminal is no longer running" : "monitor establishment was cancelled",
 			);
 		}
@@ -181,25 +181,25 @@ export class CompletionCoordinator {
 		return subscription.status();
 	}
 
-	monitorStatus(jobId: string): MonitorStatus | undefined {
-		return this.monitors.get(jobId)?.status();
+	monitorStatus(terminalId: string): MonitorStatus | undefined {
+		return this.monitors.get(terminalId)?.status();
 	}
 
-	detachMonitor(jobId: string): void {
-		this.monitors.get(jobId)?.detach();
+	detachMonitor(terminalId: string): void {
+		this.monitors.get(terminalId)?.detach();
 	}
 
-	cancelMonitor(jobId: string): boolean {
-		const subscription = this.monitors.get(jobId);
+	cancelMonitor(terminalId: string): boolean {
+		const subscription = this.monitors.get(terminalId);
 		if (!subscription) return false;
-		this.monitors.delete(jobId);
+		this.monitors.delete(terminalId);
 		subscription.cancel();
 		this.scheduleFlush();
 		return true;
 	}
 
-	monitorEndReason(jobId: string, reason: MonitorEndReason): void {
-		this.monitors.get(jobId)?.setEndReason(reason);
+	monitorEndReason(terminalId: string, reason: MonitorEndReason): void {
+		this.monitors.get(terminalId)?.setEndReason(reason);
 	}
 
 	alertNotice(alert: NoticeAlert): void {
@@ -207,15 +207,11 @@ export class CompletionCoordinator {
 		void this.opts.notices.submit(alert.notice, () => !this.stopped && alert.current());
 	}
 
-	/**
-	 * Call ONLY once a bash pty call has
-	 * committed to returning a background job_id.
-	 */
 	register(session: CompletionSessionLike): void {
 		if (this.stopped) return;
 		if (this.records.has(session.id)) return;
 		const record: CompletionRecord = {
-			jobId: session.id,
+			terminalId: session.id,
 			armed: true,
 			exited: false,
 			observed: false,
@@ -231,17 +227,17 @@ export class CompletionCoordinator {
 		record.unsubscribeExit = session.onExit(() => this.recordExit(record));
 	}
 
-	isArmed(jobId: string): boolean {
-		const r = this.records.get(jobId);
+	isArmed(terminalId: string): boolean {
+		const r = this.records.get(terminalId);
 		return !!r && r.armed && !r.observed && !r.suppressed;
 	}
 
 	/**
 	 * Disarm cannot recall a follow-up that `send` has already handed to pi.
 	 */
-	setOnExit(jobId: string, policy: OnExitPolicy, session?: CompletionSessionLike | null): OnExitStatus {
+	setOnExit(terminalId: string, policy: OnExitPolicy, session?: CompletionSessionLike | null): OnExitStatus {
 		if (this.stopped) return policy === "wake" ? "too_late" : "already_none";
-		const existing = this.records.get(jobId);
+		const existing = this.records.get(terminalId);
 
 		if (policy === "none") {
 			if (!existing) return "already_none";
@@ -254,7 +250,7 @@ export class CompletionCoordinator {
 			if (existing.observed || existing.suppressed) return "too_late";
 			return "already_armed";
 		}
-		if (!session || session.id !== jobId || session.hasExited) return "too_late";
+		if (!session || session.id !== terminalId || session.hasExited) return "too_late";
 		this.register(session);
 		return "armed";
 	}
@@ -266,7 +262,7 @@ export class CompletionCoordinator {
 		record.exited = true;
 		const s = record.session;
 		record.snapshot = {
-			jobId: s.id,
+			terminalId: s.id,
 			title: s.title,
 			command: s.displayCommand,
 			cwd: s.cwd,
@@ -281,20 +277,20 @@ export class CompletionCoordinator {
 		this.scheduleFlush();
 	}
 
-	beginObservation(jobId: string, toolCallId: string): void {
-		this.records.get(jobId)?.observers.add(toolCallId);
+	beginObservation(terminalId: string, toolCallId: string): void {
+		this.records.get(terminalId)?.observers.add(toolCallId);
 	}
 
-	releaseObservation(jobId: string, toolCallId: string): void {
-		const r = this.records.get(jobId);
+	releaseObservation(terminalId: string, toolCallId: string): void {
+		const r = this.records.get(terminalId);
 		if (!r) return;
 		r.observers.delete(toolCallId);
 		r.pendingTerminal.delete(toolCallId);
 		if (r.exited) this.scheduleFlush();
 	}
 
-	markPendingTerminal(jobId: string, toolCallId: string): void {
-		const r = this.records.get(jobId);
+	markPendingTerminal(terminalId: string, toolCallId: string): void {
+		const r = this.records.get(terminalId);
 		if (!r) return;
 		r.observers.add(toolCallId);
 		r.pendingTerminal.add(toolCallId);
@@ -323,39 +319,22 @@ export class CompletionCoordinator {
 		this.resolveRecord(record);
 	}
 
-	observeViaListing(jobId: string): void {
-		const r = this.records.get(jobId);
-		if (!r) return;
-		this.commitObserved(r);
-	}
-
 	/** Suppress the wake BEFORE signaling the process on an explicit kill. */
-	suppress(jobId: string): void {
-		const r = this.records.get(jobId);
+	suppress(terminalId: string): void {
+		const r = this.records.get(terminalId);
 		if (r) r.suppressed = true;
 	}
 
-	confirmKill(jobId: string): void {
-		const r = this.records.get(jobId);
+	confirmKill(terminalId: string): void {
+		const r = this.records.get(terminalId);
 		if (r) this.resolveRecord(r);
 	}
 
-	restoreAfterFailedKill(jobId: string): void {
-		const r = this.records.get(jobId);
+	restoreAfterFailedKill(terminalId: string): void {
+		const r = this.records.get(terminalId);
 		if (!r) return;
 		r.suppressed = false;
 		if (r.exited) this.scheduleFlush();
-	}
-
-	handleEviction(session: CompletionSessionLike): void {
-		const r = this.records.get(session.id);
-		if (!r) return;
-		if (!session.hasExited) {
-			r.suppressed = true;
-			this.resolveRecord(r);
-			return;
-		}
-		this.scheduleFlush();
 	}
 
 	shutdown(): void {
@@ -380,9 +359,9 @@ export class CompletionCoordinator {
 	}
 
 	private resolveRecord(record: CompletionRecord): void {
-		if (this.records.get(record.jobId) !== record) return;
+		if (this.records.get(record.terminalId) !== record) return;
 		record.unsubscribeExit();
-		this.records.delete(record.jobId);
+		this.records.delete(record.terminalId);
 	}
 
 	private scheduleFlush(): void {
@@ -403,7 +382,7 @@ export class CompletionCoordinator {
 				!r.observed &&
 				!r.suppressed &&
 				!r.wakeQueued &&
-				!this.monitors.has(r.jobId) &&
+				!this.monitors.has(r.terminalId) &&
 				r.observers.size === 0 &&
 				r.snapshot
 			) {
@@ -416,11 +395,11 @@ export class CompletionCoordinator {
 	private submitWake(record: CompletionRecord, s: CompletionSnapshot): void {
 		// Reserve BEFORE submitting so a re-entrant flush cannot double-submit.
 		record.wakeQueued = true;
-		const live = () => !this.stopped && this.records.get(record.jobId) === record && !record.observed && !record.suppressed;
+		const live = () => !this.stopped && this.records.get(record.terminalId) === record && !record.observed && !record.suppressed;
 		void this.opts.notices
 			.submit(
 				{
-					identity: { jobId: s.jobId, title: s.title, terminalUrl: s.terminalUrl, logPath: s.logPath },
+					identity: { terminalId: s.terminalId, title: s.title, terminalUrl: s.terminalUrl, logPath: s.logPath },
 					body: {
 						kind: "exit_wake",
 						command: s.command,
@@ -434,7 +413,7 @@ export class CompletionCoordinator {
 				live,
 			)
 			.then((outcome) => {
-				if (this.records.get(record.jobId) !== record) return;
+				if (this.records.get(record.terminalId) !== record) return;
 				switch (outcome) {
 					case "delivered":
 					case "withheld":
