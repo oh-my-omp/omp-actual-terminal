@@ -5,6 +5,7 @@
 - The call waits up to `yield_time_ms` for output. A program still running then returns its current screen with `job_id`, `terminal_url` and `log_path`; one that ended returns its exit code and final screen. With `async: true` it returns `job_id` at once.
 - The terminal outlives the call and the turn. Cancelling the call never stops it; `kill_session` does. Send input with `write_stdin`, wait for output or completion with `monitor`, and read `terminal_url` for state.
 - Without `timeout` the terminal has no deadline. With one, the terminal is ended at that time and the return is reported as abnormal.
+- A result whose `backend` line names a `tern panel` runs in a panel beside omp that the person also sees and types in. It has the panel's size, not `cols` and `rows`, and closing the panel ends it.
 - No overlay opens and the call does not block other tools, so one turn can open several terminals.
 
 ## Sending input and monitoring output

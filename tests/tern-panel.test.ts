@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { parseBackend } from "../src/plugin-settings.ts";
+import type { SpawnedChild } from "../src/pty.ts";
+import { ExecSession } from "../src/session.ts";
+import { IS_WINDOWS } from "../src/shell.ts";
+import { openTernPanel, type TernPanels, ternPanels } from "../src/tern-panel.ts";
+
+interface FakePanel {
+	readonly panels: TernPanels;
+	readonly shown: () => string;
+	readonly runner: () => Bun.Subprocess;
+	readonly terminal: () => Bun.Terminal;
+}
+
+const started: Bun.Subprocess[] = [];
+
+function fakePanel(cols = 91, rows = 33): FakePanel {
+	let output = "";
+	let runner: Bun.Subprocess | undefined;
+	const running = (): Bun.Subprocess => {
+		if (!runner) throw new Error("no panel was opened");
+		return runner;
+	};
+	return {
+		panels: {
+			split: async ({ cwd, command }) => {
+				runner = Bun.spawn([...command], {
+					cwd,
+					terminal: {
+						cols,
+						rows,
+						data(_terminal, chunk) {
+							output += Buffer.from(chunk).toString();
+						},
+					},
+				});
+				started.push(runner);
+				return 7;
+			},
+			close: async () => running().kill("SIGHUP"),
+		},
+		shown: () => output,
+		runner: running,
+		terminal: () => {
+			const { terminal } = running();
+			if (!terminal) throw new Error("the panel has no terminal");
+			return terminal;
+		},
+	};
+}
+
+async function until(done: () => boolean): Promise<void> {
+	const deadline = Date.now() + 8000;
+	while (!done()) {
+		if (Date.now() > deadline) throw new Error("condition not met in time");
+		await Bun.sleep(10);
+	}
+}
+
+function alive(pid: number | undefined): boolean {
+	try {
+		process.kill(pid ?? 0, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function open(fake: FakePanel, script: string): Promise<{ child: SpawnedChild; session: ExecSession; screen: () => string }> {
+	const command = ["bash", "-c", script];
+	const { child, block } = await openTernPanel(fake.panels, { command, cwd: tmpdir(), env: process.env, title: "panel test" });
+	expect(block).toBe(7);
+	const session = ExecSession.spawn(`tern-${Math.random().toString(36).slice(2)}`, {
+		command,
+		shell: "bash",
+		cwd: tmpdir(),
+		env: process.env,
+		title: "panel test",
+		child,
+	});
+	return { child, session, screen: () => session.liveSnapshot()?.text ?? "" };
+}
+
+afterEach(() => {
+	for (const runner of started.splice(0)) runner.kill("SIGKILL");
+});
+
+describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
+	test("has the panel's size, follows it, and takes input from omp and from the panel", async () => {
+		const fake = fakePanel();
+		const { session, screen } = await open(
+			fake,
+			'stty size; while read -r line; do echo "got:$line $(stty size)"; [ "$line" = done ] && exit 7; done',
+		);
+		await until(() => screen().includes("33 91"));
+		expect(fake.shown()).toContain("33 91");
+		expect(session.size).toEqual({ cols: 91, rows: 33 });
+
+		fake.terminal().resize(70, 20);
+		await until(() => session.liveSnapshot()?.view.cols === 70);
+		expect(session.liveSnapshot()?.view.rows).toBe(20);
+
+		session.write(Buffer.from("omp\r"));
+		await until(() => screen().includes("got:omp 20 70"));
+		fake.terminal().write("person\r");
+		await until(() => screen().includes("got:person"));
+
+		session.write(Buffer.from("done\r"));
+		await until(() => session.hasExited);
+		expect(session.exitCode).toBe(7);
+		expect(fake.runner().exitCode).toBeNull();
+		session.releasePanel();
+		expect(await fake.runner().exited).toBe(0);
+	});
+
+	test("leaves terminal queries to the panel's terminal", async () => {
+		const fake = fakePanel();
+		const { session, screen } = await open(
+			fake,
+			'stty raw -echo; printf "\\033[c"; IFS= read -r -t 1 -n 20 answer; stty sane; echo "answer=[$(printf %s "$answer" | wc -c | tr -d " ")]"; sleep 30',
+		);
+		await until(() => screen().includes("answer="));
+		expect(screen()).toContain("answer=[0]");
+		session.kill("SIGKILL");
+		await until(() => session.hasExited);
+	});
+
+	test("reports the signal that ended it", async () => {
+		const { session } = await open(fakePanel(), "sleep 30");
+		session.kill("SIGKILL");
+		await until(() => session.hasExited);
+		expect(session.signal).toBe("SIGKILL");
+	});
+
+	test("closing the panel ends processes that ignore SIGHUP and SIGTERM", async () => {
+		const fake = fakePanel();
+		const { child, session, screen } = await open(fake, 'trap "" HUP TERM; echo up; while true; do sleep 1; done');
+		await until(() => screen().includes("up"));
+		let closed = 0;
+		session.onPanelClosed(() => closed++);
+		await fake.panels.close(7);
+		await until(() => session.hasExited);
+		expect(closed).toBe(1);
+		await until(() => !alive(child.pid));
+	});
+
+	test("a killed runner leaves no process behind", async () => {
+		const fake = fakePanel();
+		const { child, session, screen } = await open(fake, 'trap "" HUP TERM; echo up; while true; do sleep 1; done');
+		await until(() => screen().includes("up"));
+		fake.runner().kill("SIGKILL");
+		await until(() => session.hasExited);
+		expect(session.signal).toBe("SIGKILL");
+		await until(() => !alive(child.pid));
+	});
+
+	test("a released panel waits for its command to end", async () => {
+		const fake = fakePanel();
+		const { session, screen } = await open(fake, 'echo up; while read -r line; do echo "got:$line"; done');
+		await until(() => screen().includes("up"));
+		session.releasePanel();
+		session.write(Buffer.from("still here\r"));
+		await until(() => screen().includes("got:still here"));
+		session.kill("SIGTERM");
+		expect(await fake.runner().exited).toBe(0);
+		await until(() => session.hasExited);
+	});
+
+	test("says why it did not open", async () => {
+		const start = { command: ["/nonexistent/shell"], cwd: tmpdir(), env: process.env, title: "x" };
+		await expect(openTernPanel(fakePanel().panels, start)).rejects.toThrow("/nonexistent/shell");
+		const refusing: TernPanels = {
+			split: async () => {
+				throw Object.assign(new Error("Command failed"), { stderr: "tern split: no window\n" });
+			},
+			close: async () => {},
+		};
+		await expect(openTernPanel(refusing, start)).rejects.toThrow("tern split: no window");
+	});
+});
+
+test("Tern panels need a Tern pane", () => {
+	expect(ternPanels({})).toBeUndefined();
+	expect(ternPanels({ TERN_PANE: "5", TERN_EXE: "/x/tern", TERN_PANE_SOCKET: "" })).toBeUndefined();
+	expect(ternPanels({ TERN_PANE: "5", TERN_EXE: "/x/tern", TERN_PANE_SOCKET: "/x/daemon.sock" })).toBeDefined();
+});
+
+test("the backend setting defaults to ghostty and rejects unknown names", () => {
+	expect(parseBackend({})).toEqual({ kind: "ok", value: "ghostty" });
+	expect(parseBackend({ backend: "tern" })).toEqual({ kind: "ok", value: "tern" });
+	expect(parseBackend({ backend: "kitty" })).toEqual({ kind: "invalid", key: "backend", fallback: "ghostty" });
+});

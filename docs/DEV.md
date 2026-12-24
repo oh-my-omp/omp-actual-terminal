@@ -89,6 +89,7 @@ indexed by concern:
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | C-style escape decoding for `chars` | `src/unescape.ts` |
 | Bun.Terminal backend, runtime admission, spawn preflight, shell-exit events, process-group signals, Windows tree-kill | `src/pty.ts` |
+| The `backend: tern` setting: a Tern panel beside omp's pane, the runner in it, the socket between them; root agent only, else and on failure the Bun.Terminal backend | `src/tern-panel.ts`, `src/tern-runner.ts` (started with omp's own Bun, `BUN_BE_BUN=1`), `src/tern-link.ts`; `ChildPanel` in `src/pty.ts`; `tryTernPanel` in `src/index.ts`; `parseBackend` in `src/plugin-settings.ts`; `tests/tern-panel.test.ts` |
 | Shell selection & argv construction; omp's cmd.exe test loaded at factory time | `src/shell.ts`; `src/shell-host.ts` |
 | `exec.initFile` plugin setting: parse, path resolution, the source-then-`eval` script for POSIX shells | `src/exec-init.ts`; omp's POSIX-shell test in `src/shell.ts` (`isPosixShell`); read per call in `runTerminal` (`src/index.ts`); `tests/exec-init.test.ts` |
 | omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |

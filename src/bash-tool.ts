@@ -59,12 +59,12 @@ const baseFields = {
 	),
 	cols: Type.Optional(
 		Type.Number({
-			description: `${PTY_ONLY}: terminal width in columns. Default ${DEFAULT_PTY_COLS}, clamped to [${MIN_PTY_COLS}, ${MAX_PTY_COLS}].`,
+			description: `${PTY_ONLY}: terminal width in columns. Default ${DEFAULT_PTY_COLS}, clamped to [${MIN_PTY_COLS}, ${MAX_PTY_COLS}]. Ignored in a Tern panel.`,
 		}),
 	),
 	rows: Type.Optional(
 		Type.Number({
-			description: `${PTY_ONLY}: terminal height in rows. Default ${DEFAULT_PTY_ROWS}, clamped to [${MIN_PTY_ROWS}, ${MAX_PTY_ROWS}].`,
+			description: `${PTY_ONLY}: terminal height in rows. Default ${DEFAULT_PTY_ROWS}, clamped to [${MIN_PTY_ROWS}, ${MAX_PTY_ROWS}]. Ignored in a Tern panel.`,
 		}),
 	),
 	yield_time_ms: Type.Optional(
