@@ -18,17 +18,17 @@ function topicsOf(tool: object): Record<string, string> {
 }
 
 async function registeredTools() {
-	const { extension } = await createHarness({
-		host: { bash: () => ({ approval: () => "exec", formatApprovalDetails: () => [], description: "omp's own bash description" }) },
-	});
-	return extension.tools;
+	const h = await createHarness();
+	await h.start();
+	await h.shutdown();
+	return h.extension.tools;
 }
 
 test("help://bash/shell carries omp's own bash description, which the description itself leaves out", async () => {
 	const bash = (await registeredTools()).get("bash")?.definition;
 	assert.ok(bash);
-	assert.ok(!bash.description.includes("omp's own bash description"));
-	assert.match(topicsOf(bash).shell ?? "", /^# omp's own bash\n[\s\S]*omp's own bash description$/);
+	assert.ok(!bash.description.includes("stub bash"));
+	assert.match(topicsOf(bash).shell ?? "", /^# omp's own bash\n[\s\S]*stub bash$/);
 });
 
 test("waiting documents the plugin contract without the local polling policy", async () => {

@@ -335,9 +335,9 @@ mode. The confirmation details are omp's own. A deny prevents execution.
 Rules are read live from the calling session, including a child agent's own
 settings overlay. The first `session_start` binds that session by agent id and
 session-manager identity; switches and branches only recheck identity. A
-session omp's agent registry does not resolve is judged by omp's process
-settings. Input written later with `write_stdin` is not reinterpreted as a new
-command for approval.
+session omp's agent registry does not resolve keeps omp's own `bash`, without
+the terminal fields. Input written later with `write_stdin` is not
+reinterpreted as a new command for approval.
 
 #### Shell selection
 
@@ -1273,7 +1273,7 @@ src/
 ├── notify.ts             # Notify / Gate / sleep primitives
 ├── pty.ts                # Bun.Terminal backend, host admission, spawn preflight, shell-exit events, process-group signals, Windows tree-kill
 ├── bash-tool.ts          # the plugin's `bash` schema; splits a call between omp's bash and a terminal
-├── terminal-host.ts      # omp's bash, session-shell seed, shell process and URL mounts, loaded at factory time
+├── terminal-host.ts      # session-shell seed, shell process and URL mounts, loaded at factory time
 ├── shell.ts              # shell choice (session shell, explicit shell, refused cmd) and argv; omp's POSIX-shell test
 ├── output-safety.ts      # terminal-control stripping and the one-line clamp for titles, commands and metadata
 ├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events
