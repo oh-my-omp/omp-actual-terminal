@@ -42,6 +42,15 @@
 			"./src/index.ts"
 		],
 		"settings": {
+			"backend": {
+				"type": "enum",
+				"values": [
+					"ghostty",
+					"tern"
+				],
+				"default": "ghostty",
+				"description": "Where bash pty: true runs its command: ghostty, a terminal inside omp, or tern, a Tern panel to the right of omp's (main agent only; ghostty when omp is not in Tern or the panel does not open)"
+			},
 			"notice.graceReclaim": {
 				"type": "boolean",
 				"default": false,

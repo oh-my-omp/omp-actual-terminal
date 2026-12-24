@@ -201,7 +201,8 @@ When omp renders natively in Tern:
   cancelled.
 - **Size.** While the Console is open the terminal takes the Console's grid,
   which the model then reads as well; leaving gives the terminal back the
-  `cols`/`rows` its call started it with.
+  `cols`/`rows` its call started it with. A terminal in a
+  [Tern panel](#tern-panels) keeps the panel's size.
 
 In omp's ANSI TUI the Console opens, when `/terminals` asks for it, as a sheet
 at the foot of the screen, with the same head and keys, and Leave and End as
@@ -223,6 +224,33 @@ factory it asks Tern's `plugin list`, then `plugin remove` (or `plugin unlink`
 when Tern answers that it is linked), and confirms Tern no longer lists it.
 Without `tern` nothing runs; if an available Tern fails, loading fails with
 its diagnostics.
+
+## Tern panels
+
+By default a terminal runs inside omp. With the plugin setting `backend` at
+`tern`, `bash` with `pty: true` instead opens an ordinary Tern panel to the
+right of omp's and runs the command there, in Tern's own terminal:
+
+```json
+{ "settings": { "omp-actual-terminal": { "backend": "tern" } } }
+```
+
+Write that to a project's `.omp/plugin-overrides.json`, or set the user value in
+omp's `/settings` → Plugins or with `omp plugin config`. It is read at each call.
+
+- **Use.** omp keeps the focus. You type in the panel and the model uses
+  `write_stdin`; both reach the same program. Reading, `monitor`, notices, logs
+  and `kill_session` work as for any terminal. The result's `backend` line names
+  the panel.
+- **Size.** The terminal is as large as the panel and follows it when it is
+  resized; `cols` and `rows` do not apply. The model reads the same screen.
+- **Closing.** Closing the panel ends the terminal as a person's kill. A panel
+  whose command has returned stays open until the terminal is reclaimed; one
+  whose command returned within its first moments closes with the call. When omp
+  ends, its panels close and their processes are ended.
+- **Fallback.** Subagents' terminals stay inside omp. So does a terminal whose
+  panel cannot open, such as when omp is not in a Tern pane; the `backend` line
+  then gives the reason.
 
 ## Tools
 
@@ -274,8 +302,8 @@ configuration extension. An unknown topic returns a missing-topic error.
 | `timeout` | number | none | Seconds. Omitted or `0`: the terminal has no deadline. A positive value ends the terminal at that time (SIGTERM, SIGKILL after 2 s) and its return is abnormal (`timeout=Ns`). omp's 300-second default applies only to calls without `pty`. |
 | `async` | boolean | `false` | `true`: return the terminal's `job_id` at once, without waiting for output. |
 | `notify` | string | omitted | JavaScript regex source (no `/` delimiters): starts a [`monitor`](#monitor) on the terminal with it as `condition`. The result's `monitor` line reports `started …` or why the monitor did not start. A line that matches while the call is still waiting returns the call at once, with that line on its screen; that match sends no notice and uses no return. Matches after the call returned arrive as notices. |
-| `cols` | number | `120` | PTY width. Clamped to [20, 500]. |
-| `rows` | number | `80` | PTY height. Clamped to [5, 300]. |
+| `cols` | number | `120` | PTY width. Clamped to [20, 500]. Ignored in a [Tern panel](#tern-panels). |
+| `rows` | number | `80` | PTY height. Clamped to [5, 300]. Ignored in a [Tern panel](#tern-panels). |
 | `yield_time_ms` | number | `10_000` | How long this call stays attached waiting for output (not the command's lifetime), clamped to [250, 30_000]. |
 | `on_exit` | `"none"` \| `"wake"` | `"none"` | Policy for exits nobody is observing. `"wake"`: one follow-up prompt resumes the agent — only when the human explicitly wants auto-resume. Change later with `set_on_exit`. |
 
@@ -1297,7 +1325,10 @@ src/
 ├── terminal-lifecycle.ts # returned-terminal silent linger, TTL, read/reclaim reminders, grace, reclaim, reclaimed record, finished-work collection
 ├── compact-handoff-wiring.ts # Compaction handoff PTY terminal table & notice barrier
 ├── stop-config.ts        # `omp.settings` stop config: stop mode, judge prompt, notice template
-├── plugin-settings.ts    # native plugin settings (`omp.settings`): `notice.graceReclaim`, read via omp's getPluginSettings
+├── plugin-settings.ts    # native plugin settings (`omp.settings`): `backend`, `notice.graceReclaim`, read via omp's getPluginSettings
+├── tern-panel.ts         # the `tern` backend: opens a panel beside omp's and drives the command in it
+├── tern-runner.ts        # the program in that panel: runs the command, relays its bytes, size and ending
+├── tern-link.ts          # the messages between the two
 ├── exec-init.ts          # `exec.initFile`: resolve the init file, source it before `command` in POSIX shells
 ├── stop-gate.ts          # judge / @smol / todo stop detectors over factory-loaded omp modules
 ├── screen-judge.ts       # judge monitors' screen judgment through omp's judge role chain

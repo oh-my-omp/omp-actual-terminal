@@ -5,6 +5,7 @@ export const PLUGIN_NAME = "omp-actual-terminal";
 
 export type PluginSettingsReader = (cwd: string) => Promise<Readonly<Record<string, unknown>>>;
 
+export const BACKEND_KEY = "backend";
 export const GRACE_RECLAIM_KEY = "notice.graceReclaim";
 export const STOP_KEY = "stop";
 export const JUDGE_PROMPT_KEY = "judgePrompt";
@@ -19,6 +20,14 @@ export function parseGraceReclaim(settings: Readonly<Record<string, unknown>>): 
 	const raw = settings[GRACE_RECLAIM_KEY];
 	if (raw === undefined) return { kind: "ok", value: fallback };
 	return typeof raw === "boolean" ? { kind: "ok", value: raw } : { kind: "invalid", key: GRACE_RECLAIM_KEY, fallback };
+}
+
+export type TerminalBackend = "ghostty" | "tern";
+
+export function parseBackend(settings: Readonly<Record<string, unknown>>): SettingRead<TerminalBackend> {
+	const raw = settings[BACKEND_KEY];
+	if (raw === undefined) return { kind: "ok", value: "ghostty" };
+	return raw === "ghostty" || raw === "tern" ? { kind: "ok", value: raw } : { kind: "invalid", key: BACKEND_KEY, fallback: "ghostty" };
 }
 
 export async function loadPluginSettingsReader(): Promise<PluginSettingsReader> {

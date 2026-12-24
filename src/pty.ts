@@ -17,7 +17,15 @@ export interface SpawnOptions {
 
 export type ExitCallback = (exitCode: number | null, signal: NodeJS.Signals | null, failureMessage?: string) => void;
 
+export interface ChildPanel {
+	readonly size: { readonly cols: number; readonly rows: number };
+	onResize(handler: (size: { readonly cols: number; readonly rows: number }) => void): void;
+	onClosed(handler: () => void): void;
+	release(): void;
+}
+
 export interface SpawnedChild {
+	readonly panel?: ChildPanel;
 	readonly pid: number | undefined;
 	readonly processExited: boolean;
 	readonly processExit: ProcessExit | undefined;
@@ -105,8 +113,89 @@ function notifyEach<A extends unknown[]>(handlers: Iterable<(...args: A) => void
 	}
 }
 
-function killPosixProcessGroup(pid: number, signal: NodeJS.Signals): void {
-	if (!sendSignal(-pid, signal)) sendSignal(pid, signal);
+export function killChild(pid: number, processExited: boolean, signal: NodeJS.Signals): void {
+	if (IS_WINDOWS) {
+		if (!processExited) killWindowsTree(pid);
+		return;
+	}
+	if (!sendSignal(-pid, signal) && !processExited) sendSignal(pid, signal);
+}
+
+export function signalChildGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+	return !IS_WINDOWS && sendSignal(-pid, signal);
+}
+
+export class ChildEvents {
+	private readonly dataHandlers = new Set<(chunk: Uint8Array) => void>();
+	private readonly exitHandlers = new Set<ExitCallback>();
+	private readonly processExitHandlers = new Set<(exit: ProcessExit) => void>();
+	private pendingData: Uint8Array[] | undefined = [];
+	private terminalClosed = false;
+	private exit: ProcessExit | undefined;
+	private ended = false;
+
+	get finalized(): boolean {
+		return this.ended;
+	}
+
+	get processExit(): ProcessExit | undefined {
+		return this.exit;
+	}
+
+	data(chunk: Uint8Array): void {
+		if (this.ended) return;
+		if (this.pendingData) this.pendingData.push(chunk.slice());
+		else notifyEach(this.dataHandlers, chunk);
+	}
+
+	exited(exit: ProcessExit): void {
+		this.exit = exit;
+		notifyEach(this.processExitHandlers, exit);
+		this.processExitHandlers.clear();
+		this.finalize();
+	}
+
+	closeTerminal(): void {
+		this.terminalClosed = true;
+		this.finalize();
+	}
+
+	private finalize(): void {
+		if (this.ended || !this.terminalClosed || !this.exit) return;
+		this.ended = true;
+		notifyEach(this.exitHandlers, this.exit.exitCode, this.exit.signal, this.exit.failureMessage);
+		this.exitHandlers.clear();
+		this.dataHandlers.clear();
+	}
+
+	onData(handler: (chunk: Uint8Array) => void): () => void {
+		const pending = this.pendingData ?? [];
+		this.pendingData = undefined;
+		for (const chunk of pending) notifyEach([handler], chunk);
+		if (this.ended) return () => {};
+		this.dataHandlers.add(handler);
+		return () => this.dataHandlers.delete(handler);
+	}
+
+	onExit(handler: ExitCallback): void {
+		if (this.ended && this.exit) notifyEach([handler], this.exit.exitCode, this.exit.signal, this.exit.failureMessage);
+		else this.exitHandlers.add(handler);
+	}
+
+	onProcessExit(handler: (exit: ProcessExit) => void): () => void {
+		const exit = this.exit;
+		if (exit) {
+			let active = true;
+			queueMicrotask(() => {
+				if (active) handler(exit);
+			});
+			return () => {
+				active = false;
+			};
+		}
+		this.processExitHandlers.add(handler);
+		return () => this.processExitHandlers.delete(handler);
+	}
 }
 
 function assertSpawnable(opts: SpawnOptions): void {
@@ -140,33 +229,8 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 	if (!file) throw new Error("spawnChild: empty command");
 	if (IS_WINDOWS) file = resolveBinary(file);
 
-	const dataHandlers = new Set<(chunk: Uint8Array) => void>();
-	const exitHandlers = new Set<ExitCallback>();
-	const processExitHandlers = new Set<(exit: ProcessExit) => void>();
-	let processExited = false;
-	let terminalClosed = false;
-	let finalized = false;
-	let processExit: ProcessExit | undefined;
+	const events = new ChildEvents();
 	let terminal: Bun.Terminal | undefined;
-	let bufferingInitialData = true;
-	let pendingData: Uint8Array[] = [];
-
-	const emitData = (chunk: Uint8Array) => {
-		if (finalized) return;
-		if (bufferingInitialData) {
-			pendingData.push(chunk.slice());
-			return;
-		}
-		notifyEach(dataHandlers, chunk);
-	};
-
-	const finalize = () => {
-		if (finalized || !terminalClosed || !processExit) return;
-		finalized = true;
-		notifyEach(exitHandlers, processExit.exitCode, processExit.signal, processExit.failureMessage);
-		exitHandlers.clear();
-		dataHandlers.clear();
-	};
 
 	const child = runtime.spawn([file, ...args], {
 		cwd: opts.cwd,
@@ -177,27 +241,22 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 			rows: opts.rows ?? DEFAULT_PTY_ROWS,
 			data(activeTerminal, chunk) {
 				terminal = activeTerminal;
-				emitData(chunk);
+				events.data(chunk);
 			},
 			exit(activeTerminal) {
 				terminal = activeTerminal;
-				terminalClosed = true;
-				finalize();
+				events.closeTerminal();
 			},
 		},
 		onExit(subprocess, exitCode, signalCode, error) {
-			processExited = true;
 			terminal = subprocess.terminal ?? terminal;
 			const signal = bunSignalName(signalCode);
-			processExit = {
+			events.exited({
 				exitCode: signal ? null : exitCode,
 				signal,
 				...(error ? { failureMessage: `process error: ${error.message}` } : {}),
-			};
-			if (terminal?.closed) terminalClosed = true;
-			notifyEach(processExitHandlers, processExit);
-			processExitHandlers.clear();
-			finalize();
+			});
+			if (terminal?.closed) events.closeTerminal();
 		},
 	});
 	terminal = child.terminal;
@@ -206,14 +265,14 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 	return {
 		pid: child.pid,
 		get processExited() {
-			return processExited;
+			return events.processExit !== undefined;
 		},
 		get processExit() {
-			return processExit;
+			return events.processExit;
 		},
 		write(data) {
 			const activeTerminal = terminal;
-			if (finalized || processExited || !activeTerminal || activeTerminal.closed) return false;
+			if (events.processExit || !activeTerminal || activeTerminal.closed) return false;
 			try {
 				activeTerminal.write(data);
 				return true;
@@ -223,7 +282,7 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 		},
 		resize(cols, rows) {
 			const activeTerminal = terminal;
-			if (finalized || processExited || !activeTerminal || activeTerminal.closed) return false;
+			if (events.processExit || !activeTerminal || activeTerminal.closed) return false;
 			try {
 				activeTerminal.resize(cols, rows);
 				return true;
@@ -231,52 +290,12 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 				return false;
 			}
 		},
-		onData(handler) {
-			bufferingInitialData = false;
-			for (const chunk of pendingData) notifyEach([handler], chunk);
-			pendingData = [];
-			if (finalized) return () => {};
-			dataHandlers.add(handler);
-			return () => dataHandlers.delete(handler);
-		},
-		onExit(handler) {
-			if (finalized) {
-				const exit = processExit;
-				if (!exit) return;
-				notifyEach([handler], exit.exitCode, exit.signal, exit.failureMessage);
-				return;
-			}
-			exitHandlers.add(handler);
-		},
-		onProcessExit(handler) {
-			if (processExit) {
-				const exit = processExit;
-				let active = true;
-				queueMicrotask(() => {
-					if (active) handler(exit);
-				});
-				return () => {
-					active = false;
-				};
-			}
-			processExitHandlers.add(handler);
-			return () => processExitHandlers.delete(handler);
-		},
+		onData: (handler) => events.onData(handler),
+		onExit: (handler) => events.onExit(handler),
+		onProcessExit: (handler) => events.onProcessExit(handler),
 		kill(signal = "SIGTERM") {
-			if (finalized) return;
-			if (IS_WINDOWS) {
-				if (!processExited) killWindowsTree(child.pid);
-				return;
-			}
-			if (!processExited) {
-				killPosixProcessGroup(child.pid, signal);
-				return;
-			}
-			sendSignal(-child.pid, signal);
+			if (!events.finalized) killChild(child.pid, events.processExit !== undefined, signal);
 		},
-		signalGroup(signal) {
-			if (IS_WINDOWS) return false;
-			return sendSignal(-child.pid, signal);
-		},
+		signalGroup: (signal) => signalChildGroup(child.pid, signal),
 	};
 }

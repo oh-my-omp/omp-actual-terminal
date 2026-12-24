@@ -4,8 +4,15 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Added
+
+- Added the `backend` plugin setting with `ghostty` and `tern` values, defaulting to `ghostty`
+- Added a Tern panel backend that runs root session commands in a split pane beside omp, with bash results reporting the backend used
+
 ### Changed
 
+- Changed Tern panel terminals to keep the panel's size, ignoring `cols` and `rows`
+- Changed closing a Tern panel to terminate its session with SIGHUP
 - `bash` is now built on the session's own `bash`: approvals, approval details and the description in `help://bash/shell` are the ones omp gives that session
 
 ## [0.20.3] - 2026-12-23

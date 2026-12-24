@@ -47,7 +47,7 @@ import { readTodos } from "./omomp-shared/todo-read.ts";
 import { nativeToolIncrement, omompTool, verbatim } from "./omomp-shared/tool-entry.ts";
 import { type ActivatedExtension, bashToolHooks, withHostPresentation } from "./omp-presentation.ts";
 import { oneLine, sanitizeOutputText } from "./output-safety.ts";
-import { type PluginSettingsReader, parseGraceReclaim } from "./plugin-settings.ts";
+import { type PluginSettingsReader, parseBackend, parseGraceReclaim, type SettingRead, type TerminalBackend } from "./plugin-settings.ts";
 import { type ScreenJudge, screenJudge } from "./screen-judge.ts";
 import type { MonitorScriptResult } from "./script-result.ts";
 import { ExecSession } from "./session.ts";
@@ -65,6 +65,8 @@ import { NoticeDispatcher, type NoticeGate, type NoticeMessage, outcomeText, ren
 import { type ProtocolSummary, protocolSummaryLines } from "./terminal-protocol-state.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import { getTerminalUrlRuntime, setTerminalUrlRuntime, type TerminalUrlRuntime } from "./terminal-url.ts";
+import type { PanelStart } from "./tern-link.ts";
+import { type OpenedPanel, openTernPanel, ternPanels } from "./tern-panel.ts";
 import {
 	bashDocumentation,
 	killSessionDocumentation,
@@ -388,6 +390,37 @@ interface CallingSession {
 	readonly bash: SessionBash;
 	/** Where the session's terminals become omp jobs; undefined when the session is unbound or omp gives it no job manager. */
 	readonly jobs: JobHost | undefined;
+	readonly root: boolean;
+}
+
+type PanelAttempt =
+	| { readonly kind: "off" }
+	| { readonly kind: "opened"; readonly panel: OpenedPanel }
+	| { readonly kind: "failed"; readonly reason: string };
+
+async function tryTernPanel(
+	ctx: ExtensionCtx,
+	caller: CallingSession,
+	start: PanelStart,
+	signal: AbortSignal | undefined,
+): Promise<PanelAttempt> {
+	if (!caller.root || !ctx.pluginSettings) return { kind: "off" };
+	let backend: SettingRead<TerminalBackend>;
+	try {
+		backend = parseBackend(await ctx.pluginSettings(caller.cwd));
+	} catch (error) {
+		return { kind: "failed", reason: `could not read plugin settings: ${error instanceof Error ? error.message : String(error)}` };
+	}
+	if (backend.kind === "invalid") return { kind: "failed", reason: `plugin setting ${backend.key} must be ghostty or tern` };
+	if (backend.value === "ghostty") return { kind: "off" };
+	const panels = ternPanels();
+	if (panels === undefined) return { kind: "failed", reason: "omp is not running in a Tern pane" };
+	try {
+		return { kind: "opened", panel: await openTernPanel(panels, start, signal) };
+	} catch (error) {
+		signal?.throwIfAborted();
+		return { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
+	}
 }
 
 /** A located working directory: a host directory, or a URL directory only the session's shell can enter. */
@@ -410,7 +443,9 @@ async function runTerminal(
 	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
 	toolCallId: string,
 ): Promise<ResponseShape> {
-	const finalizeResponse = (input: FinalizeInput): ResponseShape => finalizeProcessResult({ ...input, operation: "bash" });
+	let backend: string | undefined;
+	const finalizeResponse = (input: FinalizeInput): ResponseShape =>
+		finalizeProcessResult({ ...input, operation: "bash", extra: { ...input.extra, backend } });
 	if (ctx.shuttingDown) {
 		throw new Error("omp-actual-terminal: session is shutting down; not starting new commands.");
 	}
@@ -542,6 +577,26 @@ async function runTerminal(
 
 	ctx.invalidateGithubCache?.(request.command);
 
+	let attempt: PanelAttempt;
+	try {
+		attempt = await tryTernPanel(ctx, caller, { command, cwd: hostCwd, env, title: request.title }, signal);
+	} catch (error) {
+		if (source !== undefined) await rm(source, { force: true });
+		throw error;
+	}
+	const child = attempt.kind === "opened" ? attempt.panel.child : undefined;
+	const abandonPanel = (): void => {
+		child?.panel?.release();
+		child?.kill("SIGKILL");
+	};
+	if (attempt.kind === "opened") backend = `tern panel ${attempt.panel.block}`;
+	if (attempt.kind === "failed") backend = `ghostty (no Tern panel: ${attempt.reason})`;
+	if (ctx.shuttingDown) {
+		abandonPanel();
+		if (source !== undefined) await rm(source, { force: true });
+		throw new Error("omp-actual-terminal: session is shutting down; not starting new commands.");
+	}
+
 	let spawned: ExecSession | undefined;
 	let job: TerminalJob;
 	try {
@@ -563,6 +618,7 @@ async function runTerminal(
 			status: () => (spawned ? protocolSummaryLines(spawned.protocolSummary()) : []),
 		});
 	} catch (error) {
+		abandonPanel();
 		if (source !== undefined) await rm(source, { force: true });
 		return setupFailure(shellLabel, error instanceof Error ? error.message : String(error));
 	}
@@ -576,11 +632,16 @@ async function runTerminal(
 		rows: request.rows !== undefined ? clamp(Math.floor(request.rows), MIN_PTY_ROWS, MAX_PTY_ROWS) : undefined,
 		displayCommand: request.command,
 		title: request.title,
+		child,
 		appearance: ctx.appearance,
 		inputWait: { quietMs: INPUT_WAIT_QUIET_MS, onAlert: (alert) => ctx.coordinator.alertNotice(alert) },
 		onProtocolAlert: (alert) => ctx.coordinator.alertNotice(alert),
 	});
 	spawned = session;
+	session.onPanelClosed(() => {
+		if (ctx.store.get(session.id) === session)
+			void terminateSessionById(ctx, session.id, "SIGHUP", { kind: "human" }).then(() => updateRunningSessionsUi(ctx));
+	});
 	session.onScreenChange(() => job.screenChanged());
 	// The job ends when the terminal returns: its shell exits, or its terminal closes first.
 	const settleJob = (exit: ShellExit): void => {
@@ -638,6 +699,7 @@ async function runTerminal(
 
 		if (session.hasExited && Date.now() <= earlyDeadline + 20) {
 			const collected = await session.collect({ deadlineMs: Date.now() + 500, externalAbort: signal });
+			session.releasePanel();
 			const wallSec = (Date.now() - start) / 1000;
 			return finalizeResponse({
 				wallTimeSec: wallSec,
@@ -1679,6 +1741,7 @@ export function activate(
 									attachments: bound?.getImageAttachments() ?? [],
 									bash: native,
 									jobs: jobHostOf(binding),
+									root: binding.kind === "bound" && binding.agentId === binding.rootAgentId,
 								},
 								signal,
 								onUpdate,

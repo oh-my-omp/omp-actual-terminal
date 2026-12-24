@@ -29,6 +29,7 @@ export interface SessionSpawnOptions {
 	appearance?: () => TerminalAppearance;
 	inputWait?: InputWaitOptions;
 	onProtocolAlert?: (alert: NoticeAlert) => void;
+	child?: SpawnedChild;
 }
 
 export interface InputWaitOptions {
@@ -104,7 +105,7 @@ export class ExecSession {
 		this.lastOutputAtMs = this.startedAt;
 		this.pid = undefined; // set in `start`
 		this.logPath = join(tmpdir(), sessionLogName(id));
-		this.size = { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
+		this.size = opts.child?.panel?.size ?? { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
 		this.protocol = new TerminalProtocolState({
 			attached: () => this.attachments > 0,
 			onWake: (body, current) => {
@@ -149,6 +150,8 @@ export class ExecSession {
 				},
 			);
 		} catch (err) {
+			opts.child?.panel?.release();
+			opts.child?.kill("SIGKILL");
 			self.markFailure(`failed to open log file ${self.logPath}: ${errorText(err)}`);
 			self.exitedAc.abort();
 			self.outputClosed.close();
@@ -157,13 +160,15 @@ export class ExecSession {
 
 		const { cols, rows } = self.size;
 		try {
-			self.child = spawnChild({
-				command: opts.command,
-				cwd: opts.cwd,
-				env: opts.env,
-				cols,
-				rows,
-			});
+			self.child =
+				opts.child ??
+				spawnChild({
+					command: opts.command,
+					cwd: opts.cwd,
+					env: opts.env,
+					cols,
+					rows,
+				});
 		} catch (err) {
 			self.markFailure(errorText(err));
 			void self.log?.end();
@@ -177,8 +182,10 @@ export class ExecSession {
 
 		// A real terminal answers queries (cursor position, device attributes);
 		// a child that waits for the answer would otherwise stall.
-		const screen = new TerminalScreen(cols, rows, (reply) => void self.write(reply), opts.appearance);
+		const { panel } = self.child;
+		const screen = new TerminalScreen(cols, rows, panel ? () => {} : (reply) => void self.write(reply), opts.appearance);
 		self.screen = screen;
+		panel?.onResize((size) => self.screen?.resize(size.cols, size.rows));
 		const key = registerTerminal(id, screen, () => {
 			for (const listener of self.readListeners) listener();
 		});
@@ -461,13 +468,23 @@ export class ExecSession {
 		return this.terminalKey === undefined ? undefined : `term://${this.terminalKey}`;
 	}
 
+	releasePanel(): void {
+		this.child?.panel?.release();
+	}
+
+	onPanelClosed(listener: () => void): void {
+		this.child?.panel?.onClosed(listener);
+	}
+
 	async release(): Promise<void> {
+		this.releasePanel();
 		this.detachReader();
 		await this.terminalFinalized;
 		this.detachScreen()?.release();
 	}
 
 	releaseForShutdown(): void {
+		this.releasePanel();
 		this.detachReader();
 		if (this.terminalKey !== undefined && discardLiveTerminal(this.terminalKey)) this.terminalKey = undefined;
 		this.detachScreen()?.release();
