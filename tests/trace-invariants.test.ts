@@ -114,11 +114,13 @@ function assertObservationKept(output: string): void {
 	}
 }
 
-async function readThroughTerm(jobId: string): Promise<void> {
+async function readThroughTerm(h: Harness, jobId: string): Promise<void> {
 	const router = InternalUrlRouter.instance();
+	const session = h.activated.store().get(jobId);
+	assert.ok(session !== undefined);
 	assert.ok(
 		await waitFor(async () => {
-			const shown = String((await router.resolve(`term://${jobId}`)).content);
+			const shown = String((await router.resolve(`term://${session.terminalId}`)).content);
 			return shown.includes("payload-1") && shown.includes("filler-8");
 		}),
 		"term:// shows the output that scrolled past the screen",
@@ -381,7 +383,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const timers = new ManualTimers();
 		const h = await started({ lifecycleClock: timers.clock });
 		const jobId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
-		await readThroughTerm(jobId);
+		await readThroughTerm(h, jobId);
 		const answered = await h.call("write_stdin", { job_id: jobId, chars: "ok\r", yield_time_ms: 400 });
 		assert.match(answered.details.output, /line=ok/);
 		assert.equal(answered.details.status, "running", JSON.stringify(answered.details));
@@ -395,7 +397,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const timers = new ManualTimers();
 		const h = await started({ lifecycleClock: timers.clock });
 		const jobId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
-		await readThroughTerm(jobId);
+		await readThroughTerm(h, jobId);
 		const session = h.activated.store().get(jobId);
 		assert.ok(session !== undefined);
 		await session.collect({ deadlineMs: Date.now() });

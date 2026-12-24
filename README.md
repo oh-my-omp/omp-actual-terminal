@@ -69,8 +69,9 @@ results remain in English.
   exits is never restarted.
 - **Terminals are omp jobs.** Each terminal is registered as an omp job
   before its process starts, and the job id omp names from its command
-  (`npm test` becomes `npm-test`, a second one `npm-test-2`) is its only id in
-  every tool, result, notice, log name and `term://` address. Once its call
+  (`npm test` becomes `npm-test`, a second one `npm-test-2`) is the id every
+  tool and notice uses. Its record has an id of its own, `terminal_id`: random,
+  never used twice, and the address `term://<terminal_id>`. Once its call
   returns that `job_id`, omp's jobs page lists it, a subagent's under its main
   agent; cancelling the job there ends the terminal the way the Console's End
   does. A call that returns the terminal's exit itself leaves no job behind:
@@ -107,6 +108,12 @@ results remain in English.
 - **Bounded output, full recovery within a cap.** Every result the model sees is
   tail-capped at 50 KiB / 3000 lines and stripped of terminal controls; the
   readable output of every session, up to 8 MiB, is written to `log_path`.
+- **Records stay with the conversation.** Every terminal leaves a record in
+  the conversation's artifacts directory: its history, final screen, command,
+  working directory, times and how it ended. Any agent of the conversation
+  reads it at `term://<terminal_id>`, also after omp quits and the
+  conversation is resumed. See
+  [Reading terminals on omp](#reading-terminals-on-omp).
 - **Terminal lifecycle.** A background terminal stays listed after its
   command returns until it is reclaimed. A normal return with no process left
   lingers 5 minutes and is reclaimed silently, read or not; its `term://` and
@@ -298,11 +305,12 @@ Response body (running, short output, no truncation):
 
 ```
 [still running]                     (or [exited])
+terminal_id: 9f2c1a7e4b0d6c35       (random; the terminal's record)
 job_id: npm-test                    (mutually exclusive with exit_code)
 exit_code: 0                        (mutually exclusive with job_id)
 signal: SIGTERM                     (optional, if killed)
-log_path: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log  (omp pid, job id, random)
-terminal_url: term://npm-test-9f2c1a7e-…
+log_path: …/<conversation>/terminal.d/9f2c1a7e4b0d6c35.log  (absent without a session file)
+terminal_url: term://9f2c1a7e4b0d6c35
 cwd: /home/you/project
 shell: pi-shell (session)          (the session's shell, or the absolute path of a named shell)
 wall_time_seconds: 0.502
@@ -321,7 +329,7 @@ When output exceeds the caps (50 KiB / 3000 lines), a footer is appended:
 ```
 ...tail of output...
 
-[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log]
+[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: …/terminal.d/9f2c1a7e4b0d6c35.log]
 ```
 
 #### Command approval
@@ -468,40 +476,50 @@ goes only to `log_path`.
   divided by `cols` rows). Lines scrolled past it before a call reports them
   set `history_may_be_truncated: true`; they are only in the log.
 
-#### Reading retained terminals on omp
+#### Reading terminals on omp
 
-Results and `list_sessions` include a process-unique `terminal_url`, such as
-`term://npm-test-9f2c1a7e-…`. What a human sees in the terminal remains readable
-independently of result consumption:
+Results and `list_sessions` include the `terminal_url` of the terminal's
+record, such as `term://9f2c1a7e4b0d6c35`. What a human sees in the terminal
+remains readable independently of result consumption:
 
 | Read path | Content |
 |---|---|
-| `term://<key>` | All retained normal-screen physical rows, without trailing spaces or trailing empty rows. While a full-screen program (e.g. `tmux`) holds the alternate screen, that screen instead, which has no history; normal history is back once it leaves. |
-| `term://<key>/screen` | The active screen, including an active alternate screen. |
-| `term://<key>/screen.png` | An image of the full active grid, with cell colours and attributes. |
-| `term://<key>/page/2` | The second page of the rows `term://<key>` reads; each page has the session's `rows` rows. |
-| `term://<key>/page/-1` | The last page; negative page numbers count from the end. |
-| `term://<key>:raw:1-2` / `term://<key>:raw:-3` | The existing `read` head/tail selectors, with no context rows in raw mode. |
+| `term://` | Every terminal of the conversation, open and closed, with its agent, state, times, working directory and command. |
+| `term://<terminal_id>` | All retained normal-screen physical rows, without trailing spaces or trailing empty rows. While a full-screen program (e.g. `tmux`) holds the alternate screen, that screen instead, which has no history; normal history is back once it leaves. |
+| `term://<terminal_id>/screen` | The active screen, including an active alternate screen. |
+| `term://<terminal_id>/screen.png` | An image of the full active grid, with cell colours and attributes. |
+| `term://<terminal_id>/page/2` | The second page of the rows `term://<terminal_id>` reads; each page has the session's `rows` rows. |
+| `term://<terminal_id>/page/-1` | The last page; negative page numbers count from the end. |
+| `term://<terminal_id>:raw:1-2` / `term://<terminal_id>:raw:-3` | The existing `read` head/tail selectors, with no context rows in raw mode. |
 
 Reads do not consume output, advance observation markers or remove sessions.
 A complete read of a terminal whose command has returned counts as reading it
 for its [lifecycle](#terminal-lifecycle).
-An out-of-range page reports the total page count; an unknown key reports
-`unknown_terminal`. A session whose spawn failed has no terminal resource.
+An out-of-range page reports the total page count; an id this conversation
+does not have reports `unknown_terminal`. A session whose spawn failed has no
+record.
 
-After output closes and every accepted byte is parsed, the session freezes its
-physical rows, active styled cells, geometry, cursor and current appearance.
-The styled cells are kept compact, three 32-bit words and the characters per
-cell; a screenshot builds each cell from them when it draws.
-The same URL remains readable after short-command completion, normal exit,
-confirmed kill, LRU removal or reclaim, until the omp process ends. Frozen resources
-are not deleted; unfinished live projections need not survive plugin shutdown.
-Keys remain distinct across child agents and extension reloads.
+The address is the same for every agent of the conversation, a parent and its
+subagents alike. An open terminal reads as its current screen. When it closes,
+its physical rows, active styled cells, geometry, cursor, appearance and
+ending are saved before the process and the emulator are released. When omp
+quits with the terminal still running, the saved screen is the one it showed
+before omp ended its process. If omp is killed before it can save them, the
+address reads the terminal's log instead and says that no ending was
+recorded.
 
-`read term://<key>/screen.png` uses omp's image pipeline; do not add `:img`.
+After the rows, every read of one terminal names its agent, its state or
+ending, its command, its working directory and when it started and ended.
+
+Records live in `terminal.d/` of the conversation's artifacts directory, so
+they are kept, copied by `/fork`, moved and deleted with the conversation. A
+conversation without a session file (`--no-session`) keeps its records in
+memory until omp quits and writes no log.
+
+`read term://<terminal_id>/screen.png` uses omp's image pipeline; do not add `:img`.
 The grid uses 8×16 logical pixels per cell and a system monospace font, with
 wide glyphs spanning two cells. Live reads use the current host appearance and
-draw an outline cursor; frozen reads preserve the frozen appearance and omit
+draw an outline cursor; reads of a closed terminal keep its appearance and omit
 the cursor. Large grids scale uniformly to the native rasterizer's pixel limit.
 Each image read creates a private PNG in the OS temporary directory; it is a
 point-in-time copy, not a cache, and relies on OS cleanup.
@@ -1077,9 +1095,6 @@ DEFAULT_MAX_BYTES            = 50 KiB  (model-visible per-call cap)
 DEFAULT_MAX_LINES            = 3000
 MAX_SESSION_LOG_BYTES        = 8 MiB (per-session log cap)
 SESSION_LOG_TAIL_BYTES       = 4 MiB (newest bytes kept when the cap is reached)
-LOG_ARCHIVE_AGE_MS           = 86_400_000 (finished log to gzip archive)
-LOG_RETENTION_MS             = 604_800_000 (archive to deletion)
-MAX_LOG_DIR_BYTES            = 256 MiB (owned logs and archives in total)
 DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence before one reminder)
 DEFAULT_JUDGE_INTERVAL_MS    = 60_000 (judge monitor: time between judgments)
 JUDGE_DEADLINE_MS            = 30_000 (judge monitor: one judgment's deadline)
@@ -1135,10 +1150,10 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 - **Observations** are serialized per session; streaming updates, `read term://`,
   monitor and the Tern Console never consume ordinary observations. A streaming
   update is sent every 250 ms only when the parsed screen, the exit state or
-  the byte count changed since the last one. Frozen terminal resources outlive
-  session-store membership.
-- **Logs** live in the temp directory (`/tmp` or `%TEMP%`) as
-  `omp-actual-terminal-<omp pid>-<job id>-<random>.log`. A log holds the
+  the byte count changed since the last one. Records outlive session-store
+  membership.
+- **Logs** are part of the terminal's record:
+  `terminal.d/<terminal_id>.log` in the conversation's artifacts directory. A log holds the
   session's readable output, not the raw byte stream: control sequences are
   stripped, `\r` progress overwrites are folded to their final text (an
   unterminated line that nothing has overwritten yet is written as it stands
@@ -1154,23 +1169,7 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
   line. Setting
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` in omp's environment writes the raw byte
   stream instead, still capped at 8 MiB; inspect raw logs with a
-  non-executing viewer, not `cat`. A log's modification time is its last
-  write until the terminal's process exits, including when omp quits and ends
-  it; the log is then closed and stamped with that moment, so the original path
-  stays readable for 24 hours after the exit. A log whose
-  modification time is 24 hours or more ago is replaced by a standard gzip
-  `<log_path>.gz` with the same modification time, once its writer is provably
-  gone: this process closed it, the omp pid in its name no longer exists, or
-  it was last modified before the last boot. Archives 7 days or older are
-  deleted, and when owned logs and archives exceed 256 MiB in total, the oldest
-  archives and the finished logs modified 24 hours or more ago are deleted
-  first. The package deletes only
-  its own `omp-actual-terminal-*.log` and `.log.gz` files, never another
-  user's, a symlink, an open log, a live writer's log or a log inside its
-  24 hours, so the total can stay above 256 MiB. omp checks when the extension
-  loads and daily after that. Read an archive with `zcat <file>` on Linux, or
-  `gzcat <file>` / `zcat < <file>` on macOS, whose `zcat` given a path looks
-  for `<file>.Z`.
+  non-executing viewer, not `cat`.
 
 ## Worked examples
 
@@ -1180,14 +1179,14 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 > bash(command="npm run dev", pty=true, title="dev server", yield_time_ms=5000)
 [still running]
 job_id: npm-dev
-terminal_url: term://npm-dev-9f2c1a7e-…
+terminal_url: term://9f2c1a7e4b0d6c35
 ---
 > Server listening on :3000
 
 > monitor(job_id="npm-dev", condition="GET /health")
 {"job_id":"npm-dev","status":"started",…}
 # A subsequent matching request wakes the model.
-> read term://npm-dev-9f2c1a7e-…/screen
+> read term://9f2c1a7e4b0d6c35/screen
 Server listening on :3000
   GET /health 200 in 3ms
 
@@ -1290,8 +1289,9 @@ src/
 ├── agent-park.ts         # omp's agent registry/lifecycle reader; parked subagents' terminal runtimes
 ├── session-binding.ts    # activation-local AgentSession identity for bash settings, stop detectors and the terminals' job owner
 ├── tern-terminal-hud.ts  # the Console over one terminal, the `/terminals` command
-├── terminal-resource.ts  # process-global terminal keys, live/frozen projections
-├── terminal-url.ts       # omp `term://` read handler; reports reads to the terminal's owner
+├── terminal-record.ts    # terminal ids and records: where a conversation keeps them, their files, open and closed
+├── terminal-resource.ts  # terminals this omp holds open, asked across threads; reads of open and closed terminals
+├── terminal-url.ts       # omp `term://` handler: listing, reads, screenshots and writes to open terminals
 ├── terminal-image.ts     # terminal screenshots (SVG → PNG)
 ├── terminal-notice.ts    # terminal notice ADT, formatter and the one dispatcher: run-held, merged, stop-gated
 ├── terminal-lifecycle.ts # returned-terminal silent linger, TTL, read/reclaim reminders, grace, reclaim, reclaimed record, finished-work collection
@@ -1306,7 +1306,7 @@ src/
 ├── topics/               # packaged body-only tool documentation
 ├── monitor-subscription.ts # monitor conditions, batching, judgments and reminders as terminal notices
 ├── input-wait.ts         # input prompt detection; input-wait alerts as terminal notices
-├── log-archive.ts        # sanitizing 8 MiB bounded session-log writer; 24 h gzip archive, 7-day retention and 256 MiB quota scan
+├── session-log.ts        # sanitizing 8 MiB bounded session-log writer
 ├── tern-plugin-removal.ts# removes the Tern plugin earlier versions installed
 ├── tern-plugin-install.ts# installs or updates the package's Tern plugin at factory time
 └── omomp-shared/         # copies of oh-my-omp/shared files declared in omomp-shared.json

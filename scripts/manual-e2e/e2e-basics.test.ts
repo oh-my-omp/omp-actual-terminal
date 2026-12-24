@@ -1,8 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { EmptyPollRemovedError } from "../../src/index.ts";
-import { readTerminal } from "../../src/terminal-resource.ts";
-import { createHarness, type Harness, textOf, waitFor } from "../../tests/harness.ts";
+import { createHarness, type Harness, projectionAt, textOf, waitFor } from "../../tests/harness.ts";
 
 function monitorEnded(h: Harness): boolean {
 	return h.sent.some(
@@ -33,7 +32,7 @@ describe("terminal basics", () => {
 		const { job_id: sid, terminal_url: url } = started.details;
 		assert.ok(typeof sid === "string");
 		assert.ok(typeof url === "string");
-		assert.ok(await waitFor(() => readTerminal(url.slice(7)).screenLines.some((line) => line.includes("unobserved-marker"))));
+		assert.ok(await waitFor(async () => (await projectionAt(url)).screenLines.some((line) => line.includes("unobserved-marker"))));
 		for (const input of [{}, { chars: "" }, { chars_b64: "" }, { chars_b64: " \n" }]) {
 			await assert.rejects(h.call("write_stdin", { job_id: sid, ...input }), (error: unknown) => {
 				assert.ok(error instanceof EmptyPollRemovedError);
@@ -86,7 +85,7 @@ describe("terminal basics", () => {
 		assert.equal(monitoring.details.status, "started");
 		assert.ok(await waitFor(() => monitorEnded(h)));
 		assert.ok(typeof details.terminal_url === "string");
-		const projection = readTerminal(details.terminal_url.slice(7));
+		const projection = await projectionAt(details.terminal_url);
 		assert.ok(projection.screenLines.some((line) => line.includes("tick 5")));
 		const listed = await h.call("list_sessions", {});
 		assert.equal(listed.details.sessions.find((s) => s.job_id === details.job_id)?.exit_code, 0);

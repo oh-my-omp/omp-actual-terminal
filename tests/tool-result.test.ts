@@ -10,6 +10,7 @@ function finalScreen(text: string): FinalScreenOutput {
 	const lines = text.split("\n");
 	return {
 		kind: "final-screen",
+		terminalId: "test",
 		terminalUrl: "term://test",
 		projection: {
 			view: { screen: "normal", cols: 120, rows: lines.length, cursor: { row: 1, col: 1 } },
@@ -194,7 +195,7 @@ describe("bounded tool results", () => {
 		const details = finalizeProcessResult({
 			operation: "bash",
 			wallTimeSec: 0.1,
-			collected: { kind: "final-screen", projection, terminalUrl: "term://unit" },
+			collected: { kind: "final-screen", projection, terminalId: "unit", terminalUrl: "term://unit" },
 			jobId: undefined,
 			exitCode: 0,
 			signal: null,

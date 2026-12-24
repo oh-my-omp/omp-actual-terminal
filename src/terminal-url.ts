@@ -1,40 +1,22 @@
 import type * as InternalUrls from "@oh-my-pi/pi-coding-agent/internal-urls";
+import type { ResolveContext, WriteContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
+import { pageLines } from "./line-page.ts";
 import { registerInternalScheme } from "./omomp-shared/internal-url.ts";
-import { sanitizeOutputText } from "./output-safety.ts";
+import { oneLine, sanitizeOutputText } from "./output-safety.ts";
 import { writeTerminalImage } from "./terminal-image.ts";
+import { listRecords, type RecordEnding, type RecordPlace, readRecord, recordPlace, type TerminalRecord } from "./terminal-record.ts";
 import {
-	getTerminalResource,
-	noteTerminalRead,
+	isOpen,
+	openTerminal,
 	parseTerminalTarget,
 	readTerminal,
-	resolveTerminalKey,
-	setTerminalIdResolver,
+	type TerminalOperations,
+	type TerminalReading,
 	TerminalResourceError,
 	terminalText,
 } from "./terminal-resource.ts";
 
 const handlerBrand = Symbol.for("omp-actual-terminal.term-handler");
-const runtimeSymbol = Symbol.for("omp-actual-terminal.term-runtime");
-
-export interface TerminalUrlRuntime {
-	listSessions(): string;
-	resolveSessionKey(jobId: string): string | undefined;
-	writeStdin(target: string, content: string, toolCallId?: string, signal?: AbortSignal): Promise<{ text: string; isError: boolean }>;
-	killSession(target: string, signal: string | undefined, toolCallId?: string): Promise<{ text: string; killed: boolean }>;
-	setOnExit(target: string, policy: "wake" | "none"): string;
-	cancelMonitor(target: string): string;
-}
-
-const runtimeHolder = globalThis as typeof globalThis & { [runtimeSymbol]?: TerminalUrlRuntime };
-
-export function setTerminalUrlRuntime(runtime: TerminalUrlRuntime | undefined): void {
-	runtimeHolder[runtimeSymbol] = runtime;
-	setTerminalIdResolver(runtime ? (jobId) => runtime.resolveSessionKey(jobId) : undefined);
-}
-
-export function getTerminalUrlRuntime(): TerminalUrlRuntime | undefined {
-	return runtimeHolder[runtimeSymbol];
-}
 
 type TerminalUrlHandler = InternalUrls.ProtocolHandler & {
 	readonly scheme: "term";
@@ -70,6 +52,73 @@ function writeOnlyReadError(host: string, path: string): string {
 	}
 }
 
+function callerRecords(context: ResolveContext | WriteContext | undefined): RecordPlace {
+	const conversation = context?.localProtocolOptions;
+	const artifactsDir = context?.session?.getArtifactsDir?.() ?? conversation?.getArtifactsDir?.() ?? null;
+	return recordPlace(artifactsDir, conversation?.getSessionId?.() ?? "");
+}
+
+function endingText({ cause, exitCode, signal, failure }: RecordEnding): string {
+	const status = [
+		exitCode === null ? undefined : `exit_code=${exitCode}`,
+		signal === null ? undefined : `signal=${signal}`,
+		failure === null ? undefined : `failure=${JSON.stringify(oneLine(sanitizeOutputText(failure), 200))}`,
+	].filter((part) => part !== undefined);
+	switch (cause.kind) {
+		case "exit":
+			return ["exited", ...status].join(" ");
+		case "killed":
+			return ["killed", ...status].join(" ");
+		case "timeout":
+			return [`timeout=${cause.seconds}s`, ...status].join(" ");
+		case "conversation_ended":
+			return ["closed with the conversation", ...status].join(" ");
+	}
+}
+
+function shown(value: string, max: number): string {
+	return oneLine(sanitizeOutputText(value), max);
+}
+
+function stateText(record: TerminalRecord, open: boolean): string {
+	if (open) return "open";
+	return record.state.kind === "closed" ? `closed: ${endingText(record.state.ending)}` : "closed: omp ended without recording how";
+}
+
+async function listing(place: RecordPlace): Promise<string> {
+	const records = await listRecords(place);
+	const rows = await Promise.all(
+		records.map(async (record) => {
+			const open = await isOpen(record);
+			const ended = record.state.kind === "closed" ? ` ended=${new Date(record.state.ending.endedAt).toISOString()}` : "";
+			const text = `  term://${record.id} ${JSON.stringify(shown(record.title, 80))} agent=${record.agentId} [${stateText(record, open)}] started=${new Date(record.startedAt).toISOString()}${ended} cwd=${shown(record.cwd, 200)} cmd=${JSON.stringify(shown(record.command, 60))}`;
+			return { open, text };
+		}),
+	);
+	const openCount = rows.filter((row) => row.open).length;
+	const header = `Terminals of this conversation (${openCount} open, ${rows.length - openCount} closed):`;
+	return rows.length === 0 ? `${header}\n  (no terminals)` : `${header}\n${rows.map((row) => row.text).join("\n")}`;
+}
+
+function readingNote({ kind, record }: TerminalReading): string {
+	const lines = [
+		`terminal ${record.id} of agent ${record.agentId} [${stateText(record, kind === "open")}]`,
+		`command: ${shown(record.command, 1000)}`,
+		`cwd: ${shown(record.cwd, 1000)}`,
+		`started: ${new Date(record.startedAt).toISOString()}`,
+	];
+	if (record.state.kind === "closed") lines.push(`ended: ${new Date(record.state.ending.endedAt).toISOString()}`);
+	return lines.join("\n");
+}
+
+async function operationsOf(place: RecordPlace, id: string): Promise<TerminalOperations> {
+	if ((await readRecord(place, id)) === undefined)
+		throw new TerminalResourceError("unknown_terminal", `This conversation has no terminal ${id}; read term:// lists its terminals.`);
+	const operations = openTerminal(id)?.operations;
+	if (operations !== undefined) return operations;
+	throw new TerminalResourceError("terminal_closed", `Terminal ${id} takes no more input; read term://${id} for its record.`);
+}
+
 export async function initializeTerminalUrls(): Promise<void> {
 	const { InternalUrlRouter } = parseInternalUrlRouterHost(await import("@oh-my-pi/pi-coding-agent/internal-urls"));
 	const router = InternalUrlRouter.instance();
@@ -89,71 +138,72 @@ export async function initializeTerminalUrls(): Promise<void> {
 			},
 		},
 		promptDoc(): string {
-			return "`term://` / `term://<job_id>` / `term://<job_id>/screen.png` — List or inspect interactive PTY terminals (like `proc://` for PTYs); write `term://<job_id>` (stdin), `term://<job_id>/kill`, `term://<job_id>/on_exit` (`wake`|`none`), or `term://<job_id>/monitor` (`cancel`).";
+			return "`term://` / `term://<terminal_id>` / `term://<terminal_id>/screen.png` — List this conversation's PTY terminals, open and closed, or read one; write `term://<terminal_id>` (stdin), `term://<terminal_id>/kill`, `term://<terminal_id>/on_exit` (`wake`|`none`), or `term://<terminal_id>/monitor` (`cancel`).";
 		},
 		promptReference(): string {
 			return [
-				"term:// — interactive PTY terminals",
-				"  read term://                                       list all running and exited terminals (job_id, key, title, status, URLs)",
-				"  read term://<job_id_or_key>                        retained history (normal screen) or active screen (alternate screen)",
-				"  read term://<job_id_or_key>/screen                 active visible screen text",
-				"  read term://<job_id_or_key>/page/<n>               paged lines (1-based, or negative from end such as -1)",
-				"  read term://<job_id_or_key>/screen.png             styled terminal screenshot",
-				"  write term://<job_id_or_key>                       send stdin text (appends Enter unless ending in CR/LF; empty = Enter)",
-				"  write term://<job_id_or_key>/kill[?signal=SIGTERM] terminate terminal (content empty or signal name)",
-				'  write term://<job_id_or_key>/on_exit               set exit wake policy: "wake" or "none"',
-				'  write term://<job_id_or_key>/monitor               cancel active monitor subscription: "cancel"',
+				"term:// — PTY terminals of this conversation, readable after they close and after omp restarts",
+				"  read term://                                      list every agent's terminals, open and closed",
+				"  read term://<terminal_id>                         retained history (normal screen) or active screen (alternate screen), then its command, directory, times and ending",
+				"  read term://<terminal_id>/screen                  visible screen text",
+				"  read term://<terminal_id>/page/<n>                paged lines (1-based, or negative from end such as -1)",
+				"  read term://<terminal_id>/screen.png              styled terminal screenshot",
+				"  write term://<terminal_id>                        send stdin text (appends Enter unless ending in CR/LF; empty = Enter)",
+				"  write term://<terminal_id>/kill[?signal=SIGTERM]  terminate terminal (content empty or signal name)",
+				'  write term://<terminal_id>/on_exit                set exit wake policy: "wake" or "none"',
+				'  write term://<terminal_id>/monitor                cancel active monitor subscription: "cancel"',
 			].join("\n");
 		},
-		async resolve(url) {
+		async resolve(url, context) {
 			const host = url.rawHost || url.hostname;
 			const path = url.rawPathname ?? url.pathname;
+			const place = callerRecords(context);
 			if (!host) {
 				if (path !== "" && path !== "/") {
-					throw new TerminalResourceError("invalid_terminal_target", `Expected term:// or term://<job_id_or_key>; received ${url.href}.`);
+					throw new TerminalResourceError("invalid_terminal_target", `Expected term:// or term://<terminal_id>; received ${url.href}.`);
 				}
-				const runtime = getTerminalUrlRuntime();
-				const content = runtime ? runtime.listSessions() : "Active terminals (0 running, 0 exited):\n  (no terminals)";
-				return { url: url.href, content, contentType: "text/plain", immutable: false, isDirectory: true };
+				return { url: url.href, content: await listing(place), contentType: "text/plain", immutable: false, isDirectory: true };
 			}
 			if (path === "/kill" || path === "/on_exit" || path === "/monitor") {
 				throw new Error(writeOnlyReadError(host, path));
 			}
-			const key = resolveTerminalKey(host);
-			const projection = readTerminal(key);
 			const target = parseTerminalTarget(path);
-			const content = sanitizeOutputText(terminalText(projection, target));
-			noteTerminalRead(key);
-			return { url: url.href, content, contentType: "text/plain", immutable: false };
+			const reading = await readTerminal(place, host);
+			const text = sanitizeOutputText(reading.kind === "cut_off" ? reading.log : terminalText(reading.projection, target));
+			const note = readingNote(reading);
+			const resource = { url: url.href, contentType: "text/plain", immutable: false };
+			const request = context?.linePage;
+			if (request === undefined) return { ...resource, content: `${text}\n${note}` };
+			const page = pageLines(url.href, text.split("\n"), request);
+			return { ...resource, content: page.content, notes: [note, ...page.notes], linePage: { totalLines: page.totalLines } };
 		},
-		async locate(url) {
+		async locate(url, context) {
 			const host = url.rawHost || url.hostname;
 			const path = url.rawPathname ?? url.pathname;
 			if (!host || path !== "/screen.png") return null;
-			const key = resolveTerminalKey(host);
-			const resource = getTerminalResource(key);
-			const projection = resource.kind === "live" ? resource.screen.project() : resource.projection;
-			const image = await writeTerminalImage(projection, resource.kind === "live");
-			noteTerminalRead(key);
-			return image;
+			const reading = await readTerminal(callerRecords(context), host);
+			if (reading.kind === "cut_off") {
+				throw new TerminalResourceError(
+					"no_final_screen",
+					`omp ended before saving the screen of ${host}; read term://${host} for its log.`,
+				);
+			}
+			return writeTerminalImage(reading.projection, reading.kind === "open");
 		},
 		async write(url, content, context) {
 			const host = url.rawHost || url.hostname;
 			const path = url.rawPathname ?? url.pathname;
 			if (!host) {
 				throw new Error(
-					"term:// is read-only; write to term://<job_id>, term://<job_id>/kill, term://<job_id>/on_exit, or term://<job_id>/monitor.",
+					"term:// is read-only; write to term://<terminal_id>, term://<terminal_id>/kill, term://<terminal_id>/on_exit, or term://<terminal_id>/monitor.",
 				);
 			}
-			const runtime = getTerminalUrlRuntime();
-			if (!runtime) {
-				throw new Error("No active PTY terminal runtime is available.");
-			}
+			const operations = await operationsOf(callerRecords(context), host);
 			const toolCallId = context?.toolCall?.id;
 			switch (path) {
 				case "":
 				case "/": {
-					const { text, isError } = await runtime.writeStdin(host, content, toolCallId, context?.signal);
+					const { text, isError } = await operations.writeStdin(content, toolCallId, context?.signal);
 					return {
 						content: [{ type: "text", text }],
 						details: { touchesNoFiles: true },
@@ -166,7 +216,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 					if (querySignal && bodySignal && querySignal.toUpperCase() !== bodySignal.toUpperCase()) {
 						throw new Error(`term://${host}/kill: conflicting signals in query (${querySignal}) and body (${bodySignal}).`);
 					}
-					const { text, killed } = await runtime.killSession(host, querySignal ?? bodySignal, toolCallId);
+					const { text, killed } = await operations.kill(querySignal ?? bodySignal, toolCallId);
 					return {
 						content: [{ type: "text", text }],
 						details: { touchesNoFiles: true },
@@ -178,16 +228,13 @@ export async function initializeTerminalUrls(): Promise<void> {
 					if (policy !== "wake" && policy !== "none") {
 						throw new Error(`term://${host}/on_exit requires content "wake" or "none".`);
 					}
-					const text = runtime.setOnExit(host, policy);
-					return { content: [{ type: "text", text }], details: { touchesNoFiles: true } };
+					return { content: [{ type: "text", text: operations.setOnExit(policy) }], details: { touchesNoFiles: true } };
 				}
 				case "/monitor": {
-					const action = content.trim();
-					if (action !== "cancel") {
+					if (content.trim() !== "cancel") {
 						throw new Error(`term://${host}/monitor requires content "cancel".`);
 					}
-					const text = runtime.cancelMonitor(host);
-					return { content: [{ type: "text", text }], details: { touchesNoFiles: true } };
+					return { content: [{ type: "text", text: operations.cancelMonitor() }], details: { touchesNoFiles: true } };
 				}
 				default:
 					throw new Error(`Unsupported term:// write path "${path}"; use /kill, /on_exit, or /monitor.`);

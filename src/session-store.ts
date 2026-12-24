@@ -1,6 +1,6 @@
 import type { ExecSession } from "./session.ts";
 
-export type StoredSession = Pick<ExecSession, "id" | "lastUsed" | "hasExited" | "terminate" | "release" | "releaseForShutdown">;
+export type StoredSession = Pick<ExecSession, "id" | "lastUsed" | "hasExited" | "terminate" | "release">;
 
 export interface SessionStoreOptions<T extends StoredSession = ExecSession> {
 	maxSessions: number;
@@ -77,7 +77,6 @@ export class SessionStore<T extends StoredSession = ExecSession> {
 					s.terminate();
 				} catch {}
 			}
-			s.releaseForShutdown();
 			this.onEvict?.(s, "shutdown");
 		}
 		if (all.length > 0) this.notifyMembership();

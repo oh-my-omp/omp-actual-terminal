@@ -118,6 +118,11 @@ function packStyle(style: VtStyle): number {
 	);
 }
 
+interface EncodedGrid {
+	readonly words: string;
+	readonly chars: readonly string[];
+}
+
 export class TerminalGrid {
 	constructor(
 		readonly rows: number,
@@ -144,6 +149,16 @@ export class TerminalGrid {
 			strikethrough: (flags & STRIKETHROUGH) !== 0,
 		};
 	}
+
+	encoded(): EncodedGrid {
+		const { buffer, byteOffset, byteLength } = this.words;
+		return { words: Buffer.from(buffer, byteOffset, byteLength).toString("base64"), chars: this.chars };
+	}
+
+	static decoded(rows: number, cols: number, words: string, chars: readonly string[]): TerminalGrid {
+		const bytes = Uint8Array.from(Buffer.from(words, "base64"));
+		return new TerminalGrid(rows, cols, new Uint32Array(bytes.buffer), chars);
+	}
 }
 
 export interface TerminalProjection {
@@ -153,6 +168,18 @@ export interface TerminalProjection {
 	readonly grid: TerminalGrid;
 	readonly appearance: TerminalAppearance;
 	readonly historyMayBeTruncated: boolean;
+}
+
+type EncodedProjection = Omit<TerminalProjection, "grid"> & { readonly grid: EncodedGrid };
+
+export function encodeProjection(projection: TerminalProjection): string {
+	const encoded: EncodedProjection = { ...projection, grid: projection.grid.encoded() };
+	return JSON.stringify(encoded);
+}
+
+export function decodeProjection(text: string): TerminalProjection {
+	const { grid, ...rest }: EncodedProjection = JSON.parse(text);
+	return { ...rest, grid: TerminalGrid.decoded(rest.view.rows, rest.view.cols, grid.words, grid.chars) };
 }
 
 export interface StyledScreen {

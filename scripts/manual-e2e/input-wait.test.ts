@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CompletionCoordinator } from "../../src/completion.ts";
 import { ExecSession } from "../../src/session.ts";
 import { buildNoticeMessage, type NoticeAlert, NoticeDispatcher, type NoticeMessage } from "../../src/terminal-notice.ts";
+import { memoryRecords } from "../../tests/harness.ts";
 
 const encoder = new TextEncoder();
 
@@ -16,6 +17,8 @@ const PROMPTER = [
 function prompter(id: string, alerts: NoticeAlert[]): ExecSession {
 	return ExecSession.spawn(id, {
 		title: "Test terminal",
+		agentId: "Main",
+		records: memoryRecords,
 		shell: "node",
 		command: [process.execPath, "-e", PROMPTER],
 		cwd: process.cwd(),
@@ -78,6 +81,8 @@ describe("session input-wait alerts", () => {
 		].join("");
 		const session = ExecSession.spawn("bg_9204", {
 			title: "Test terminal",
+			agentId: "Main",
+			records: memoryRecords,
 			shell: "node",
 			command: [process.execPath, "-e", program],
 			cwd: process.cwd(),
@@ -124,6 +129,8 @@ describe("session input-wait alerts", () => {
 		});
 		const session = ExecSession.spawn("bg_9203", {
 			title: "Test terminal",
+			agentId: "Main",
+			records: memoryRecords,
 			shell: "node",
 			command: [process.execPath, "-e", PROMPTER],
 			cwd: process.cwd(),
