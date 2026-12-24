@@ -549,11 +549,11 @@ describe("host presentation activation", () => {
 		let descriptionGets = 0;
 		let parameterGets = 0;
 		const lazyDefinition: ToolDefinition<typeof parameters, ProcessResultDetails> = {
-			name: "bash",
+			name: "write_stdin",
 			label: "Exec",
 			get description() {
 				descriptionGets++;
-				return "Lazy bash description";
+				return "Lazy description";
 			},
 			get parameters() {
 				parameterGets++;
@@ -571,7 +571,7 @@ describe("host presentation activation", () => {
 		assert.equal(typeof Object.getOwnPropertyDescriptor(registered[0], "description")?.get, "function");
 		assert.equal(typeof Object.getOwnPropertyDescriptor(registered[0], "parameters")?.get, "function");
 		assert.equal(Object.getOwnPropertyDescriptor(registered[0], "lenientArgValidation")?.value, true);
-		assert.equal(registered[0].description, "Lazy bash description");
+		assert.equal(registered[0].description, "Lazy description");
 		assert.equal(registered[0].parameters, parameters);
 		assert.equal(descriptionGets, 1);
 		assert.equal(parameterGets, 1);
@@ -579,7 +579,7 @@ describe("host presentation activation", () => {
 		const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 		const loaded = await loadExtensions([entry], process.cwd());
 		assert.deepEqual(loaded.errors, []);
-		assert.ok(loaded.extensions[0]?.tools.has("bash"));
+		assert.equal(loaded.extensions[0]?.tools.has("bash"), false);
 		assert.ok(loaded.extensions[0]?.tools.has("write_stdin"));
 	});
 });

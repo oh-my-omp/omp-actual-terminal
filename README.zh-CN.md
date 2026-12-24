@@ -148,8 +148,8 @@ history_lines: 2                   (running, optional: lines scrolled off above 
 
 每次审批实时读取调用方会话的规则，包括子 agent 自己的 settings overlay。
 第一次 `session_start` 按 agent id 和 session-manager 身份绑定会话；
-switch 与 branch 只复核身份。omp 的 agent 注册表解析不到的会话按 omp 进程级的
-settings 判定。之后经 `write_stdin` 写入的输入不会被重新解释为待审批的新命令。
+switch 与 branch 只复核身份。omp 的 agent 注册表解析不到的会话保留 omp 自己的
+`bash`，没有终端字段。之后经 `write_stdin` 写入的输入不会被重新解释为待审批的新命令。
 
 <a id="shell-selection"></a>
 
@@ -667,7 +667,7 @@ src/
 ├── notify.ts             # Notify / Gate / sleep primitives
 ├── pty.ts                # Bun.Terminal backend, host admission, spawn preflight, shell-exit events, process-group signals, Windows tree-kill
 ├── bash-tool.ts          # the plugin's `bash` schema; splits a call between omp's bash and a terminal
-├── terminal-host.ts      # omp's bash, session-shell seed, shell process and URL mounts, loaded at factory time
+├── terminal-host.ts      # session-shell seed, shell process and URL mounts, loaded at factory time
 ├── shell.ts              # shell choice (session shell, explicit shell, refused cmd) and argv; omp's POSIX-shell test
 ├── output-safety.ts      # terminal-control stripping and the one-line clamp for titles, commands and metadata
 ├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events

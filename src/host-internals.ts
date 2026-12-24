@@ -9,9 +9,17 @@ import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-ses
 
 export type { AgentLifecycleApi, AgentRef, AgentRegistryApi, AgentRegistryModule, AsyncJobManagerApi };
 
-export type BoundSession = Pick<AgentSession, "settings" | "skills" | "getImageAttachments" | "asyncJobManager" | "sessionManager">;
+export type BoundSession = Pick<
+	AgentSession,
+	"settings" | "skills" | "getImageAttachments" | "asyncJobManager" | "sessionManager" | "getToolByName"
+>;
 
-const BOUND_SESSION_ACCESSORS = ["skills", "getImageAttachments", "asyncJobManager"] as const satisfies readonly (keyof BoundSession)[];
+const BOUND_SESSION_ACCESSORS = [
+	"skills",
+	"getImageAttachments",
+	"asyncJobManager",
+	"getToolByName",
+] as const satisfies readonly (keyof BoundSession)[];
 
 export function isBoundSession(session: AgentRef["session"] | null): session is AgentSession {
 	return (
@@ -22,7 +30,8 @@ export function isBoundSession(session: AgentRef["session"] | null): session is 
 		"sessionManager" in session &&
 		"skills" in session &&
 		"getImageAttachments" in session &&
-		"asyncJobManager" in session
+		"asyncJobManager" in session &&
+		"getToolByName" in session
 	);
 }
 

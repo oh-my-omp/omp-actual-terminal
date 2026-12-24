@@ -471,7 +471,7 @@ export function bashToolHooks(label: () => string): ShellToolHooks {
 	};
 }
 
-export const SHELL_PRESENTED_TOOLS = ["bash", "write_stdin", "kill_session"] as const;
+export const SHELL_PRESENTED_TOOLS = ["write_stdin", "kill_session"] as const;
 type ShellPresentedTool = (typeof SHELL_PRESENTED_TOOLS)[number];
 
 function isShellPresented(name: string): name is ShellPresentedTool {
@@ -480,7 +480,6 @@ function isShellPresented(name: string): name is ShellPresentedTool {
 
 export async function presentOnOmp(pi: ExtensionAPI): Promise<ExtensionAPI> {
 	const presenters: Record<ShellPresentedTool, (label: () => string) => ShellToolHooks> = {
-		bash: bashToolHooks,
 		write_stdin: (label) => shellToolHooks({ label, headline: "description" }, (args) => writeStdinShellArgs(streamedArgs(args))),
 		kill_session: (label) => shellToolHooks({ label, headline: "description" }, (args) => killShellArgs(streamedArgs(args))),
 	};
@@ -488,8 +487,6 @@ export async function presentOnOmp(pi: ExtensionAPI): Promise<ExtensionAPI> {
 		const overrides = isShellPresented(definition.name)
 			? { loadMode: "essential" as const, ...presenters[definition.name](() => definition.label) }
 			: { loadMode: "essential" as const };
-		// Copied by descriptor: a spread would freeze getters such as bash's settings-dependent
-		// `description` and `parameters` at their registration-time value.
 		const presented = Object.defineProperties(
 			{},
 			{ ...Object.getOwnPropertyDescriptors(definition), ...Object.getOwnPropertyDescriptors(overrides) },
@@ -534,6 +531,7 @@ export function withHostPresentation(
 		pluginSettings?: PluginSettingsReader,
 		agentHost?: AgentHost,
 		shellHost?: ShellHost,
+		nativeToolHost?: ExtensionAPI,
 	) => ActivatedExtension,
 ): (host: ExtensionAPI) => void | Promise<void> {
 	return (host) => {
@@ -560,7 +558,18 @@ export function withHostPresentation(
 			const install: typeof TernPluginInstall = await import(TERN_PLUGIN_INSTALL_MODULE);
 			await install.ensureTernPlugin();
 			await initializeTerminalUrls();
-			const activated = activate(pi, appearance, terminalHost, invalidateGithubCache, {}, stopHost, pluginSettings, agentHost, shellHost);
+			const activated = activate(
+				pi,
+				appearance,
+				terminalHost,
+				invalidateGithubCache,
+				{},
+				stopHost,
+				pluginSettings,
+				agentHost,
+				shellHost,
+				host,
+			);
 			mountTerminalHud(pi, activated.store, activated.kill);
 			scheduleLogArchive();
 		});

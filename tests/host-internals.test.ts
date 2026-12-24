@@ -95,10 +95,6 @@ const DYNAMIC_IMPORTS: readonly (readonly [string, () => Promise<string[]>])[] =
 		},
 	],
 	[
-		"@oh-my-pi/pi-coding-agent/tools/bash",
-		async () => gaps("tools/bash", await import("@oh-my-pi/pi-coding-agent/tools/bash"), { BashTool: "function" }),
-	],
-	[
 		"@oh-my-pi/pi-coding-agent/config/settings",
 		async () => gaps("config/settings", await import("@oh-my-pi/pi-coding-agent/config/settings"), { settings: "object" }),
 	],

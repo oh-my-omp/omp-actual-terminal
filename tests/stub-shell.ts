@@ -1,3 +1,4 @@
+import { Type } from "@oh-my-pi/omptype/typebox";
 import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -21,9 +22,33 @@ export function stubJobManager(maxRunningJobs = 100): AsyncJobManager {
 	return new AsyncJobManager({ maxRunningJobs });
 }
 
-export function stubBoundSession(sessionManager: SessionManager, jobs: AsyncJobManager = stubJobManager()): BoundSession {
+export function stubNativeBash(): NonNullable<ReturnType<BoundSession["getToolByName"]>> {
 	return {
-		settings: Settings.isolated(),
+		name: "bash",
+		label: "Bash",
+		description: "stub bash",
+		parameters: Type.Object({ command: Type.String() }),
+		approval: () => "exec",
+		formatApprovalDetails: () => [],
+		execute: async () => {
+			throw new Error("the stub bash runs nothing; the plugin reaches omp's bash through ctx.invokeTool");
+		},
+	};
+}
+
+export interface SessionTools {
+	readonly settings: Settings;
+	readonly bash: NonNullable<ReturnType<BoundSession["getToolByName"]>>;
+}
+
+export function stubBoundSession(
+	sessionManager: SessionManager,
+	jobs: AsyncJobManager = stubJobManager(),
+	{ settings, bash }: SessionTools = { settings: Settings.isolated(), bash: stubNativeBash() },
+): BoundSession {
+	return {
+		getToolByName: (name) => (name === "bash" ? bash : undefined),
+		settings,
 		sessionManager,
 		skills: [],
 		getImageAttachments: () => [],
@@ -35,11 +60,6 @@ export function stubTerminalHost(overrides: Partial<TerminalHost> = {}, session?
 	return {
 		lookup: () => (session === undefined ? undefined : { parentId: undefined, session }),
 		settings: session?.settings ?? Settings.isolated(),
-		bash: () => ({
-			approval: () => "exec",
-			formatApprovalDetails: () => [],
-			description: "stub bash",
-		}),
 		servicesEnabled: () => true,
 		seed: async () => ({ env: processEnv(), script: "" }),
 		mounts: async () => "",

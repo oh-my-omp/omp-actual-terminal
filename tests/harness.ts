@@ -39,7 +39,7 @@ import type { TerminalHost } from "../src/terminal-host.ts";
 import type { LifecycleClock } from "../src/terminal-lifecycle.ts";
 import { parseNotices, type RenderedNotice } from "../src/terminal-notice.ts";
 import type { ProcessResultDetails } from "../src/tool-result.ts";
-import { stubBoundSession, stubJobManager, stubShellHost, stubTerminalHost } from "./stub-shell.ts";
+import { type SessionTools, stubBoundSession, stubJobManager, stubShellHost, stubTerminalHost } from "./stub-shell.ts";
 
 export interface ToolContract {
 	readonly bash: { readonly params: BashParams; readonly details: ProcessResultDetails };
@@ -73,6 +73,7 @@ export interface Notification {
 export interface HarnessOptions {
 	readonly host?: Partial<TerminalHost>;
 	readonly bound?: boolean;
+	readonly sessionTools?: SessionTools;
 	readonly jobs?: AsyncJobManager;
 	readonly lifecycleClock?: LifecycleClock;
 	readonly stopHost?: StopHost;
@@ -156,7 +157,10 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	const cwd = options.cwd ?? process.cwd();
 	const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd);
 	const jobs = options.jobs ?? stubJobManager();
-	const terminalHost = stubTerminalHost(options.host, options.bound === false ? undefined : stubBoundSession(sessionManager, jobs));
+	const terminalHost = stubTerminalHost(
+		options.host,
+		options.bound === false ? undefined : stubBoundSession(sessionManager, jobs, options.sessionTools),
+	);
 	const sent: SentMessage[] = [];
 	const notifications: Notification[] = [];
 	const statuses = new Map<string, string | undefined>();
