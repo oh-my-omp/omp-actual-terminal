@@ -38,6 +38,9 @@ import type { StopHost } from "../src/stop-gate.ts";
 import type { TerminalHost } from "../src/terminal-host.ts";
 import type { LifecycleClock } from "../src/terminal-lifecycle.ts";
 import { parseNotices, type RenderedNotice } from "../src/terminal-notice.ts";
+import { type RecordPlace, recordPlace } from "../src/terminal-record.ts";
+import { readTerminal } from "../src/terminal-resource.ts";
+import type { TerminalProjection } from "../src/terminal-screen.ts";
 import type { ProcessResultDetails } from "../src/tool-result.ts";
 import { type SessionTools, stubBoundSession, stubJobManager, stubShellHost, stubTerminalHost } from "./stub-shell.ts";
 
@@ -275,6 +278,14 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			await emit({ type: "session_shutdown" });
 		},
 	};
+}
+
+export const memoryRecords = (): RecordPlace => recordPlace(null, "");
+
+export async function projectionAt(url: string): Promise<TerminalProjection> {
+	const reading = await readTerminal(memoryRecords(), url.slice("term://".length));
+	if (reading.kind === "cut_off") throw new Error(`${url} has no saved screen`);
+	return reading.projection;
 }
 
 export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 8000): Promise<boolean> {

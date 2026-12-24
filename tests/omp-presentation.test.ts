@@ -36,6 +36,7 @@ function finalScreen(text: string): FinalScreenOutput {
 	const lines = text.split("\n");
 	return {
 		kind: "final-screen",
+		terminalId: "test",
 		terminalUrl: "term://test",
 		projection: {
 			view: { screen: "normal", cols: 120, rows: lines.length, cursor: { row: 1, col: 1 } },

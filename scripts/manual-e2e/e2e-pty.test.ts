@@ -2,8 +2,7 @@ import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { IS_WINDOWS } from "../../src/shell.ts";
-import { readTerminal } from "../../src/terminal-resource.ts";
-import { createHarness, type Harness, waitFor } from "../../tests/harness.ts";
+import { createHarness, type Harness, projectionAt, waitFor } from "../../tests/harness.ts";
 
 function hasRealPython3(): boolean {
 	const result = spawnSync("python3", ["--version"], { timeout: 5000, windowsHide: true });
@@ -13,10 +12,9 @@ function hasRealPython3(): boolean {
 async function assertOutput(output: string, url: string | undefined, expected: RegExp): Promise<void> {
 	if (expected.test(output)) return;
 	assert.ok(url?.startsWith("term://") && url, `missing terminal URL; output: ${output}`);
-	const key = url.slice("term://".length);
 	let screen = output;
-	await waitFor(() => {
-		screen = readTerminal(key).screenLines.join("\n");
+	await waitFor(async () => {
+		screen = (await projectionAt(url)).screenLines.join("\n");
 		return expected.test(screen);
 	});
 	assert.match(screen, expected);

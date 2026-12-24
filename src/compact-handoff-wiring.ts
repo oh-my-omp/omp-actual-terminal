@@ -22,7 +22,7 @@ export interface PtySessionSnapshotRow {
 	readonly exitCode: number | null;
 	readonly pid: number | undefined;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 }
 
 export interface PtySessionsSnapshot {
@@ -95,7 +95,7 @@ export function formatPtySessionsSnapshot(state: PtySessionsSnapshot): string {
 		const pidPart = s.pid !== undefined ? ` pid=${s.pid}` : "";
 		const urlPart = s.terminalUrl ? ` ${s.terminalUrl}` : "";
 		lines.push(
-			`- ${s.jobId} [${statusLabel}]${pidPart}${urlPart} | ${oneLine(s.title, 48)} | cwd=${s.cwd} | cmd=\`${oneLine(s.command, 80)}\` | log=${s.logPath}`,
+			`- ${s.jobId} [${statusLabel}]${pidPart}${urlPart} | ${oneLine(s.title, 48)} | cwd=${s.cwd} | cmd=\`${oneLine(s.command, 80)}\`${s.logPath === undefined ? "" : ` | log=${s.logPath}`}`,
 		);
 	}
 	return lines.join("\n");

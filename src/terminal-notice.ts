@@ -450,7 +450,7 @@ function programStatusGuidance(state: ProgramWakeState): string {
 		case "done":
 			return "Read the terminal for the result.";
 		case "error":
-			return "Read the terminal or log_path for the error.";
+			return "Read the terminal for the error.";
 	}
 }
 

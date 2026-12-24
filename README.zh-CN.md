@@ -35,11 +35,12 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 ## 功能
 
 - **会话，而不是调用。** 带 `pty: true` 的 `bash` 在 PTY 中启动进程，在等待窗口内返回已有输出和一个 `job_id`；之后的轮次里，`write_stdin` 把字节原样写给它（文本、`\x03` Ctrl-C、方向键）。状态与内容用 `read terminal_url` 读取，事件与完成用 `monitor` 等待。取消调用永远不会杀掉进程。调用不设 `timeout` 时终端没有截止时间，退出的进程也不会被重启。
-- **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp job，omp 按其命令起的 job id（`npm test` 起作 `npm-test`，第二个是 `npm-test-2`）是它唯一的 id，所有工具、结果、通知、日志文件名和 `term://` 地址都用它。调用返回这个 `job_id` 之后，omp 的 jobs 页面列出它，子 agent 的终端列在其主 agent 名下；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。调用直接返回终端退出结果时不留下 job：此后 jobs 页面和 `wait` 都不再报告这个终端，也不会把它报告为结果从未读取。终端返回时 job 结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上；但主 agent 显式调用 `wait` 时，会像等它的其他 job 一样等这个终端。`/new` 或切换会话会取消主 agent 的 job，它和它的子 agent 的终端随之结束。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
+- **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp job，omp 按其命令起的 job id（`npm test` 起作 `npm-test`，第二个是 `npm-test-2`）是所有工具和通知使用的 id。它的记录另有自己的 id `terminal_id`：随机生成、从不重用，地址是 `term://<terminal_id>`。调用返回这个 `job_id` 之后，omp 的 jobs 页面列出它，子 agent 的终端列在其主 agent 名下；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。调用直接返回终端退出结果时不留下 job：此后 jobs 页面和 `wait` 都不再报告这个终端，也不会把它报告为结果从未读取。终端返回时 job 结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上；但主 agent 显式调用 `wait` 时，会像等它的其他 job 一样等这个终端。`/new` 或切换会话会取消主 agent 的 job，它和它的子 agent 的终端随之结束。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
 - **本会话的 shell。** 调用没有指定 `shell` 时，终端运行 omp 自己的 shell（bash 5.3 语法），从本会话之前的 `bash` 调用留下的状态启动：export 的变量、函数、别名以及本会话的 URL 路径（`local://`、`skill://` 等）都在。指定的 `shell` 只保留 export 的环境。`cmd` 会被拒绝，不会被启动。每个结果都写明启动所用的 shell，模型据此按该 shell 的语法写命令。
 - **omp 自己的审批。** 终端调用由 omp 的 bash 审批判定，`bash.patterns`、环境变量白名单和审批模式与其他 `bash` 调用相同。
 - **输出就是终端上看到的内容。** 每个会话都经过无头终端模拟器。运行中的结果返回当前屏幕、自上次调用以来滚出的未见历史与光标位置，而不是叠加每次重绘；退出结果只返回最终活动屏，其余保留行通过 `terminal_url` 读取。模拟器会像真实终端一样回应光标位置、设备属性与默认颜色查询，因此等待回应或选择配色的程序表现与真实终端一致。
 - **输出有上限，上限内可完整找回。** 模型看到的每个结果都从尾部截取，最多 50 KiB / 3000 行，并去掉终端控制序列；每个会话的可读输出（最多 8 MiB）都写入 `log_path`。
+- **记录跟着对话走。** 每个终端都在对话的产物目录里留下一份记录：历史、最终画面、命令、工作目录、起止时间和结束方式。同一对话的任何 agent 都用 `term://<terminal_id>` 读取它，omp 退出并恢复对话之后也一样。见[在 omp 中读取终端](#在-omp-中读取终端)。
 - **终端生命周期。** 后台终端的命令返回后，终端仍保留在列表里，直到被回收。正常返回且已没有任何进程的终端，保留 5 分钟后静默回收，读没读过都一样；其 `term://` 和日志仍可读。异常返回立即提醒；对异常返回的终端、或正常返回但仍有进程的终端，返回或最近一次读取 30 分钟后，从未读过的收到一条读取提醒，读过的收到一条即将回收提醒，并有 5 分钟反悔期，期满仍未再读就结束其剩余进程并回收；除非打开插件设置 `notice.graceReclaim`，回收不另发通知。见[终端生命周期](#terminal-lifecycle)。
 - **统一的通知通道。** 完成唤醒、monitor 的返回与提醒、等待输入提醒、程序自己上报的状态与通知和生命周期通知都是终端通知：每条用 `job_id` 和传给其 `bash` 调用的标题指明终端，并附一句简短原因。运行中的 agent 在下一个步骤边界读到通知，与 omp-todo-ng 投递提醒的方式相同；空闲的 agent 被唤醒、开始一轮，而不是等到用户下一次发言才看到。
 - **工作完成后保持安静。** 主 agent 停下时，任何通知发出之前先判定它的最终回复（OMP 的 judge，否则 `@smol`，否则 Todo 列表）；工作已完成时，已返回的终端被回收，并且直到下一次运行开始，只有终端出问题（`abnormal_return`，或 `program_status` 的 error）才触发新的轮次。已完成的子 agent 遵循同一规则。见[完成的工作](#finished-work)。
@@ -113,11 +114,12 @@ Markdown 文件随包放在 `src/topics/`；读取 topic 不依赖外部配置�
 
 ```
 [still running]                     (or [exited])
+terminal_id: 9f2c1a7e4b0d6c35       (random; the terminal's record)
 job_id: npm-test                    (mutually exclusive with exit_code)
 exit_code: 0                        (mutually exclusive with job_id)
 signal: SIGTERM                     (optional, if killed)
-log_path: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log  (omp pid, job id, random)
-terminal_url: term://npm-test-9f2c1a7e-…
+log_path: …/<conversation>/terminal.d/9f2c1a7e4b0d6c35.log  (absent without a session file)
+terminal_url: term://9f2c1a7e4b0d6c35
 cwd: /home/you/project
 shell: pi-shell (session)          (the session's shell, or the absolute path of a named shell)
 wall_time_seconds: 0.502
@@ -136,7 +138,7 @@ history_lines: 2                   (running, optional: lines scrolled off above 
 ```
 ...tail of output...
 
-[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: /tmp/omp-actual-terminal-41237-npm-test-5cc5e104.log]
+[Showing lines 3900-4120 of 4500 (50.0KB limit). Full output: …/terminal.d/9f2c1a7e4b0d6c35.log]
 ```
 
 #### 命令审批
@@ -203,32 +205,35 @@ alias omp='omp --hide-thinking'
 - **终端查询会被回应**，回应写到子进程的输入上：光标位置、设备属性（DA1/DA2）、XTVERSION、模式报告（DECRQM，包括同步输出 2026 和配色方案 2031）、Kitty 键盘标志、OSC 7501 程序状态与 OSC 99 通知能力查询，以及默认前景色/背景色（OSC 10/11）。颜色和配色方案报告跟随 omp 的主题（浅色或深色，在 Tern 里跟随 Tern 的外观）；程序打开模式 2031 后，主题变化会在它下一次有输出时报告给它。OSC 52/5522 剪贴板访问一律拒绝，Kitty 图像从不存储。
 - 两次调用之间的历史受单元格预算限制（`TERMINAL_HISTORY_CELLS` 除以 `cols` 得到行数）。在被报告之前就超出预算的行会使结果带上 `history_may_be_truncated: true`；这些行只存在于日志中。
 
-#### 在 omp 中读取保留终端
+#### 在 omp 中读取终端
 
-结果与 `list_sessions` 带有进程内唯一的 `terminal_url`，例如
-`term://npm-test-9f2c1a7e-…`。人在终端里看到的内容可以独立于结果消费来读取：
+结果与 `list_sessions` 带有终端记录的地址 `terminal_url`，例如
+`term://9f2c1a7e4b0d6c35`。人在终端里看到的内容可以独立于结果消费来读取：
 
 | 读取路径 | 内容 |
 |---|---|
-| `term://<key>` | 全部保留的正常屏物理行，去掉行尾空格与末尾空行。全屏程序（比如 `tmux`）占用备用屏期间，改为返回备用屏（备用屏没有历史）；程序离开备用屏后恢复正常屏历史。 |
-| `term://<key>/screen` | 当前活动屏，包括正在使用的备用屏。 |
-| `term://<key>/screen.png` | 完整活动网格的图像，带单元格颜色与属性。 |
-| `term://<key>/page/2` | `term://<key>` 所读行的第二页，每页是会话的 `rows` 行。 |
-| `term://<key>/page/-1` | 最后一页；负页码从末尾计数。 |
-| `term://<key>:raw:1-2` / `term://<key>:raw:-3` | 使用 `read` 现有的 head/tail 选择器，raw 模式不附上下文行。 |
+| `term://` | 本次对话的全部终端，打开的和已关闭的，各自标明所属 agent、状态、起止时间、工作目录和命令。 |
+| `term://<terminal_id>` | 全部保留的正常屏物理行，去掉行尾空格与末尾空行。全屏程序（比如 `tmux`）占用备用屏期间，改为返回备用屏（备用屏没有历史）；程序离开备用屏后恢复正常屏历史。 |
+| `term://<terminal_id>/screen` | 当前活动屏，包括正在使用的备用屏。 |
+| `term://<terminal_id>/screen.png` | 完整活动网格的图像，带单元格颜色与属性。 |
+| `term://<terminal_id>/page/2` | `term://<terminal_id>` 所读行的第二页，每页是会话的 `rows` 行。 |
+| `term://<terminal_id>/page/-1` | 最后一页；负页码从末尾计数。 |
+| `term://<terminal_id>:raw:1-2` / `term://<terminal_id>:raw:-3` | 使用 `read` 现有的 head/tail 选择器，raw 模式不附上下文行。 |
 
 读取不会消费输出、推进观察标记或移除会话。对命令已返回的终端的一次完整读取，计入它的[生命周期](#terminal-lifecycle)。
-页码越界时报告总页数；未知键返回 `unknown_terminal`。启动失败的会话没有终端资源。
+页码越界时报告总页数；本次对话没有的 id 返回 `unknown_terminal`。启动失败的会话没有记录。
 
-输出关闭且全部已接收字节解析完毕后，会话冻结物理行、活动屏的样式单元格、
-尺寸、光标与当时的外观。样式单元格以紧凑形式保留，每格三个 32 位字加上字符；
-截图绘制时才从中逐格构建单元格。同一 URL 在短命令结束、自然退出、确认终止、LRU
-移除或回收之后仍可读取，直到 omp 进程结束。冻结资源不会删除；插件关闭时不保证
-保留尚未冻结的活动投影。子 agent 与扩展重载后的键互不混淆。
+同一对话的所有 agent（父 agent 与子 agent）使用同一个地址。打开着的终端读到当前画面。
+终端关闭时，物理行、活动屏的样式单元格、尺寸、光标、外观和结束方式先保存好，再释放进程
+与模拟器；omp 退出时终端仍在运行也一样。omp 来不及保存就被强行结束时，这个地址改为读取
+终端的日志。
 
-`read term://<key>/screen.png` 使用 omp 的图像管线，不要加 `:img`。
+记录在对话产物目录的 `terminal.d/` 里，因此随对话一起保留、被 `/fork` 复制、移动和删除。
+没有会话文件的对话（`--no-session`）把记录留在内存里，omp 退出即消失，也不写日志。
+
+`read term://<terminal_id>/screen.png` 使用 omp 的图像管线，不要加 `:img`。
 网格每格为 8×16 逻辑像素，使用系统等宽字体，宽字符跨两格。
-Live 读取使用宿主当前外观并画出描边光标；Frozen 读取保留冻结时的外观，
+打开的终端使用宿主当前外观并画出描边光标；已关闭的终端保留关闭时的外观，
 不画光标。大型网格按同一比例缩小到原生栅格器的像素上限。
 每次图像读取都在系统临时目录创建一个私有 PNG；它只是该时刻的副本，
 不是缓存，由系统清理。
@@ -545,9 +550,6 @@ DEFAULT_MAX_BYTES            = 50 KiB  (model-visible per-call cap)
 DEFAULT_MAX_LINES            = 3000
 MAX_SESSION_LOG_BYTES        = 8 MiB (per-session log cap)
 SESSION_LOG_TAIL_BYTES       = 4 MiB (newest bytes kept when the cap is reached)
-LOG_ARCHIVE_AGE_MS           = 86_400_000 (finished log to gzip archive)
-LOG_RETENTION_MS             = 604_800_000 (archive to deletion)
-MAX_LOG_DIR_BYTES            = 256 MiB (owned logs and archives in total)
 DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence before one reminder)
 DEFAULT_JUDGE_INTERVAL_MS    = 60_000 (judge monitor: time between judgments)
 JUDGE_DEADLINE_MS            = 30_000 (judge monitor: one judgment's deadline)
@@ -573,8 +575,8 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 - **Esc** 中断当前等待，但会话继续运行。
 - **关闭**时向每个会话发送 SIGTERM，1 秒后对仍存活的发送 SIGKILL。omp 停放空闲子 agent 不算关闭；它的终端一直保留到 omp 释放该 agent（见[已完成的子 agent](#finished-subagents-and-omps-idle-park)）。仍处于 150 ms 启动宽限期内的 `bash` 调用不会拿到 `job_id`：它等关闭结束进程后报告这次退出（进程撑过 SIGKILL 等待时报告 `running: true` 与 `exit not confirmed`），因此下一次 `session_start` 之后不会再看到该会话。其余终端已被关闭释放的进行中调用返回空输出，进程状态按实际报告：已退出，或在 SIGKILL 生效前仍在运行。
 - **LRU 淘汰**在达到 64 个会话时进行，淘汰最旧的非保护会话，优先选已退出的；最近使用的 8 个永不淘汰。被这样淘汰的受管终端会收到一条注明上限的 `reclaimed` 通知。仍在运行的终端先收到 SIGTERM，2 秒后仍未退出则收到 SIGKILL，结束后它的 job 显示为已取消。
-- **观察**按会话串行执行；流式更新、`read term://`、monitor 与 Tern Console 不消费普通观察。流式更新每 250 ms 检查一次，只在已解析屏幕、退出状态或字节计数自上一次更新后有变化时才发送。冻结终端资源的生命周期不受会话存储成员关系限制。
-- **日志**放在临时目录（`/tmp` 或 `%TEMP%`），文件名为 `omp-actual-terminal-<omp pid>-<job id>-<随机>.log`。日志保存会话的可读输出，而不是原始字节流：控制序列被去掉，`\r` 覆盖式进度刷新折叠为最终文本（尚未被覆盖的未结束行在 100 ms 无输出后按当时内容写入，之后对它的覆盖从新的一行开始），全屏（备用屏幕）程序的重绘被替换为 `[alternate screen entered]`、可选的最终屏幕快照和 `[alternate screen left]`（进程在备用屏幕内结束时为 `[alternate screen left at exit]`）。每个日志最大 8 MiB；超出后文件只保留最新的约 4 MiB，并在第一行写 `[log truncated: earlier <N> bytes omitted]`；保留部分从行边界开始，其中没有完整的更早一行时从字符边界开始。在 omp 的环境中设置 `OMP_ACTUAL_TERMINAL_RAW_LOG=1` 则改为写入原始字节流，同样以 8 MiB 为上限；请用不会执行控制序列的查看器查看原始日志，不要用 `cat`。终端进程退出前，日志的修改时间是最后一次写入的时间；进程退出（包括 omp 退出时结束它）后日志关闭，修改时间改为关闭的时刻，因此退出后 24 小时内原路径可读。修改时间已满 24 小时的日志，在确认写入方已不存在后，会被替换为标准 gzip 文件 `<log_path>.gz`，修改时间保持不变；写入方不存在指：本进程已关闭它，文件名中的 omp pid 已不存在，或它最后修改于本次开机之前。已满 7 天的归档会被删除；本包拥有的日志与归档总量超过 256 MiB 时，先删除最旧的归档和修改时间已满 24 小时的已结束日志。本包只删除自己的 `omp-actual-terminal-*.log` 和 `.log.gz` 文件，绝不删除其他用户的文件、符号链接、仍打开的日志、存活写入方的日志或 24 小时内的日志，因此总量可能仍高于 256 MiB。omp 在扩展加载时检查一次，之后每天检查一次。在 Linux 上用 `zcat <文件>` 查看归档；在 macOS 上用 `gzcat <文件>` 或 `zcat < <文件>`，因为 macOS 的 `zcat` 接收路径参数时会去找 `<文件>.Z`。
+- **观察**按会话串行执行；流式更新、`read term://`、monitor 与 Tern Console 不消费普通观察。流式更新每 250 ms 检查一次，只在已解析屏幕、退出状态或字节计数自上一次更新后有变化时才发送。记录的保留不受会话存储成员关系限制。
+- **日志**是终端记录的一部分，位于对话产物目录的 `terminal.d/<terminal_id>.log`。日志保存会话的可读输出，而不是原始字节流：控制序列被去掉，`\r` 覆盖式进度刷新折叠为最终文本（尚未被覆盖的未结束行在 100 ms 无输出后按当时内容写入，之后对它的覆盖从新的一行开始），全屏（备用屏幕）程序的重绘被替换为 `[alternate screen entered]`、可选的最终屏幕快照和 `[alternate screen left]`（进程在备用屏幕内结束时为 `[alternate screen left at exit]`）。每个日志最大 8 MiB；超出后文件只保留最新的约 4 MiB，并在第一行写 `[log truncated: earlier <N> bytes omitted]`；保留部分从行边界开始，其中没有完整的更早一行时从字符边界开始。在 omp 的环境中设置 `OMP_ACTUAL_TERMINAL_RAW_LOG=1` 则改为写入原始字节流，同样以 8 MiB 为上限；请用不会执行控制序列的查看器查看原始日志，不要用 `cat`。
 
 ## 示例
 
@@ -584,14 +586,14 @@ LIFECYCLE_SWEEP_MS           = 60_000 (lifecycle check interval)
 > bash(command="npm run dev", pty=true, title="dev server", yield_time_ms=5000)
 [still running]
 job_id: npm-dev
-terminal_url: term://npm-dev-9f2c1a7e-…
+terminal_url: term://9f2c1a7e4b0d6c35
 ---
 > Server listening on :3000
 
 > monitor(job_id="npm-dev", condition="GET /health")
 {"job_id":"npm-dev","status":"started",…}
 # 后续匹配的请求会唤醒模型。
-> read term://npm-dev-9f2c1a7e-…/screen
+> read term://9f2c1a7e4b0d6c35/screen
 Server listening on :3000
   GET /health 200 in 3ms
 
@@ -684,8 +686,9 @@ src/
 ├── agent-park.ts         # omp's agent registry/lifecycle reader; parked subagents' terminal runtimes
 ├── session-binding.ts    # activation-local AgentSession identity for bash settings, stop detectors and the terminals' job owner
 ├── tern-terminal-hud.ts  # the Console over one terminal, the `/terminals` command
-├── terminal-resource.ts  # process-global terminal keys, live/frozen projections
-├── terminal-url.ts       # omp `term://` read handler; reports reads to the terminal's owner
+├── terminal-record.ts    # terminal ids and records: where a conversation keeps them, their files, open and closed
+├── terminal-resource.ts  # terminals this omp holds open, asked across threads; reads of open and closed terminals
+├── terminal-url.ts       # omp `term://` handler: listing, reads, screenshots and writes to open terminals
 ├── terminal-image.ts     # terminal screenshots (SVG → PNG)
 ├── terminal-notice.ts    # terminal notice ADT, formatter and the one dispatcher: run-held, merged, stop-gated
 ├── terminal-lifecycle.ts # returned-terminal silent linger, TTL, read/reclaim reminders, grace, reclaim, reclaimed record, finished-work collection
@@ -700,7 +703,7 @@ src/
 ├── topics/               # packaged body-only tool documentation
 ├── monitor-subscription.ts # monitor conditions, batching, judgments and reminders as terminal notices
 ├── input-wait.ts         # input prompt detection; input-wait alerts as terminal notices
-├── log-archive.ts        # sanitizing 8 MiB bounded session-log writer; 24 h gzip archive, 7-day retention and 256 MiB quota scan
+├── session-log.ts        # sanitizing 8 MiB bounded session-log writer
 ├── tern-plugin-removal.ts# removes the Tern plugin earlier versions installed
 ├── tern-plugin-install.ts# installs or updates the package's Tern plugin at factory time
 └── omomp-shared/         # copies of oh-my-omp/shared files declared in omomp-shared.json

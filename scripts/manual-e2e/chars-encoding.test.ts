@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { WriteStdinParams } from "../../src/index.ts";
 import { createHarness, waitFor } from "../../tests/harness.ts";
 
 async function capture(input: Pick<WriteStdinParams, "chars" | "chars_b64">): Promise<Buffer> {
-	const h = await createHarness();
 	const cwd = mkdtempSync(join(tmpdir(), "omp-actual-terminal-chars-"));
+	const h = await createHarness({ sessionManager: SessionManager.create(process.cwd(), join(cwd, "sessions")) });
 	try {
 		await h.start();
 		const { details } = await h.call("bash", {

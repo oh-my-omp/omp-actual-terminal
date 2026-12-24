@@ -1,18 +1,24 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
 import { IS_WINDOWS } from "../../src/shell.ts";
 import { createHarness, type Harness, textOf, waitFor } from "../../tests/harness.ts";
 
 describe("kill_session", () => {
 	let h: Harness;
+	let sessions: string;
 	beforeEach(async () => {
-		h = await createHarness();
+		sessions = mkdtempSync(join(tmpdir(), "oat-kill-"));
+		h = await createHarness({ sessionManager: SessionManager.create(process.cwd(), sessions) });
 		await h.start();
 	});
 	afterEach(async () => {
 		await h.shutdown();
+		rmSync(sessions, { recursive: true, force: true });
 	});
 
 	it("kill_session bounds delayed noisy output while the log retains the complete stream", async () => {

@@ -1,17 +1,20 @@
 import { strict as assert } from "node:assert";
-import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Type } from "@oh-my-pi/omptype/typebox";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { type NoticeKind, parseNotices } from "../../src/terminal-notice.ts";
 import { createHarness, type Harness, textOf, waitFor } from "../../tests/harness.ts";
 
 let h: Harness;
+let sessions: string;
 const markers: string[] = [];
 
 beforeEach(async () => {
-	h = await createHarness();
+	sessions = mkdtempSync(join(tmpdir(), "oat-protocol-"));
+	h = await createHarness({ sessionManager: SessionManager.create(process.cwd(), sessions) });
 	await h.start();
 });
 
@@ -20,6 +23,7 @@ afterEach(async () => {
 		await h.shutdown();
 	} finally {
 		for (const path of markers.splice(0)) rmSync(path, { force: true });
+		rmSync(sessions, { recursive: true, force: true });
 	}
 });
 

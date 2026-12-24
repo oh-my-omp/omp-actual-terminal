@@ -11,7 +11,7 @@ it("counts only the bytes a short write wrote, then reports the failure once", {
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const logPath = join(dir, "short.log");
 	const driver = join(dir, "driver.ts");
-	const modulePath = fileURLToPath(new URL("../../src/log-archive.ts", import.meta.url));
+	const modulePath = fileURLToPath(new URL("../../src/session-log.ts", import.meta.url));
 	await writeFile(
 		driver,
 		[
