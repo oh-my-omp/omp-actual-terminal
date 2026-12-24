@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,11 +48,10 @@ function failureText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-async function runnerCommand(dir: string, endpoint: string): Promise<readonly string[]> {
+function runnerCommand(endpoint: string): readonly string[] {
 	if (!IS_WINDOWS) return ["/usr/bin/env", "BUN_BE_BUN=1", process.execPath, RUNNER, endpoint];
-	const script = join(dir, "runner.cmd");
-	await writeFile(script, `@set BUN_BE_BUN=1\r\n@"${process.execPath}" "${RUNNER}" "${endpoint}"\r\n`);
-	return [script];
+	const argv = [process.execPath, RUNNER, endpoint].map((arg) => `'${arg.replaceAll("'", "'\\''")}'`);
+	return [process.execPath, "bash", "-c", `BUN_BE_BUN=1 ${argv.join(" ")}`];
 }
 
 export interface OpenedPanel {
@@ -85,7 +84,7 @@ export async function openTernPanel(panels: TernPanels, start: PanelStart, signa
 	try {
 		server.listen(endpoint, listening.resolve);
 		await listening.promise;
-		block = await panels.split({ cwd: start.cwd, command: await runnerCommand(dir, endpoint) });
+		block = await panels.split({ cwd: start.cwd, command: runnerCommand(endpoint) });
 		return { block, child: await opened.promise };
 	} catch (error) {
 		link?.destroy();
