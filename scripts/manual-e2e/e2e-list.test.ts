@@ -19,8 +19,8 @@ describe("list_sessions", () => {
 
 	async function startCommand(command: string, yieldMs: number): Promise<string> {
 		const { details } = await h.call("bash", { pty: true, title: "Test command", command, yield_time_ms: yieldMs });
-		assert.ok(typeof details.terminal_id === "string", JSON.stringify(details));
-		return details.terminal_id;
+		assert.ok(typeof details.job_id === "string", JSON.stringify(details));
+		return details.job_id;
 	}
 
 	it("list_sessions enumerates open terminals", async () => {
@@ -28,15 +28,15 @@ describe("list_sessions", () => {
 		const second = await startCommand("sleep 11", 300);
 		assert.notEqual(first, second);
 		const { sessions } = await list();
-		assert.deepEqual(new Set(sessions.map((session) => session.terminal_id)), new Set([first, second]));
-		await h.call("kill_session", { terminal_id: first });
-		await h.call("kill_session", { terminal_id: second });
+		assert.deepEqual(new Set(sessions.map((session) => session.job_id)), new Set([first, second]));
+		await h.call("kill_session", { job_id: first });
+		await h.call("kill_session", { job_id: second });
 		assert.deepEqual((await list()).sessions, []);
 	});
 
 	it("list_sessions lists open terminals only and drops one that exited", async () => {
 		const id = await startCommand("sleep 0.3", 250);
 		assert.ok(await waitFor(async () => (await list()).sessions.length === 0), "the exited terminal left the list");
-		assert.ok(!(await list()).sessions.some((session) => session.terminal_id === id));
+		assert.ok(!(await list()).sessions.some((session) => session.job_id === id));
 	});
 });

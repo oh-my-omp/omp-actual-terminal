@@ -77,7 +77,7 @@ indexed by concern:
 | Event-driven, monotonic waits: collection, shutdown and kill confirmation | `src/long-wait.ts` |
 | Human duration labels, the bash card's wall time and host UTC time | `src/format-time.ts` |
 | `on_exit: "wake"` completion scheduling (exactly-once) and monitor ownership | `src/completion.ts` (`setOnExit`, flush) |
-| Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with label, `terminal_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
+| Terminal notices: ADT, formatter, the dispatcher that holds notices during a run and merges them at its stop (`omp-actual-terminal-notice`), and its message renderer (`renderNoticeMessage`: one section, a row per notice with label, `job_id` and reason) | `src/terminal-notice.ts`; run events (`agent_start`, `agent_end`, `session_stop`) in `src/index.ts`; `tests/terminal-notice-render.test.ts` |
 | Finished-work stop gate: `omp.settings` stop configuration, judge / `@smol` / todo detectors; a finished agent woken only by a terminal problem (`isTerminalProblem` over the notice body: `abnormal_return` or a `program_status` error; the `done` stop state) | `src/stop-config.ts`, `src/stop-gate.ts` (omp modules loaded by `loadStopHost`), `NoticeDispatcher.flush` in `src/terminal-notice.ts`; withheld settlement in `src/completion.ts` (`submitWake`) and `src/monitor-subscription.ts`; `tests/stop-gate.test.ts` |
 | Compaction handoff PTY terminal table & notice barrier; the one path of notices to omp (`createCompactNoticeSender`): no two notice messages in one millisecond, where omp draws only the first, and the notices held meanwhile sent as one | `src/compact-handoff-wiring.ts`, `src/omomp-shared/compact-handoff.ts`, `src/omomp-shared/context-delta.ts`; `tests/compact-handoff.test.ts`, `one terminal's exit notices` in `tests/completion.test.ts` |
 | Structured stop/config diagnostics and boundary-only English/Chinese rendering | `src/stop-reasons.ts`; producers in `stop-config.ts`, `stop-gate.ts` and `terminal-notice.ts`, human notifications in `src/index.ts` |
@@ -93,7 +93,7 @@ indexed by concern:
 | C-style escape decoding for `chars` | `src/unescape.ts` |
 | Bun.Terminal backend, runtime admission, spawn preflight, signals to a terminal's processes, Windows tree-kill | `src/pty.ts` |
 | Shell selection & argv construction; omp's cmd.exe test loaded at factory time | `src/shell.ts`; `src/shell-host.ts` |
-| What a terminal starts: one command or an interactive shell, with the seed script and the init file | `src/terminal-launch.ts`; `tests/terminal-launch.test.ts` |
+| What a terminal starts: its command, with the seed script and the init file | `src/terminal-launch.ts`; `tests/terminal-launch.test.ts` |
 | `exec.initFile` plugin setting: parse, path resolution, the source-then-`eval` script for POSIX shells | `src/exec-init.ts`; omp's POSIX-shell test in `src/shell.ts` (`isPosixShell`); read per call in `runTerminal` (`src/index.ts`); `tests/exec-init.test.ts` |
 | omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |
 | Node construction (`element`) and external text made safe for nodes (`nodeText`) | `src/nodes.ts` |
@@ -153,7 +153,7 @@ terminals appear in the tray, the jobs page and one status-line entry, never
 as a widget above the input.
 A terminal must start without a Console; `/terminals` must list it — terminal id
 and label, a subagent's terminal too — and open its Console, which takes
-typed keys and keeps the terminal running after Esc; `/terminals <terminal_id>`
+typed keys and keeps the terminal running after Esc; `/terminals <job_id>`
 must open one directly, and the command's notices (no interactive UI, an
 unknown id, no terminals, a Console already showing) must appear where they
 apply. For Tern, also check the `omp: Open terminal Console` palette entry, a
@@ -359,9 +359,9 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 ## Debugging aids
 
 - **Terminal records** in `terminal.d/` of the conversation's artifacts
-  directory: `<terminal_id>.json` (owner, command, times, ending),
-  `<terminal_id>.screen.json` (history and final screen) and
-  `<terminal_id>.log`, the child's readable, sanitized output with
+  directory: `<job_id>.json` (owner, command, times, ending),
+  `<job_id>.screen.json` (history and final screen) and
+  `<job_id>.log`, the child's readable, sanitized output with
   alternate-screen markers, capped at 8 MiB (newest ~4 MiB kept under
   `[log truncated: earlier <N> bytes omitted]`). Run omp with
   `OMP_ACTUAL_TERMINAL_RAW_LOG=1` to capture the
@@ -370,7 +370,7 @@ The Console and `/terminals`: `src/tern-terminal-hud.ts`, covered by
 - **`details.output` vs `content[0].text`**: the LLM reads
   `content[0].text` (structured); the TUI renderer reads
   `details.output` (clean body). If the TUI shows a header like
-  `[still running]\nterminal_id: …` verbatim, the renderer is failing
+  `[still running]\njob_id: …` verbatim, the renderer is failing
   and falling back to omp's default. Check `src/omp-presentation.ts`.
 - **`read term://`** (from the LLM side) is the quickest way to audit every
   terminal of the conversation, open and closed, with its agent and ending;
@@ -441,8 +441,7 @@ commands, and omp must still read no `promptSnippet`/`promptGuidelines`.
 
 Through real omp: with a user value whose file defines an alias and an
 export, a terminal in the session's shell, under zsh and under bash must show
-both, with a `command` and as an interactive shell without one, a `bash` call
-without `pty` must show neither, and a project
+both, a `bash` call without `pty` must show neither, and a project
 `.omp/plugin-overrides.json` value must replace the user one.
 
 ### Session shell
@@ -452,15 +451,11 @@ without `pty` must show neither, and a project
 `exec/bash-executor`'s `executeBash`, `exec/settings`'s
 `cfgBashGitGuard`, `exec/non-interactive-env`'s `buildNonInteractiveEnv`,
 `exec/shell-process`'s `shellProcessCommand` and `shellMounts`,
-`subprocess/worker-client`'s `resolveCliEntryCmd`,
 `internal-urls/router`'s `InternalUrlRouter`, `internal-urls/url-filesystem`'s
 `InternalUrlFilesystem` and `UrlFsError`, `task/settings`'s `ovnfsCommand`,
 `tools/settings`'s `cfgLaunchEnabled` and `config/registry`'s `lookup`, which
 must still find `spotlight.experiment.enabled`; `@oh-my-pi/pi-utils` must still export
-`procmgr.isCmdShell`. A missing export fails loading. A shell opened without
-`command` is `omp bash --rcfile <file> -i`, started through
-`resolveCliEntryCmd()`: that command must still open an interactive shell in a
-terminal and source the file before its first prompt. The seed repeats
+`procmgr.isCmdShell`. A missing export fails loading. The seed repeats
 `BashTool`'s private session seed (`tools/bash.ts`): compare its session key,
 seed key, minimizer, git guard and overlay options with the current one on
 every upgrade, and check that the session's tool session still carries the
@@ -473,9 +468,7 @@ Through real interactive omp, in a main agent, a subagent and `omp -p`: after
 a `bash` call exports a variable, defines a function and an alias, a terminal
 without `shell` must see all three, read `local://`, `skill://` and an
 attached image's `attachment://1` (`omp -p @image.png …`), see them again with
-`PI_SPOTLIGHT_EXPERIMENT=1`, and start in a URL `cwd`; an interactive shell
-without `command` must see the variable, the function and the alias and refuse a
-URL `cwd`; one with
+`PI_SPOTLIGHT_EXPERIMENT=1`, and start in a URL `cwd`; one with
 `shell: "/bin/sh"` must see the export only and
 refuse a URL `cwd`; an explicit `shell: "C:\\Windows\\System32\\cmd.exe"` must
 fail with one notice and no cmd process; an explicit `shell` that does not
@@ -497,8 +490,7 @@ terminal makes the next `issue://` read refetch.
 At `session_start` the plugin takes the session's own `bash` and registers it
 again with its increments (`nativeToolIncrement`, the
 `src/omomp-shared/tool-entry.ts` copy): the schema, the description and topics,
-the cards and the execution. Approval and approval details, except those of a
-shell opened without `command`, stay the native
+the cards and the execution. Approval and approval details stay the native
 tool's, and `help://bash/shell` carries its description. A session the plugin
 cannot bind, or one without `bash`, keeps omp's own tools. A call without
 `pty: true`, or with `name`, goes through `ctx.invokeTool`, which must still run
@@ -588,7 +580,7 @@ while idle must start a model turn without an additional user prompt. Verify
 monitor default/custom limits, batching, advisory, last partial output,
 human/model termination, End/wake merging, rendered prompts and redraws, and
 the notice drawn in ANSI and Tern as one section with a row per notice (label,
-`terminal_id`, reason) in the omomp language. With a short
+`job_id`, reason) in the omomp language. With a short
 `remind_after_ms`, a silent monitor must send exactly one `monitor_silent`
 notice on its own, and a delivered match must restart its clock. Without any
 monitor, a real whiptail/debconf dialog (`ucf --debconf-ok` on a modified file

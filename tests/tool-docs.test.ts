@@ -89,7 +89,7 @@ test("every tool's description indexes exactly its topics, and packaged topics s
 	assert.ok(terminal);
 	assert.ok(lifecycle);
 	assert.match(terminal, /screen_changed:false/);
-	assert.match(lifecycle, /Notices name a terminal by `terminal_id`/);
+	assert.match(lifecycle, /Notices name a terminal by `job_id`/);
 	for (const code of ["unknown_terminal", "terminal_closed", "not_terminal_owner"]) assert.ok(lifecycle.includes(`\`${code}\``), code);
 });
 
@@ -99,9 +99,9 @@ test("no tool description, field or topic names a tool or an id the plugin does 
 		const schema = JSON.stringify(toolWireSchema({ name: tool.name, description: tool.description, parameters: tool.parameters }));
 		assert.match(schema, /"properties":/, tool.name);
 		const text = `${tool.description}\n${schema}`;
-		assert.doesNotMatch(text, /exec_command|xd:\/\/|job_id/, tool.name);
+		assert.doesNotMatch(text, /exec_command|xd:\/\/|terminal_id/, tool.name);
 	}
 	for (const file of readdirSync(new URL("../src/topics/", import.meta.url))) {
-		assert.doesNotMatch(readFileSync(new URL(`../src/topics/${file}`, import.meta.url), "utf8"), /exec_command|job_id/, file);
+		assert.doesNotMatch(readFileSync(new URL(`../src/topics/${file}`, import.meta.url), "utf8"), /exec_command|terminal_id/, file);
 	}
 });

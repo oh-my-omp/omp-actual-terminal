@@ -430,8 +430,8 @@ export function mountTerminalHud(pi: ExtensionAPI, store: () => SessionStore, ki
 	registry.activations.add(new WeakRef(activation));
 	pi.registerCommand(TERMINALS_COMMAND, {
 		description: tr(
-			"Open a terminal's Console: pick one, or give its terminal_id (/terminals <terminal_id>)",
-			"打开终端的控制台：从列表中选一个，或写出它的 terminal_id（/terminals <terminal_id>）",
+			"Open a terminal's Console: pick one, or give its job_id (/terminals <job_id>)",
+			"打开终端的控制台：从列表中选一个，或写出它的 job_id（/terminals <job_id>）",
 		),
 		getArgumentCompletions: (prefix) => terminalCompletions(activation, prefix),
 		handler: (args, ctx) => runTerminalsCommand(activation, args, ctx),

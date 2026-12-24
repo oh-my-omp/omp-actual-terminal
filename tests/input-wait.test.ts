@@ -120,7 +120,7 @@ describe("input-wait delivery", () => {
 		coordinator.flushPending();
 		await Promise.resolve();
 		assert.deepEqual(
-			sent.flatMap((m) => m.details.notices).map((n) => n.terminal_id),
+			sent.flatMap((m) => m.details.notices).map((n) => n.job_id),
 			["0f3c9a5d7b21"],
 		);
 		const [message] = sent;

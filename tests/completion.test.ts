@@ -144,7 +144,7 @@ describe("CompletionCoordinator", () => {
 		await settle();
 		assert.equal(sent.length, 1);
 		assert.ok(sent[0]);
-		assert.match(sent[0].content, /terminal_id=0f3c9a5d7b21/);
+		assert.match(sent[0].content, /job_id=0f3c9a5d7b21/);
 		assert.match(sent[0].content, /exit_code=0/);
 		assert.equal(coordinator.recordCount, 0, "record resolved after send");
 	});
@@ -304,9 +304,9 @@ describe("CompletionCoordinator", () => {
 		await settle();
 		assert.equal(sent.length, 1, "one prompt for the batch");
 		assert.ok(sent[0]);
-		assert.match(sent[0].content, /terminal_id=0f3c9a5d7b21/);
-		assert.match(sent[0].content, /terminal_id=5e8d2b1c4a90/);
-		assert.match(sent[0].content, /terminal_id=7b2e9d4f1a06/);
+		assert.match(sent[0].content, /job_id=0f3c9a5d7b21/);
+		assert.match(sent[0].content, /job_id=5e8d2b1c4a90/);
+		assert.match(sent[0].content, /job_id=7b2e9d4f1a06/);
 	});
 
 	it("duplicate exit callbacks and repeated flushes never duplicate wakes", async () => {
@@ -496,13 +496,13 @@ describe("buildNoticeMessage", () => {
 		const msg = buildNoticeMessage(notices);
 		assert.equal(msg.details.notices.length, 41);
 		assert.deepEqual(
-			msg.details.notices.slice(39).map(({ terminal_id, title, kind }) => ({ terminal_id, title, kind })),
+			msg.details.notices.slice(39).map(({ job_id, title, kind }) => ({ job_id, title, kind })),
 			[
-				{ terminal_id: ids[39], title: "Job 40", kind: "exit_wake" },
-				{ terminal_id: ids[39], title: "Job 40", kind: "abnormal_return" },
+				{ job_id: ids[39], title: "Job 40", kind: "exit_wake" },
+				{ job_id: ids[39], title: "Job 40", kind: "abnormal_return" },
 			],
 		);
-		assert.equal(msg.content.split(`- terminal_id=${ids[39]} title="Job 40"`).length, 2, "one terminal heading for both notices");
+		assert.equal(msg.content.split(`- job_id=${ids[39]} title="Job 40"`).length, 2, "one terminal heading for both notices");
 		assert.match(msg.content, /on_exit wake/);
 		assert.match(msg.content, /returned abnormally: failed/);
 	});
@@ -516,7 +516,7 @@ describe("buildNoticeMessage", () => {
 				body: { kind: "abnormal_return", command: "false", reason: "exit_code=1" },
 			},
 		]);
-		assert.ok(msg.content.includes('- terminal_id=7b2e9d4f1a06 title="x"'), msg.content);
+		assert.ok(msg.content.includes('- job_id=7b2e9d4f1a06 title="x"'), msg.content);
 		assert.equal(msg.details.notices[0]?.title, "x");
 	});
 });

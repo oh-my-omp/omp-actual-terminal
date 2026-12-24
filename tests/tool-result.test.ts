@@ -62,7 +62,7 @@ describe("bounded tool results", () => {
 		assert.equal(details.operation, "bash");
 		assert.equal(details.status, "running");
 		assert.equal(details.running, true);
-		assert.equal(details.terminal_id, "0f3c9a5d7b21");
+		assert.equal(details.job_id, "0f3c9a5d7b21");
 		assert.equal(details.output, "hello\nworld\n");
 		assert.match(renderProcessResultText(details), /^\[still running\]/);
 	});

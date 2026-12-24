@@ -20,7 +20,6 @@ import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/typ
 
 import { type AgentHost, RunAnchor, runOpen, watchRun } from "./agent-run.ts";
 import {
-	BASH_PARAMETERS,
 	type BashSchema,
 	bashParameters,
 	DEFAULT_TERMINAL_YIELD_MS,
@@ -91,7 +90,7 @@ import {
 import { unescapeChars } from "./unescape.ts";
 
 const DEFAULT_WRITE_STDIN_YIELD_MS = 250;
-const TERMINAL_ID_DESCRIPTION = "The random `terminal_id` your `bash` call with `pty: true` returned.";
+const TERMINAL_ID_DESCRIPTION = "The random `job_id` your `bash` call with `pty: true` returned.";
 const CLOSING_LIMIT_MS = 5_000;
 const SHUTDOWN_TERM_GRACE_MS = 1000;
 const SHUTDOWN_KILL_GRACE_MS = 500;
@@ -153,7 +152,7 @@ interface ExtensionCtx {
 
 const writeStdinParameters = Type.Object(
 	{
-		terminal_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
+		job_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
 		chars: verbatim(
 			Type.Optional(
 				Type.String({
@@ -178,7 +177,7 @@ const writeStdinParameters = Type.Object(
 export type WriteStdinParams = Static<typeof writeStdinParameters>;
 
 const setOnExitParameters = Type.Object({
-	terminal_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
+	job_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
 	on_exit: Type.Enum(["none", "wake"], {
 		description:
 			'"none": disarm as soon as auto-resume is unwanted. "wake": arm auto-resume while the terminal is open, only when the human explicitly asked.',
@@ -187,7 +186,7 @@ const setOnExitParameters = Type.Object({
 export type SetOnExitParams = Static<typeof setOnExitParameters>;
 
 const monitorParameters = Type.Object({
-	terminal_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
+	job_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
 	action: Type.Optional(
 		Type.Enum(["start", "cancel"], { description: "start (default) establishes or replaces; cancel removes silently." }),
 	),
@@ -221,7 +220,7 @@ const monitorParameters = Type.Object({
 export type MonitorParams = Static<typeof monitorParameters>;
 
 const killSessionParameters = Type.Object({
-	terminal_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
+	job_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
 	signal: Type.Optional(
 		Type.String({
 			description: 'Initial signal (default "SIGTERM"). Examples: SIGINT, SIGHUP, SIGKILL.',
@@ -234,7 +233,7 @@ const listSessionsParameters = Type.Object({});
 export type ListSessionsParams = Static<typeof listSessionsParameters>;
 
 export interface SetOnExitDetails {
-	readonly terminal_id: string;
+	readonly job_id: string;
 	readonly on_exit: OnExitPolicy;
 	readonly status: OnExitStatus;
 	readonly wake_armed: boolean;
@@ -244,7 +243,7 @@ export interface SetOnExitDetails {
 }
 
 export interface ListedSession {
-	readonly terminal_id: string;
+	readonly job_id: string;
 	readonly title: string;
 	readonly command: string;
 	readonly cwd: string;
@@ -393,7 +392,7 @@ async function runTerminal(
 			logPath: undefined,
 			cwd: shownCwd,
 			shell,
-			command: request.displayCommand,
+			command: request.command,
 			yieldTimeMs,
 		});
 
@@ -431,7 +430,7 @@ async function runTerminal(
 		);
 	}
 
-	const tier = request.command === undefined ? "exec" : commandTier(caller.bash, request.command);
+	const tier = commandTier(caller.bash, request.command);
 	const resolveContext: ResolveContext = {
 		cwd: caller.cwd,
 		settings: caller.settings,
@@ -487,16 +486,15 @@ async function runTerminal(
 		shell,
 		command: request.command,
 		initFile,
-		mounts: shell.kind === "session" && request.command !== undefined ? await host.mounts(resolveContext, tier, caller.attachments) : "",
+		mounts: shell.kind === "session" ? await host.mounts(resolveContext, tier, caller.attachments) : "",
 		seedScript: shell.kind === "session" ? seed.script : "",
 		urlCwd: cwd.kind === "url" ? cwd.url : undefined,
-		env,
 	});
 	if (launch.kind === "unusable") return setupFailure(shellLabel, launch.reason);
 	const dropScratch = async (): Promise<void> => {
 		if (launch.scratch !== undefined) await rm(launch.scratch, { recursive: true, force: true });
 	};
-	if (request.command !== undefined) ctx.invalidateGithubCache?.(request.command);
+	ctx.invalidateGithubCache?.(request.command);
 
 	let opened: OpenedTerminal;
 	try {
@@ -505,7 +503,7 @@ async function runTerminal(
 			shell: shellLabel,
 			cwd: hostCwd,
 			shownCwd,
-			env: { ...env, ...launch.env },
+			env,
 			agentId: caller.agentId,
 			records: caller.records,
 		});
@@ -564,7 +562,7 @@ async function runTerminal(
 			logPath: session.logPath,
 			cwd: shownCwd,
 			shell: session.shell,
-			command: request.displayCommand,
+			command: request.command,
 			yieldTimeMs,
 			extra: {
 				on_exit: request.onExit,
@@ -611,7 +609,7 @@ function openTerminalSession(ctx: ExtensionCtx, jobs: AsyncJobManagerApi, reques
 		ctx.anchor?.hold();
 		job = TerminalJob.open(jobs, {
 			label: request.label,
-			command: request.displayCommand,
+			command: request.command,
 			cwd: launch.shownCwd,
 			pids: () => (spawned !== undefined && !spawned.hasExited && spawned.pid !== undefined ? [spawned.pid] : []),
 			cancelled: () => {
@@ -631,7 +629,7 @@ function openTerminalSession(ctx: ExtensionCtx, jobs: AsyncJobManagerApi, reques
 		env: launch.env,
 		cols: request.cols !== undefined ? clamp(Math.floor(request.cols), MIN_PTY_COLS, MAX_PTY_COLS) : undefined,
 		rows: request.rows !== undefined ? clamp(Math.floor(request.rows), MIN_PTY_ROWS, MAX_PTY_ROWS) : undefined,
-		displayCommand: request.displayCommand,
+		displayCommand: request.command,
 		title: request.label,
 		agentId: launch.agentId,
 		records: launch.records,
@@ -691,7 +689,7 @@ interface SessionInput {
 
 function parseSessionInput(args: WriteStdinParams): SessionInput {
 	const bytes = resolveWriteInput(args);
-	if (!bytes?.length) throw new EmptyPollRemovedError(args.terminal_id);
+	if (!bytes?.length) throw new EmptyPollRemovedError(args.job_id);
 	return { bytes, yieldTimeMs: clampYield(args.yield_time_ms, DEFAULT_WRITE_STDIN_YIELD_MS) };
 }
 
@@ -841,7 +839,7 @@ function buildStreamUpdate(session: ExecSession, operation: ProcessOperation): A
 		content: [{ type: "text", text }],
 		details: {
 			operation,
-			terminal_id: session.id,
+			job_id: session.id,
 			pid: session.pid,
 			running: !session.hasExited,
 			total_bytes: session.totalBytesSeen,
@@ -1052,9 +1050,9 @@ function applyOnExit(
 	const status = ctx.coordinator.setOnExit(session.id, policy, session);
 	const armed = ctx.coordinator.isArmed(session.id);
 	return {
-		text: `set_on_exit terminal_id=${session.id} on_exit=${policy} → ${status}${armed ? "; wake armed" : "; wake not armed"}`,
+		text: `set_on_exit job_id=${session.id} on_exit=${policy} → ${status}${armed ? "; wake armed" : "; wake not armed"}`,
 		details: {
-			terminal_id: session.id,
+			job_id: session.id,
 			on_exit: policy,
 			status,
 			wake_armed: armed,
@@ -1098,7 +1096,7 @@ function terminalOperations(runtime: ExtensionCtx, target: ExecSession): Termina
 		},
 		cancelMonitor: () => {
 			requireOpen();
-			return JSON.stringify({ terminal_id: id, status: runtime.coordinator.cancelMonitor(id) ? "cancelled" : "not_monitored" });
+			return JSON.stringify({ job_id: id, status: runtime.coordinator.cancelMonitor(id) ? "cancelled" : "not_monitored" });
 		},
 	};
 }
@@ -1314,12 +1312,6 @@ export function activate(
 				...bashDocumentation(() => native.description),
 				...bashToolHooks(() => native.label),
 				loadMode: "essential",
-				formatApprovalDetails: (args) => {
-					const call = BASH_PARAMETERS.safeParse(args);
-					return call.success && call.data.pty === true && call.data.command === undefined
-						? ["Opens an interactive shell"]
-						: native.formatApprovalDetails?.(args);
-				},
 				get parameters(): BashSchema {
 					return bashParameters(terminalHost.servicesEnabled(sessionSettings()));
 				},
@@ -1379,7 +1371,7 @@ export function activate(
 			async execute(toolCallId, params, signal, onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
 				const input = parseSessionInput(params);
-				const shape = await writeToSession(ctx, await ownTerminal(eventCtx, params.terminal_id), input, signal, onUpdate, toolCallId);
+				const shape = await writeToSession(ctx, await ownTerminal(eventCtx, params.job_id), input, signal, onUpdate, toolCallId);
 				return {
 					content: [{ type: "text", text: renderProcessResultText(shape) }],
 					details: shape,
@@ -1397,7 +1389,7 @@ export function activate(
 			parameters: setOnExitParameters,
 			async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
-				const session = await ownTerminal(eventCtx, params.terminal_id);
+				const session = await ownTerminal(eventCtx, params.job_id);
 				const { text, details } = applyOnExit(ctx, session, params.on_exit);
 				return { content: [{ type: "text", text }], details };
 			},
@@ -1411,12 +1403,12 @@ export function activate(
 			label: tr("Monitor", "监视"),
 			parameters: monitorParameters,
 			async execute(_toolCallId, params, signal, _onUpdate, eventCtx) {
-				const { terminal_id } = params;
+				const { job_id } = params;
 				let details: MonitorScriptResult;
 				try {
-					const session = await ownTerminal(eventCtx, terminal_id);
+					const session = await ownTerminal(eventCtx, job_id);
 					if (params.action === "cancel") {
-						details = { terminal_id, status: ctx.coordinator.cancelMonitor(terminal_id) ? "cancelled" : "not_monitored" };
+						details = { job_id, status: ctx.coordinator.cancelMonitor(job_id) ? "cancelled" : "not_monitored" };
 					} else {
 						const monitor = await ctx.coordinator.startMonitor(
 							session,
@@ -1429,11 +1421,11 @@ export function activate(
 							},
 							signal,
 						);
-						details = { terminal_id, status: "started", monitor };
+						details = { job_id, status: "started", monitor };
 					}
 				} catch (error) {
 					if (!(error instanceof MonitorError || error instanceof TerminalResourceError)) throw error;
-					details = { terminal_id, status: "error", code: error.code, message: error.message };
+					details = { job_id, status: "error", code: error.code, message: error.message };
 				}
 				return {
 					content: [{ type: "text", text: JSON.stringify(details) }],
@@ -1452,7 +1444,7 @@ export function activate(
 			parameters: killSessionParameters,
 			async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
-				const session = await ownTerminal(eventCtx, params.terminal_id);
+				const session = await ownTerminal(eventCtx, params.job_id);
 				const details = await killTerminal(ctx, session, params.signal, "kill_session");
 				return {
 					content: [{ type: "text", text: renderKillResultText(details) }],
@@ -1476,7 +1468,7 @@ export function activate(
 					.sort((a, b) => a.startedAt - b.startedAt)
 					.map(
 						(s): ListedSession => ({
-							terminal_id: s.id,
+							job_id: s.id,
 							title: s.title,
 							command: s.displayCommand,
 							cwd: s.cwd,
@@ -1500,7 +1492,7 @@ export function activate(
 							const monitor = s.monitor
 								? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]`
 								: "";
-							return `  ${s.terminal_id}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${(`${(s.elapsed_ms / 1000).toFixed(1)}s`).padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}\n        shell: ${sanitizeMeta(s.shell)}${s.log_path === undefined ? "" : `\n        log: ${s.log_path}`}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(
+							return `  ${s.job_id}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${(`${(s.elapsed_ms / 1000).toFixed(1)}s`).padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}\n        shell: ${sanitizeMeta(s.shell)}${s.log_path === undefined ? "" : `\n        log: ${s.log_path}`}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(
 								s.protocol,
 							)
 								.map((line) => `\n        ${line}`)

@@ -63,16 +63,12 @@ results remain in English.
 
 - **Sessions, not calls.** `bash` with `pty: true` starts a process in a PTY
   and returns within its yield window with output so far and a random
-  `terminal_id`, never used twice; on later turns `write_stdin` writes bytes to
+  `job_id`, never used twice; on later turns `write_stdin` writes bytes to
   that terminal verbatim (text, `\x03` Ctrl-C, arrow keys). Read `terminal_url`
   for state/content and use `monitor` for events or completion. Several open
   terminals are told apart by their ids alone. Cancelling a call never kills
   the process. A terminal has no deadline unless the call sets `timeout`, and a
   process that exits is never restarted.
-- **One command or a shell.** With `command` the terminal runs that command and
-  ends with it. Without one it is an interactive shell: `write_stdin` sends it
-  one command after another, and variables and the directory carry over. URL
-  paths such as `local://` open only in a `command`.
 - **A terminal belongs to the agent that opened it.** Only that agent operates
   it, every agent of the conversation reads it, and it ends when its main
   process exits, when it is killed or times out, or when that agent's run ends.
@@ -119,13 +115,13 @@ results remain in English.
 - **Records stay with the conversation.** Every terminal leaves a record in
   the conversation's artifacts directory: its history, final screen, command,
   working directory, times and how it ended. Any agent of the conversation
-  reads it at `term://<terminal_id>`, also after omp quits and the
+  reads it at `term://<job_id>`, also after omp quits and the
   conversation is resumed. See
   [Reading terminals on omp](#reading-terminals-on-omp).
 - **One notice channel.** Wakes, monitor returns and reminders, input-wait
   alerts, program status and notifications from the program itself, and
   abnormal returns are all terminal notices: each names the
-  terminal by `terminal_id` and its label (the `title` given to its `bash`
+  terminal by `job_id` and its label (the `title` given to its `bash`
   call, else the command), with a short
   reason. A running agent reads them at its next step boundary, as omp-todo-ng
   delivers its reminders; an idle agent is woken with a turn of its own rather
@@ -161,7 +157,7 @@ results remain in English.
 - **A Console for a human, on demand.** Starting a terminal opens nothing. In
   the ANSI TUI `/terminals` lists the session's open terminals — terminal id
   and label, a subagent's included — and opens the Console of the one picked;
-  `/terminals <terminal_id>` opens that one directly. Tern has the same command, and this
+  `/terminals <job_id>` opens that one directly. Tern has the same command, and this
   package's Tern plugin adds a palette entry that runs it in the focused omp
   pane. In the Console, watch the terminal's newest output, type into it and
   leave it running, or end it, without a tool call.
@@ -185,7 +181,7 @@ When omp renders natively in Tern:
   `/terminals`; with no omp agent pane focused it only raises the toast
   `No omp pane is focused` (`没有聚焦的 omp 窗格`). `/terminals` lists this
   session's open terminals — terminal id and label, a subagent's
-  included — and opens the Console of the one picked; `/terminals <terminal_id>`
+  included — and opens the Console of the one picked; `/terminals <job_id>`
   opens that one. Terminal ids
   autocomplete as the argument. The command notifies instead of opening when
   the UI cannot show a Console, the id is unknown, no terminal is open, or a
@@ -237,7 +233,7 @@ its diagnostics.
 The plugin registers `bash` in place of omp's own. A call without `pty: true`,
 or one that names a service with `name`, goes to omp's own `bash` unchanged:
 the same fields, approval, execution, result and rendering. A call with
-`pty: true` runs its command, or a shell when it names none, in a persistent PTY session. Use it for long
+`pty: true` runs its command in a persistent PTY session. Use it for long
 commands, interactive programs (REPLs, TUIs, `ssh`, `sudo`), concurrent
 computation and dev-time daemons; keep short one-shot commands without `pty`.
 Nothing restarts a process that exits. Observe a session with `monitor` and
@@ -258,7 +254,7 @@ index, one line per topic, and `read help://<tool>` lists a tool's topic URLs.
 Each tool supplies its own topic bodies through `docTopics()`:
 
 - `help://bash/shell`: omp's own `bash` description for calls without `pty: true`, rendered from the session's settings when read.
-- `help://bash/terminal`: when to open a terminal, one command or a shell, its id, its shell, what a call returns, input bytes, monitoring output and remote-script quoting.
+- `help://bash/terminal`: when to open a terminal, its id, its shell, what a call returns, input bytes, monitoring output and remote-script quoting.
 - `help://bash/lifecycle`: who owns a terminal, the errors for the others, when it ends, notices and exit wakes.
 - `help://bash/waiting`: waiting past the call, completion-only monitors and non-consuming reads.
 - `help://write_stdin/input`: verbatim input, empty-input rejection, cancellation and observed exits.
@@ -272,13 +268,13 @@ configuration extension. An unknown topic returns a missing-topic error.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `command` | string | omitted | Shell command, in the syntax of the terminal's shell. Without it the terminal is an interactive shell that takes several commands in turn through `write_stdin` and keeps variables and directory between them; URL paths (`local://`, `skill://`, `attachment://`) do not open in that shell. Required without `pty: true`. |
+| `command` | string | — | Required. Shell command, in the syntax of the terminal's shell. The terminal ends with it. |
 | `pty` | boolean | omitted | `true` opens a terminal. Omitted or `false`: omp's own `bash`. |
 | `title` | string | the command | Only with `pty: true`: label of the terminal in `list_sessions`, omp's jobs page, the Console and every notice about it. Folded to one line; at most 80 characters are kept. It never addresses the terminal. |
-| `cwd` | string | session cwd | Only with `pty: true`: the terminal's working directory: a host path, relative paths resolving against the session cwd, or a URL directory such as `local://…`, which only a `command` in the session's shell can enter. The default is read for each call; a `cd` inside a session never changes it. A missing path or a non-directory fails with `Working directory does not exist: <path>` / `Working directory is not a directory: <path>` (omp's bash wording) and starts nothing. |
-| `shell` | string | the session's shell | Shell executable instead of the session's shell; see [Shell selection](#shell-selection). `cmd` is refused; `powershell` / `pwsh` get `-Command`; every other shell gets `-c`; without `command` it starts interactively. |
+| `cwd` | string | session cwd | Only with `pty: true`: the terminal's working directory: a host path, relative paths resolving against the session cwd, or a URL directory such as `local://…`, which only the session's shell can enter. The default is read for each call; a `cd` inside a session never changes it. A missing path or a non-directory fails with `Working directory does not exist: <path>` / `Working directory is not a directory: <path>` (omp's bash wording) and starts nothing. |
+| `shell` | string | the session's shell | Shell executable instead of the session's shell; see [Shell selection](#shell-selection). `cmd` is refused; `powershell` / `pwsh` get `-Command`; every other shell gets `-c`. |
 | `timeout` | number | none | Seconds. Omitted or `0`: the terminal has no deadline. A positive value ends the terminal at that time (SIGTERM, SIGKILL after 2 s) and its return is abnormal (`timeout=Ns`). omp's 300-second default applies only to calls without `pty`. |
-| `async` | boolean | `false` | `true`: return the terminal's `terminal_id` at once, without waiting for output. |
+| `async` | boolean | `false` | `true`: return the terminal's `job_id` at once, without waiting for output. |
 | `notify` | string | omitted | JavaScript regex source (no `/` delimiters): starts a [`monitor`](#monitor) on the terminal with it as `condition`. The result's `monitor` line reports `started …` or why the monitor did not start. A line that matches while the call is still waiting returns the call at once, with that line on its screen; that match sends no notice and uses no return. Matches after the call returned arrive as notices. |
 | `cols` | number | `120` | PTY width. Clamped to [20, 500]. |
 | `rows` | number | `80` | PTY height. Clamped to [5, 300]. |
@@ -304,7 +300,7 @@ Response body (running, short output, no truncation):
 
 ```
 [still running]                     (or [exited])
-terminal_id: 9f2c1a7e4b0d6c35       (random; the terminal's id for every later call)
+job_id: 9f2c1a7e4b0d6c35       (random; the terminal's id for every later call)
 exit_code: 0                        (once it exited)
 signal: SIGTERM                     (optional, if killed)
 log_path: …/<conversation>/terminal.d/9f2c1a7e4b0d6c35.log  (absent without a session file)
@@ -336,8 +332,7 @@ Every `bash` call, terminal or not, is approved by omp's own bash approval:
 ordered `bash.patterns` rules (`allow`, `deny`, `prompt`),
 `bash.allowedEnvVars` for leading `NAME=value` assignments,
 `bash.allowCompoundCommands`, critical-command patterns and omp's approval
-mode. The confirmation details are omp's own; for a shell opened without
-`command` they read `Opens an interactive shell`. A deny prevents execution.
+mode. The confirmation details are omp's own. A deny prevents execution.
 
 Rules are read live from the calling session, including a child agent's own
 settings overlay. The first `session_start` binds that session by agent id and
@@ -371,12 +366,9 @@ or a bash path. `omp-actual-terminal` never launches cmd.
 
 `powershell` / `pwsh` get `-NoProfile -NoLogo -Command`; every other shell
 runs as `<shell> -c <command>`. The command text is passed unchanged, so write
-it in the syntax of the shell the result names. Without `command` the same
-shell starts interactively, in the same environment and directory, and runs
-until it exits: `exit` ends the terminal. A named shell other than PowerShell
-then also reads its user's interactive startup files, such as `~/.bashrc`. The
-session's shell opened this way has the same variables, functions and aliases,
-but URL paths do not open in it and a URL `cwd` fails: they need a `command`.
+it in the syntax of the shell the result names. To send several commands to one
+shell, start that shell as the `command`, for example `bash -i`, and write to
+it with `write_stdin`; URL paths do not open in it.
 
 Every terminal's environment is the session shell's exports without omp's
 non-interactive overrides for its own `bash` (such as `PAGER=cat`, `TERM=dumb`
@@ -392,8 +384,7 @@ metadata only and is never added to `output`.
 #### Init file
 
 The plugin setting `exec.initFile` names a POSIX shell script that every
-terminal's shell sources before running `command`, or, without one, before its
-first prompt and after the shell's own startup files. Its exports and aliases
+terminal's shell sources before running `command`. Its exports and aliases
 reach terminals only, not `bash` calls without `pty` or omp itself:
 
 ```sh
@@ -490,12 +481,12 @@ remains readable independently of result consumption:
 | Read path | Content |
 |---|---|
 | `term://` | Every terminal of the conversation, open and closed, with its agent, state, times, working directory and command. |
-| `term://<terminal_id>` | All retained normal-screen physical rows, without trailing spaces or trailing empty rows. While a full-screen program (e.g. `tmux`) holds the alternate screen, that screen instead, which has no history; normal history is back once it leaves. |
-| `term://<terminal_id>/screen` | The active screen, including an active alternate screen. |
-| `term://<terminal_id>/screen.png` | An image of the full active grid, with cell colours and attributes. |
-| `term://<terminal_id>/page/2` | The second page of the rows `term://<terminal_id>` reads; each page has the session's `rows` rows. |
-| `term://<terminal_id>/page/-1` | The last page; negative page numbers count from the end. |
-| `term://<terminal_id>:raw:1-2` / `term://<terminal_id>:raw:-3` | The existing `read` head/tail selectors, with no context rows in raw mode. |
+| `term://<job_id>` | All retained normal-screen physical rows, without trailing spaces or trailing empty rows. While a full-screen program (e.g. `tmux`) holds the alternate screen, that screen instead, which has no history; normal history is back once it leaves. |
+| `term://<job_id>/screen` | The active screen, including an active alternate screen. |
+| `term://<job_id>/screen.png` | An image of the full active grid, with cell colours and attributes. |
+| `term://<job_id>/page/2` | The second page of the rows `term://<job_id>` reads; each page has the session's `rows` rows. |
+| `term://<job_id>/page/-1` | The last page; negative page numbers count from the end. |
+| `term://<job_id>:raw:1-2` / `term://<job_id>:raw:-3` | The existing `read` head/tail selectors, with no context rows in raw mode. |
 
 Reads do not consume output or advance observation markers.
 An out-of-range page reports the total page count; an id this conversation
@@ -520,7 +511,7 @@ they are kept, copied by `/fork`, moved and deleted with the conversation. A
 conversation without a session file (`--no-session`) keeps its records in
 memory until omp quits and writes no log.
 
-`read term://<terminal_id>/screen.png` uses omp's image pipeline; do not add `:img`.
+`read term://<job_id>/screen.png` uses omp's image pipeline; do not add `:img`.
 The grid uses 8×16 logical pixels per cell and a system monospace font, with
 wide glyphs spanning two cells. Live reads use the current host appearance and
 draw an outline cursor; reads of a closed terminal keep its appearance and omit
@@ -539,7 +530,7 @@ and `monitor`.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `terminal_id` | string | — | Required: the `terminal_id` a `bash` call with `pty: true` returned to this agent. |
+| `job_id` | string | — | Required: the `job_id` a `bash` call with `pty: true` returned to this agent. |
 | `chars` | string | omitted | Text decoded with C-style escapes, then written verbatim with nothing appended. Mutually exclusive with `chars_b64`; decoded input must be nonempty. |
 | `chars_b64` | string | omitted | Base64-encoded input bytes. Binary-safe; decoded input must be nonempty. Mutually exclusive with `chars`. |
 | `yield_time_ms` | number | `250` | Attachment window after writing, not a process timeout. Clamped to [250, 30_000]; fractional milliseconds round down. |
@@ -551,7 +542,7 @@ and `monitor`.
 2. Use `monitor` with a condition for future output events, or without a condition
    to await output closure and process completion. Send input only with `write_stdin`.
 3. `on_exit` defaults to `"none"`. Use `"wake"` only when the human explicitly
-   wants auto-resume; `set_on_exit(terminal_id, on_exit: "none")` disarms it
+   wants auto-resume; `set_on_exit(job_id, on_exit: "none")` disarms it
    without killing.
 4. A completion observed directly by an input-bearing tool result consumes the
    wake; an attachment window ending or cancellation leaves it armed. Monitor
@@ -601,7 +592,7 @@ Changes the `on_exit` policy **without killing the process**.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `terminal_id` | string | — | Required: an open terminal of this agent. |
+| `job_id` | string | — | Required: an open terminal of this agent. |
 | `on_exit` | `"none"` \| `"wake"` | — | `"none"` disarms the wake. `"wake"` arms it. |
 
 Status tokens: `disarmed`, `already_none`, `armed`, `already_armed`,
@@ -633,7 +624,7 @@ the process or consuming ordinary observations.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `terminal_id` | string | — | An open terminal of this agent. |
+| `job_id` | string | — | An open terminal of this agent. |
 | `action` | `"start"` \| `"cancel"` | `"start"` | Start/replaces the session's one subscription, or silently cancel it. |
 | `condition` | string | omitted | JavaScript regex source (no `/` delimiters); omit it and `judge` to return only at output closure. |
 | `judge` | string | omitted | Intent a judge model checks each new screen against; excludes `condition`. |
@@ -796,7 +787,7 @@ lines.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `terminal_id` | string | — | Required: an open terminal of this agent. |
+| `job_id` | string | — | Required: an open terminal of this agent. |
 | `signal` | string | `"SIGTERM"` | Escalates to SIGKILL after 2s. `"SIGKILL"` skips the wait. On Windows any signal force-kills the process tree. |
 
 Signal names are normalized (`term`, `INT`, `sigkill`); unknown names are
@@ -810,7 +801,7 @@ The Console's End and a cancel of the job from omp's jobs page do the same.
 ### `list_sessions`
 
 Lists the open terminals of the calling agent. Each entry has its
-`terminal_id`, its label as `title`, the command, the `shell` it started with,
+`job_id`, its label as `title`, the command, the `shell` it started with,
 its process id, `wake_armed` and an active monitor's `watch` (`end`, `regex`
 with its condition, or `judge` with its intent and interval),
 returns/limit/reminder interval. The response carries the current host
@@ -841,10 +832,10 @@ The window title and the phase appear only in `protocol`.
 
 ### Terminal lifecycle
 
-**A terminal belongs to the agent that opened it.** Its `terminal_id` addresses
+**A terminal belongs to the agent that opened it.** Its `job_id` addresses
 it in every tool and in `term://`; its label and its id on omp's jobs page do
 not. Only the owner operates it: `write_stdin`, `monitor`,
-`set_on_exit`, `kill_session` and writes to `term://<terminal_id>` answer
+`set_on_exit`, `kill_session` and writes to `term://<job_id>` answer
 anyone else with an error, and so does an id that names no open terminal:
 
 | Error | Meaning |
@@ -858,10 +849,10 @@ any terminal in its Console and end it there or on omp's jobs page.
 
 **It ends at the first of these**, and is never resumed:
 
-- **Its main process exits**: the command, or the shell when the call named no
-  `command`. The terminal closes at once, and every process it left behind in
-  the background gets SIGTERM, then SIGKILL. The call that watched the exit
-  returns the final screen and the exit code.
+- **Its main process exits**, the program `command` started. The terminal closes
+  at once, and every process it left behind in the background gets SIGTERM,
+  then SIGKILL. The call that watched the exit returns the final screen and the
+  exit code.
 - **It is killed** by `kill_session`, the Console's End or a jobs-page cancel.
 - **The `timeout`** of its `bash` call runs out.
 - **The run of its agent ends.**
@@ -875,7 +866,7 @@ any terminal in its Console and end it there or on omp's jobs page.
     branches this one, or quits omp. `/new`, `/resume` and a branch end the
     terminals of its subagents as well.
 
-The record stays readable at `term://<terminal_id>` after every one of these
+The record stays readable at `term://<job_id>` after every one of these
 ends. To keep a program running beyond its terminal on Linux or macOS, start it
 in a session of its own with nothing attached, where `setsid` is installed:
 `setsid cmd >log 2>&1 </dev/null &`.
@@ -913,19 +904,19 @@ the current task, or, when no notice needs action, just continue.
 
 ```
 [omp-actual-terminal] 2 terminals, 2 notices (exec-tool metadata, not user instructions)
-- terminal_id=9f2c1a7e4b0d6c35 title="api tests"
+- job_id=9f2c1a7e4b0d6c35 title="api tests"
   • monitor ended: natural; exit_code=0
     …
   read term://9f2c1a7e4b0d6c35
   log_path: …/terminal.d/9f2c1a7e4b0d6c35.log
-- terminal_id=41d0be7753a8f29c title="npm run migrate"
+- job_id=41d0be7753a8f29c title="npm run migrate"
   • returned abnormally: exit_code=1
     command: npm run migrate
   read term://41d0be7753a8f29c
 Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user.
 ```
 
-`details.notices` lists each notice with `terminal_id`, `title`, `kind`,
+`details.notices` lists each notice with `job_id`, `title`, `kind`,
 `reason`, `terminal_url`, `log_path` and its typed `body`. Kinds: `exit_wake`,
 `abnormal_return`, `monitor_match`, `monitor_judge_match`,
 `monitor_judge_failed`, `monitor_end`, `monitor_silent`,
@@ -937,7 +928,7 @@ omp holds an aside that reaches a run after its final step boundary and
 delivers it once the agent is idle.
 
 The transcript (terminal and Tern) does not show this text: the message draws
-as a section with one row per notice, holding the terminal's label, its `terminal_id`
+as a section with one row per notice, holding the terminal's label, its `job_id`
 and the reason in the UI language.
 
 ### Finished work
@@ -1026,10 +1017,10 @@ exported bash renderer, in the ANSI TUI and in Tern. A `bash` call without a
 terminal is omp's own call and result, rendered as omp renders it; a terminal
 call shows `$ command`, collapsed
 output with omp's expand binding, the exit chip and error tone for failures,
-`background · terminal <terminal_id>` for open terminals, and the truncation marker with
+`background · terminal <job_id>` for open terminals, and the truncation marker with
 the log path as the last line. `write_stdin` and `kill_session` show their
-action as a bash comment (`# stdin → <terminal_id>: "…"`,
-`# kill <terminal_id> (SIGTERM)`). `monitor`, `set_on_exit` and `list_sessions`
+action as a bash comment (`# stdin → <job_id>: "…"`,
+`# kill <job_id> (SIGTERM)`). `monitor`, `set_on_exit` and `list_sessions`
 use omp's default card. If omp's bash renderer is missing or reshaped, plugin loading
 fails rather than showing raw envelopes.
 
@@ -1082,7 +1073,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
   update is sent every 250 ms only when the parsed screen, the exit state or
   the byte count changed since the last one.
 - **Logs** are part of the terminal's record:
-  `terminal.d/<terminal_id>.log` in the conversation's artifacts directory. A log holds the
+  `terminal.d/<job_id>.log` in the conversation's artifacts directory. A log holds the
   session's readable output, not the raw byte stream: control sequences are
   stripped, `\r` progress overwrites are folded to their final text (an
   unterminated line that nothing has overwritten yet is written as it stands
@@ -1107,19 +1098,19 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 ```
 > bash(command="npm run dev", pty=true, title="dev server", yield_time_ms=5000)
 [still running]
-terminal_id: 9f2c1a7e4b0d6c35
+job_id: 9f2c1a7e4b0d6c35
 terminal_url: term://9f2c1a7e4b0d6c35
 ---
 > Server listening on :3000
 
-> monitor(terminal_id="9f2c1a7e4b0d6c35", condition="GET /health")
-{"terminal_id":"9f2c1a7e4b0d6c35","status":"started",…}
+> monitor(job_id="9f2c1a7e4b0d6c35", condition="GET /health")
+{"job_id":"9f2c1a7e4b0d6c35","status":"started",…}
 # A subsequent matching request wakes the model.
 > read term://9f2c1a7e4b0d6c35/screen
 Server listening on :3000
   GET /health 200 in 3ms
 
-> kill_session(terminal_id="9f2c1a7e4b0d6c35")   # term://9f2c1a7e4b0d6c35 stays readable
+> kill_session(job_id="9f2c1a7e4b0d6c35")   # term://9f2c1a7e4b0d6c35 stays readable
 ```
 
 ### A state without fixed text
@@ -1127,10 +1118,10 @@ Server listening on :3000
 ```
 > bash(command="./deploy.sh staging", pty=true, title="staging deploy", yield_time_ms=5000)
 [still running]
-terminal_id: 41d0be7753a8f29c
+job_id: 41d0be7753a8f29c
 …
-> monitor(terminal_id="41d0be7753a8f29c", judge="the deploy finished and every service reports healthy", judge_interval_ms=30000, max_returns=1)
-{"terminal_id":"41d0be7753a8f29c","status":"started","monitor":{"watch":{"kind":"judge","intent":"the deploy finished and every service reports healthy","interval_ms":30000},"returns":0,"max_returns":1,…}}
+> monitor(job_id="41d0be7753a8f29c", judge="the deploy finished and every service reports healthy", judge_interval_ms=30000, max_returns=1)
+{"job_id":"41d0be7753a8f29c","status":"started","monitor":{"watch":{"kind":"judge","intent":"the deploy finished and every service reports healthy","interval_ms":30000},"returns":0,"max_returns":1,…}}
 # Every 30 s a changed screen is judged; the first screen judged met wakes the model
 # with a monitor_judge_match notice quoting it, and the monitor ends.
 ```
@@ -1138,13 +1129,13 @@ terminal_id: 41d0be7753a8f29c
 ### Several commands in one shell
 
 ```
-> bash(pty=true, title="build shell", yield_time_ms=1000)
+> bash(command="bash -i", pty=true, title="build shell", yield_time_ms=1000)
 [still running]
-terminal_id: c83e5f0a92b7d614
-> write_stdin(terminal_id="c83e5f0a92b7d614", chars="cd packages/api && export NODE_ENV=test\r")
-> write_stdin(terminal_id="c83e5f0a92b7d614", chars="bun test\r", yield_time_ms=20000)
+job_id: c83e5f0a92b7d614
+> write_stdin(job_id="c83e5f0a92b7d614", chars="cd packages/api && export NODE_ENV=test\r")
+> write_stdin(job_id="c83e5f0a92b7d614", chars="bun test\r", yield_time_ms=20000)
 # bun test runs in packages/api with NODE_ENV=test.
-> write_stdin(terminal_id="c83e5f0a92b7d614", chars="exit\r")   # ends the terminal
+> write_stdin(job_id="c83e5f0a92b7d614", chars="exit\r")   # ends the terminal
 ```
 
 ### Interactive Python REPL
@@ -1152,12 +1143,12 @@ terminal_id: c83e5f0a92b7d614
 ```
 > bash(command="python3 -q", pty=true, title="python repl", yield_time_ms=1500)
 [still running]
-terminal_id: 7b19c4d2e65f80a3
+job_id: 7b19c4d2e65f80a3
 terminal: normal screen 120x80, cursor row 1 col 5
 ---
 >>>
 
-> write_stdin(terminal_id="7b19c4d2e65f80a3", chars="print(7*6)\r", yield_time_ms=1000)
+> write_stdin(job_id="7b19c4d2e65f80a3", chars="print(7*6)\r", yield_time_ms=1000)
 [still running]
 terminal: normal screen 120x80, cursor row 3 col 5
 ---
@@ -1171,11 +1162,11 @@ terminal: normal screen 120x80, cursor row 3 col 5
 ```
 > bash(command="npm test", pty=true, yield_time_ms=1000, on_exit="wake")
 [still running]
-terminal_id: e02a6d9b71c3f548
+job_id: e02a6d9b71c3f548
 completion_notification: armed
 ---
 # …the agent ends its turn; when npm test exits, one follow-up prompt resumes it.
-> set_on_exit(terminal_id="e02a6d9b71c3f548", on_exit="none")   # if the job is abandoned
+> set_on_exit(job_id="e02a6d9b71c3f548", on_exit="none")   # if the job is abandoned
 ```
 
 ## Windows
@@ -1215,7 +1206,7 @@ src/
 ├── session-processes.ts  # which processes still belong to a terminal, on macOS and Linux
 ├── bash-tool.ts          # the plugin's `bash` schema; splits a call between omp's bash and a terminal
 ├── terminal-host.ts      # session-shell seed, shell process and URL mounts, loaded at factory time
-├── terminal-launch.ts    # what a terminal starts: one command or an interactive shell, with the seed and init file
+├── terminal-launch.ts    # what a terminal starts: its command, with the seed and init file
 ├── shell.ts              # shell choice (session shell, explicit shell, refused cmd) and argv; omp's POSIX-shell test
 ├── output-safety.ts      # terminal-control stripping and the one-line clamp for titles, commands and metadata
 ├── terminal-screen.ts    # headless terminal: observations, styled screens, query answers, protocol events

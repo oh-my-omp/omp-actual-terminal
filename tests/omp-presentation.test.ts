@@ -139,7 +139,7 @@ describe("omp shell result presentation", () => {
 				operation,
 				status: "running",
 				running: true,
-				terminal_id: "0f3c9a5d7b21",
+				job_id: "0f3c9a5d7b21",
 				cwd: "/repo",
 				command: "sleep 3; echo done",
 				tool_time_utc: "2026-10-10T11:34:59.455Z",
@@ -156,7 +156,7 @@ describe("omp shell result presentation", () => {
 
 	it("presents partial details as streaming without terminal or background metadata", () => {
 		const details = {
-			terminal_id: "0f3c9a5d7b21",
+			job_id: "0f3c9a5d7b21",
 			pid: 45842,
 			running: true,
 			total_bytes: 18,
@@ -262,14 +262,14 @@ describe("omp shell result presentation", () => {
 		const view = parseResultView(
 			{
 				details: undefined,
-				content: [{ type: "text", text: "unknown terminal_id: 0f3c9a5d7b21" }],
+				content: [{ type: "text", text: "unknown job_id: 0f3c9a5d7b21" }],
 				isError: true,
 			},
 			false,
 		);
-		assert.deepEqual(view, { kind: "message", text: "unknown terminal_id: 0f3c9a5d7b21", isError: true });
+		assert.deepEqual(view, { kind: "message", text: "unknown job_id: 0f3c9a5d7b21", isError: true });
 		assert.deepEqual(toShellResult(view), {
-			content: [{ type: "text", text: "unknown terminal_id: 0f3c9a5d7b21" }],
+			content: [{ type: "text", text: "unknown job_id: 0f3c9a5d7b21" }],
 			details: {},
 			isError: true,
 		});
@@ -322,12 +322,12 @@ describe("omp shell result presentation", () => {
 
 describe("omp shell argument presentation", () => {
 	it("describes required input, escaped stdin, and base64 byte counts as shell comments", () => {
-		assert.deepEqual(writeStdinShellArgs({ terminal_id: "0f3c9a5d7b21" }), { command: "# stdin → 0f3c9a5d7b21: (input required)" });
-		assert.deepEqual(writeStdinShellArgs({ terminal_id: "0f3c9a5d7b21", chars: "" }), {
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# stdin → 0f3c9a5d7b21: (input required)" });
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars: "" }), {
 			command: "# stdin → 0f3c9a5d7b21: (input required)",
 		});
-		assert.deepEqual(writeStdinShellArgs({ terminal_id: "0f3c9a5d7b21", chars: "q\n" }), { command: '# stdin → 0f3c9a5d7b21: "q\\n"' });
-		assert.deepEqual(writeStdinShellArgs({ terminal_id: "0f3c9a5d7b21", chars_b64: "aGk=" }), {
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars: "q\n" }), { command: '# stdin → 0f3c9a5d7b21: "q\\n"' });
+		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars_b64: "aGk=" }), {
 			command: "# stdin → 0f3c9a5d7b21: 2 bytes",
 		});
 		assert.deepEqual(writeStdinShellArgs({}), { command: "# stdin → ?: (input required)" });
@@ -335,8 +335,8 @@ describe("omp shell argument presentation", () => {
 	});
 
 	it("describes default and custom kill signals, including streamed missing args", () => {
-		assert.deepEqual(killShellArgs({ terminal_id: "0f3c9a5d7b21" }), { command: "# kill 0f3c9a5d7b21 (SIGTERM)" });
-		assert.deepEqual(killShellArgs({ terminal_id: "0f3c9a5d7b21", signal: "SIGINT" }), { command: "# kill 0f3c9a5d7b21 (SIGINT)" });
+		assert.deepEqual(killShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# kill 0f3c9a5d7b21 (SIGTERM)" });
+		assert.deepEqual(killShellArgs({ job_id: "0f3c9a5d7b21", signal: "SIGINT" }), { command: "# kill 0f3c9a5d7b21 (SIGINT)" });
 		assert.deepEqual(killShellArgs(undefined), { command: "# kill ? (SIGTERM)" });
 	});
 });
@@ -436,7 +436,7 @@ describe("omp shell card hooks", () => {
 		assert.equal(glyphOf(headOf(call))?.kind, "spinner");
 		const streaming = cardNode(
 			bash.renderResult(
-				{ details: { operation: "bash", terminal_id: "0f3c9a5d7b21", running: true, output: "tick\n" }, content: [] },
+				{ details: { operation: "bash", job_id: "0f3c9a5d7b21", running: true, output: "tick\n" }, content: [] },
 				{ expanded: false, isPartial: true },
 				undefined,
 				{ command: "sleep 9", pty: true },
@@ -496,7 +496,7 @@ describe("omp shell card hooks", () => {
 		const terminal = cardNode(
 			bash.renderResult(
 				{
-					details: { operation: "bash", status: "running", terminal_id: "0f3c9a5d7b21", running: true, output: "tick\n" },
+					details: { operation: "bash", status: "running", job_id: "0f3c9a5d7b21", running: true, output: "tick\n" },
 					content: [],
 				},
 				collapsed,

@@ -7,8 +7,8 @@ const oneRunning = "omp-actual-terminal: 1 session running";
 
 async function startSleep(h: Harness, seconds: number, yieldMs = 250): Promise<string> {
 	const { details } = await h.call("bash", { pty: true, title: "Test command", command: `sleep ${seconds}`, yield_time_ms: yieldMs });
-	assert.ok(typeof details.terminal_id === "string", JSON.stringify(details));
-	return details.terminal_id;
+	assert.ok(typeof details.job_id === "string", JSON.stringify(details));
+	return details.job_id;
 }
 
 function switchLeaf(h: Harness) {
@@ -36,7 +36,7 @@ describe("running-session status", () => {
 		assert.deepEqual(h.notices(), []);
 		assert.deepEqual(h.widgets, []);
 
-		await h.call("kill_session", { terminal_id: sid });
+		await h.call("kill_session", { job_id: sid });
 		assert.equal(h.statuses.get(statusKey), undefined);
 		assert.deepEqual(h.widgets, []);
 	});
@@ -47,7 +47,7 @@ describe("running-session status", () => {
 		assert.ok(await waitFor(() => h.statuses.get(statusKey) === undefined), `status did not clear: ${h.statuses.get(statusKey)}`);
 
 		const { details } = await h.call("list_sessions", {});
-		assert.ok(!details.sessions.some((session) => session.terminal_id === sid));
+		assert.ok(!details.sessions.some((session) => session.job_id === sid));
 	});
 
 	it("running-session UI decrements when one of multiple terminals exits", async () => {
@@ -59,9 +59,9 @@ describe("running-session status", () => {
 		assert.deepEqual(h.widgets, []);
 
 		const { details } = await h.call("list_sessions", {});
-		assert.ok(!details.sessions.some((session) => session.terminal_id === short));
-		assert.ok(details.sessions.some((session) => session.terminal_id === long));
-		await h.call("kill_session", { terminal_id: long });
+		assert.ok(!details.sessions.some((session) => session.job_id === short));
+		assert.ok(details.sessions.some((session) => session.job_id === long));
+		await h.call("kill_session", { job_id: long });
 		assert.deepEqual(h.widgets, []);
 	});
 });

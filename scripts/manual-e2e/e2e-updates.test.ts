@@ -39,11 +39,10 @@ describe("PTY output updates", () => {
 		);
 		assert.ok(last.includes("beat-1"), last);
 		assert.ok(
-			updates.every((u) => typeof u.details?.terminal_id === "string"),
-			"partial updates should carry terminal_id",
+			updates.every((u) => typeof u.details?.job_id === "string"),
+			"partial updates should carry job_id",
 		);
-		if (result.details.running && result.details.terminal_id !== undefined)
-			await h.call("kill_session", { terminal_id: result.details.terminal_id });
+		if (result.details.running && result.details.job_id !== undefined) await h.call("kill_session", { job_id: result.details.job_id });
 	});
 
 	it("onUpdate sends no repeat while the screen, exit state and byte count stay unchanged", async () => {
@@ -61,7 +60,7 @@ describe("PTY output updates", () => {
 			assert.notDeepEqual(updates[i], updates[i - 1], `update ${i} repeats update ${i - 1}`);
 		}
 		assert.ok(updates.length <= 3, `silence streams no repeats; got ${updates.length} updates`);
-		assert.ok(result.details.terminal_id);
-		await h.call("kill_session", { terminal_id: result.details.terminal_id });
+		assert.ok(result.details.job_id);
+		await h.call("kill_session", { job_id: result.details.job_id });
 	});
 });

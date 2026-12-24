@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 async function listed(h: Harness, id: string) {
-	return (await h.call("list_sessions", {})).details.sessions.find((s) => s.terminal_id === id);
+	return (await h.call("list_sessions", {})).details.sessions.find((s) => s.job_id === id);
 }
 
 function notices(h: Harness, kind: NoticeKind) {
@@ -56,7 +56,7 @@ const settle = () => Bun.sleep(400);
 
 async function startBackground(h: Harness, cmd: string, title: string): Promise<{ sid: string; url: string }> {
 	const started = await h.call("bash", { pty: true, command: cmd, title, shell: "/bin/sh", yield_time_ms: 250 });
-	const { terminal_id: sid, terminal_url: url } = started.details;
+	const { job_id: sid, terminal_url: url } = started.details;
 	assert.ok(sid !== undefined && url !== undefined, JSON.stringify(started.details));
 	return { sid, url };
 }
@@ -76,10 +76,10 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		assert.ok(await waitFor(() => notices(h, "abnormal_return").length === 1), "reported on return");
 		const [notice] = notices(h, "abnormal_return");
 		assert.ok(notice);
-		assert.equal(notice.terminal_id, sid);
+		assert.equal(notice.job_id, sid);
 		assert.equal(notice.title, "failing build");
 		assert.match(reasonFor(h, "abnormal_return"), /exit_code=3/);
-		assert.ok(h.sent.some((entry) => messageText(entry).includes(`terminal_id=${sid}`)));
+		assert.ok(h.sent.some((entry) => messageText(entry).includes(`job_id=${sid}`)));
 		assert.ok(url.startsWith("term://"));
 		await settle();
 		assert.equal(notices(h, "abnormal_return").length, 1, "not repeated");
@@ -88,8 +88,8 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 	it("kills are normal endings", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "sleep 300", "killed");
-		const killed = await h.call("kill_session", { terminal_id: sid });
-		assert.equal(killed.details.terminal_id, sid);
+		const killed = await h.call("kill_session", { job_id: sid });
+		assert.equal(killed.details.job_id, sid);
 		assert.equal(killed.details.status, "killed");
 		assert.equal(killed.details.running, false);
 		assert.equal(killed.details.killed, true);
@@ -101,7 +101,7 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 	it("a return after the agent's own Ctrl-C is a normal ending, not an abnormal return", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "sleep 300", "interrupted");
-		await h.call("write_stdin", { terminal_id: sid, chars: "\u0003", yield_time_ms: 250 });
+		await h.call("write_stdin", { job_id: sid, chars: "\u0003", yield_time_ms: 250 });
 		assert.ok(await waitFor(async () => (await listed(h, sid)) === undefined), "Ctrl-C ended the terminal");
 		await settle();
 		assert.equal(notices(h, "abnormal_return").length, 0);
@@ -111,9 +111,9 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 	it("input after an interrupt the program survived lets a later failure count as abnormal", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "trap '' INT; read line; exit 3", "survives interrupt");
-		await h.call("write_stdin", { terminal_id: sid, chars: "\u0003", yield_time_ms: 250 });
+		await h.call("write_stdin", { job_id: sid, chars: "\u0003", yield_time_ms: 250 });
 		assert.ok((await listed(h, sid)) !== undefined, "the program ignored the interrupt");
-		await h.call("write_stdin", { terminal_id: sid, chars: "go\r", yield_time_ms: 250 });
+		await h.call("write_stdin", { job_id: sid, chars: "go\r", yield_time_ms: 250 });
 		assert.ok(await waitFor(() => notices(h, "abnormal_return").length === 1));
 		assert.match(reasonFor(h, "abnormal_return"), /exit_code=3/);
 	});
@@ -121,28 +121,28 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 	it("monitor notices go through the same notice abstraction", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "sleep 0.5; echo needle-line; sleep 30", "watched");
-		const monitor = await h.call("monitor", { terminal_id: sid, condition: "needle" });
+		const monitor = await h.call("monitor", { job_id: sid, condition: "needle" });
 		assert.equal(monitor.details.status, "started");
 		assert.ok(await waitFor(() => notices(h, "monitor_match").length === 1));
 		const message = h.sent.find((s) => parseNotices(s.message.details)?.some((n) => n.body.kind === "monitor_match"));
 		assert.ok(message);
 		assert.equal(message.message.customType, "omp-actual-terminal-notice");
-		assert.match(messageText(message), new RegExp(`terminal_id=${sid} title="watched"`));
+		assert.match(messageText(message), new RegExp(`job_id=${sid} title="watched"`));
 		assert.match(messageText(message), /needle-line/);
 	});
 
 	it("a write_stdin result that shows an abnormal return is an error result", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "read line; exit 5", "refused");
-		const answered = await h.call("write_stdin", { terminal_id: sid, chars: "no\r", yield_time_ms: 2000 });
-		assert.equal(answered.details.terminal_id, sid);
+		const answered = await h.call("write_stdin", { job_id: sid, chars: "no\r", yield_time_ms: 2000 });
+		assert.equal(answered.details.job_id, sid);
 		assert.equal(answered.details.exit_code, 5);
 		assert.equal(answered.details.running, false);
 		assert.equal(answered.isError, true);
 		assert.equal(await listed(h, sid), undefined);
 	});
 
-	it("writes verbatim stdin and terminates via term://<terminal_id> CRUD", async () => {
+	it("writes verbatim stdin and terminates via term://<job_id> CRUD", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, 'while IFS= read -r line; do echo "term_echo=$line"; done', "term stdin");
 		const listing = await h.readUrl("term://");
@@ -178,13 +178,13 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 			timeout: 1,
 			yield_time_ms: 250,
 		});
-		const sid = opened.details.terminal_id;
+		const sid = opened.details.job_id;
 		assert.ok(sid !== undefined, JSON.stringify(opened.details));
 		assert.equal(opened.details.running, true);
 		assert.ok(await waitFor(() => notices(h, "abnormal_return").length === 1), "the deadline ended the terminal");
 		const [notice] = notices(h, "abnormal_return");
 		assert.ok(notice);
-		assert.equal(notice.terminal_id, sid);
+		assert.equal(notice.job_id, sid);
 		assert.equal(notice.title, "deadline");
 		assert.match(reasonFor(h, "abnormal_return"), /timeout=1s/);
 		assert.equal(await listed(h, sid), undefined);

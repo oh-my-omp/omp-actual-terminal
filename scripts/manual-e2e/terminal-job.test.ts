@@ -22,7 +22,7 @@ afterEach(async () => {
 
 async function start(h: Harness, command: string, title = "job test"): Promise<{ id: string; row: AsyncJob }> {
 	const { details } = await h.call("bash", { pty: true, title, command, shell: SHELL, yield_time_ms: 250 });
-	const id = details.terminal_id;
+	const id = details.job_id;
 	assert.ok(id, JSON.stringify(details));
 	const row = h.omp.jobs.getAllJobs({ ownerId: MAIN_AGENT.id }).find((job) => job.process?.command === command);
 	assert.ok(row, `no row for ${command}`);
@@ -58,7 +58,7 @@ describe("terminals as omp jobs", () => {
 	it("shows cancelled after kill_session, with a normal return rather than a failure", async () => {
 		const { h, jobs } = await started();
 		const { id, row } = await start(h, "sleep 30");
-		await h.call("kill_session", { terminal_id: id });
+		await h.call("kill_session", { job_id: id });
 		await expectStatus(jobs, row.id, "cancelled");
 		await jobs.getJob(row.id)?.promise;
 		assert.equal(jobs.getJob(row.id)?.errorText, undefined);
@@ -79,7 +79,7 @@ describe("terminals as omp jobs", () => {
 		const { h, jobs } = await started();
 		const { id, row } = await start(h, "printf 'first screen line\\n'; read line; printf 'got %s\\n' \"$line\"; sleep 30");
 		await expectProgress(jobs, row.id, "first screen line");
-		await h.call("write_stdin", { terminal_id: id, chars: "typed\n" });
+		await h.call("write_stdin", { job_id: id, chars: "typed\n" });
 		await expectProgress(jobs, row.id, "first screen line\ntyped\ngot typed");
 	});
 
@@ -102,9 +102,9 @@ describe("terminals as omp jobs", () => {
 			"stty -echo; printf 'screen line\\n'; read a; printf '\\033]7501;state=working:id=build:app=make\\007\\033]9;4;1;42\\007\\033]7;file:///tmp/work\\007'; read b; printf '\\033]133;A\\007'; sleep 30",
 		);
 		await expectProgress(jobs, row.id, "screen line");
-		await h.call("write_stdin", { terminal_id: id, chars: "a\n" });
+		await h.call("write_stdin", { job_id: id, chars: "a\n" });
 		await expectProgress(jobs, row.id, "status: make working [id=build]\nprogress: 42%\ncwd: /tmp/work\n\nscreen line");
-		await h.call("write_stdin", { terminal_id: id, chars: "b\n" });
+		await h.call("write_stdin", { job_id: id, chars: "b\n" });
 		await expectProgress(jobs, row.id, "cwd: /tmp/work\n\nscreen line");
 	});
 
@@ -115,9 +115,9 @@ describe("terminals as omp jobs", () => {
 			"stty -echo; printf 'screen line\\n'; read a; printf '\\033]7501;state=working:id=build:app=make\\007'; read b; printf '\\033]9;4;1;42\\007'; sleep 30",
 		);
 		await expectProgress(jobs, row.id, "screen line");
-		await h.call("write_stdin", { terminal_id: id, chars: "a\n" });
+		await h.call("write_stdin", { job_id: id, chars: "a\n" });
 		await expectProgress(jobs, row.id, "status: make working [id=build]\n\nscreen line");
-		await h.call("write_stdin", { terminal_id: id, chars: "b\n" });
+		await h.call("write_stdin", { job_id: id, chars: "b\n" });
 		await expectProgress(jobs, row.id, "status: make working [id=build]\nprogress: 42%\n\nscreen line");
 	});
 
@@ -136,7 +136,7 @@ describe("terminals as omp jobs", () => {
 			[0, "completed"],
 		] as const) {
 			const { id, row } = await start(h, `read line; exit ${code}`);
-			const typed = await h.call("write_stdin", { terminal_id: id, chars: "x\n", yield_time_ms: 5000 });
+			const typed = await h.call("write_stdin", { job_id: id, chars: "x\n", yield_time_ms: 5000 });
 			assert.equal(typed.details.exit_code, code);
 			await expectStatus(jobs, row.id, status);
 			assert.equal(typed.isError === true, status === "failed");
@@ -173,11 +173,11 @@ describe("terminals as omp jobs", () => {
 		assert.deepEqual(jobs.getAllJobs(), []);
 		const slow = await slowPromise;
 		assert.equal(quick.details.running, false);
-		assert.ok(quick.details.terminal_id);
+		assert.ok(quick.details.job_id);
 		assert.equal(quick.details.exit_code, 0);
 		assert.equal(quick.isError === true, false);
 		assert.equal(slow.details.running, false);
-		assert.ok(slow.details.terminal_id);
+		assert.ok(slow.details.job_id);
 		assert.equal(slow.details.exit_code, 3);
 		assert.equal(slow.isError, true);
 		assert.equal(jobs.getJob(slowId), undefined);
@@ -187,12 +187,12 @@ describe("terminals as omp jobs", () => {
 		assert.deepEqual(jobs.getEvictedJobs({ ownerId: MAIN_AGENT.id }), []);
 	});
 
-	it("lists a terminal whose call returned its terminal_id, detached or after the yield, while it runs and after it returns", async () => {
+	it("lists a terminal whose call returned its job_id, detached or after the yield, while it runs and after it returns", async () => {
 		const { h, jobs } = await started();
 		const first = await start(h, "sleep 0.8; exit 0");
 		const { details } = await h.call("bash", { pty: true, title: "detached", command: "sleep 30", shell: SHELL, async: true });
 		assert.equal(details.running, true);
-		assert.ok(details.terminal_id);
+		assert.ok(details.job_id);
 		const rows = jobs.getRunningJobs({ ownerId: MAIN_AGENT.id });
 		assert.equal(rows.length, 2);
 		assert.ok(rows.some((row) => row.id === first.row.id));
@@ -208,7 +208,7 @@ describe("terminals as omp jobs", () => {
 		const { h } = await started(new OmpAgents(1));
 		await start(h, "sleep 30");
 		const { details } = await h.call("bash", { pty: true, title: "over", command: "echo never-started", shell: SHELL, yield_time_ms: 250 });
-		assert.equal(details.terminal_id, undefined);
+		assert.equal(details.job_id, undefined);
 		assert.match(details.failure_message ?? "", /^Background job limit reached \(1\)\./);
 		assert.equal((await h.call("list_sessions", {})).details.sessions.length, 1);
 	});

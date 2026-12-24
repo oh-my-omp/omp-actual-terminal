@@ -12,7 +12,6 @@ import type { ShellProcessSpec } from "@oh-my-pi/pi-coding-agent/exec/shell-proc
 import type * as Router from "@oh-my-pi/pi-coding-agent/internal-urls/router";
 import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
 import type * as UrlFilesystem from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import type * as WorkerClient from "@oh-my-pi/pi-coding-agent/subprocess/worker-client";
 import type * as TaskSettings from "@oh-my-pi/pi-coding-agent/task/settings";
 import type * as ToolSettings from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { type AgentRegistryModule, importAgentRegistry, isBoundSession } from "./host-internals.ts";
@@ -50,7 +49,6 @@ export interface TerminalHost extends SessionRegistry {
 	readonly mounts: (context: ResolveContext, tier: ToolTier, attachments: readonly ImageAttachmentEntry[]) => Promise<string>;
 	/** argv of a shell process of this omp build running `spec`. */
 	readonly shellProcess: (spec: ShellProcessSpec) => readonly string[];
-	readonly interactiveShell: (rcfile: string) => readonly string[];
 	readonly terminalEnv: (exports: Readonly<Record<string, string>>) => Record<string, string>;
 	/** The normalized URL when `path` names an internal URL, otherwise undefined. */
 	readonly urlPath: (path: string) => string | undefined;
@@ -101,7 +99,6 @@ type NonInteractiveModule = Partial<Pick<typeof NonInteractiveEnv, "buildNonInte
 type ShellProcessModule = Partial<Pick<typeof ShellProcess, "shellProcessCommand" | "shellMounts">>;
 type RouterModule = Partial<Pick<typeof Router, "InternalUrlRouter">>;
 type UrlFilesystemModule = Partial<Pick<typeof UrlFilesystem, "InternalUrlFilesystem" | "UrlFsError">>;
-type WorkerClientModule = Partial<Pick<typeof WorkerClient, "resolveCliEntryCmd">>;
 type TaskSettingsModule = Partial<Pick<typeof TaskSettings, "ovnfsCommand">>;
 type ToolSettingsModule = Partial<Pick<typeof ToolSettings, "cfgLaunchEnabled">>;
 type ConfigRegistryModule = Partial<Pick<typeof ConfigRegistry, "lookup">>;
@@ -120,7 +117,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		shellProcess,
 		router,
 		urlFilesystem,
-		workerClient,
 		taskSettings,
 		toolSettings,
 		configRegistry,
@@ -133,7 +129,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		ShellProcessModule,
 		RouterModule,
 		UrlFilesystemModule,
-		WorkerClientModule,
 		TaskSettingsModule,
 		ToolSettingsModule,
 		ConfigRegistryModule,
@@ -146,7 +141,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		import("@oh-my-pi/pi-coding-agent/exec/shell-process"),
 		import("@oh-my-pi/pi-coding-agent/internal-urls/router"),
 		import("@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem"),
-		import("@oh-my-pi/pi-coding-agent/subprocess/worker-client"),
 		import("@oh-my-pi/pi-coding-agent/task/settings"),
 		import("@oh-my-pi/pi-coding-agent/tools/settings"),
 		import("@oh-my-pi/pi-coding-agent/config/registry"),
@@ -159,7 +153,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 	const { shellProcessCommand, shellMounts } = shellProcess;
 	const { InternalUrlRouter } = router;
 	const { InternalUrlFilesystem, UrlFsError } = urlFilesystem;
-	const { resolveCliEntryCmd } = workerClient;
 	const { ovnfsCommand } = taskSettings;
 	const { cfgLaunchEnabled } = toolSettings;
 	const { lookup } = configRegistry;
@@ -175,7 +168,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 		missing("internal-urls/router lacks InternalUrlRouter.instance()");
 	if (typeof InternalUrlFilesystem !== "function" || typeof UrlFsError !== "function")
 		missing("internal-urls/url-filesystem lacks InternalUrlFilesystem/UrlFsError");
-	if (typeof resolveCliEntryCmd !== "function") missing("subprocess/worker-client lacks resolveCliEntryCmd()");
 	if (typeof ovnfsCommand !== "function") missing("task/settings lacks ovnfsCommand()");
 	if (cfgLaunchEnabled === undefined || typeof cfgLaunchEnabled.get !== "function") missing("tools/settings lacks cfgLaunchEnabled");
 	if (typeof lookup !== "function") missing("config/registry lacks lookup()");
@@ -231,7 +223,6 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 			const { application, args } = shellProcessCommand(spec);
 			return [application, ...args];
 		},
-		interactiveShell: (rcfile) => [...resolveCliEntryCmd(), "bash", "--rcfile", rcfile, "-i"],
 		terminalEnv: (exports) => terminalEnvFrom(exports, buildNonInteractiveEnv()),
 		urlPath: (path) => {
 			const urls = InternalUrlRouter.instance();

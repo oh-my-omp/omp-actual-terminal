@@ -90,7 +90,7 @@ export const killSessionDocumentation = documented("kill_session", "End a termin
 
 export const listSessionsDocumentation = documented(
 	"list_sessions",
-	"List the terminals you opened that are still open, with their `terminal_id` and state.",
+	"List the terminals you opened that are still open, with their `job_id` and state.",
 	[
 		{
 			name: "inventory",

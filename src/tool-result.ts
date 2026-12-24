@@ -29,7 +29,7 @@ export interface OutputResultDetails {
 	signal?: string;
 	failure_message?: string;
 	log_path?: string;
-	terminal_id?: string;
+	job_id?: string;
 	terminal_url?: string;
 	cwd?: string;
 	shell?: string;
@@ -76,7 +76,7 @@ export interface ProcessResultDetails extends OutputResultDetails {
 export interface KillResultDetails extends OutputResultDetails {
 	operation: "kill_session";
 	status: KillStatus;
-	terminal_id: string;
+	job_id: string;
 	pid?: number;
 	requested_signal: string;
 	killed: boolean;
@@ -144,7 +144,7 @@ type OutputEnvelope = Pick<
 	| "truncation"
 	| "output_bytes_total"
 	| "terminal"
-	| "terminal_id"
+	| "job_id"
 	| "terminal_url"
 >;
 
@@ -190,7 +190,7 @@ function createOutputEnvelope(input: OutputEnvelopeInput): OutputEnvelope {
 		};
 	}
 	if (input.terminalId !== undefined) {
-		envelope.terminal_id = input.terminalId;
+		envelope.job_id = input.terminalId;
 		envelope.terminal_url = `term://${input.terminalId}`;
 	}
 	if (input.totalBytes !== undefined) envelope.output_bytes_total = input.totalBytes;
@@ -265,7 +265,7 @@ export function finalizeKillResult(input: FinalizeKillInput): KillResultDetails 
 		operation: "kill_session",
 		status: input.killed ? "killed" : "kill_failed",
 		running: !input.killed,
-		terminal_id: input.terminalId,
+		job_id: input.terminalId,
 		requested_signal: input.requestedSignal,
 		killed: input.killed,
 		escalated: input.escalated,
@@ -320,7 +320,7 @@ function appendOutputSection(lines: string[], shape: OutputResultDetails): strin
 
 export function renderProcessResultText(shape: ProcessResultDetails): string {
 	const lines: string[] = [shape.running ? "[still running]" : "[exited]"];
-	if (shape.terminal_id !== undefined) lines.push(`terminal_id: ${shape.terminal_id}`);
+	if (shape.job_id !== undefined) lines.push(`job_id: ${shape.job_id}`);
 	if (shape.exit_code !== undefined) lines.push(`exit_code: ${shape.exit_code}`);
 	if (shape.signal) lines.push(`signal: ${safeMeta(shape.signal)}`);
 	if (shape.failure_message) lines.push(`failure: ${safeMeta(shape.failure_message)}`);
@@ -344,7 +344,7 @@ export function renderProcessResultText(shape: ProcessResultDetails): string {
 
 export function renderKillResultText(shape: KillResultDetails): string {
 	const lines: string[] = [shape.killed ? "[killed]" : "[kill failed]"];
-	lines.push(`terminal_id: ${shape.terminal_id}`);
+	lines.push(`job_id: ${shape.job_id}`);
 	if (shape.pid !== undefined) lines.push(`pid: ${shape.pid}`);
 	lines.push(`requested_signal: ${safeMeta(shape.requested_signal)}`);
 	lines.push(`killed: ${shape.killed}`);

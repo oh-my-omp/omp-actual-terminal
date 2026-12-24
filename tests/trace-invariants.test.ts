@@ -105,14 +105,14 @@ function detachingShell(spec: ShellProcessSpec): readonly string[] {
 async function startHolders(h: Harness, marker: string, command: (marker: string) => string = holdersOf): Promise<string> {
 	markers.add(marker);
 	const started = await h.call("bash", { pty: true, title: "Holders", command: command(marker), yield_time_ms: 250 });
-	const terminalId = started.details.terminal_id;
+	const terminalId = started.details.job_id;
 	assert.ok(terminalId !== undefined, JSON.stringify(started.details));
 	assert.ok(await waitFor(() => markedProcesses(marker).length >= 2), "the terminal's children started");
 	return terminalId;
 }
 
 function exitWakes(h: Harness, terminalId: string): number {
-	return h.notices().filter((notice) => notice.terminal_id === terminalId && notice.body.kind === "exit_wake").length;
+	return h.notices().filter((notice) => notice.job_id === terminalId && notice.body.kind === "exit_wake").length;
 }
 
 function assertSingleWake(h: Harness, terminalId: string): void {
@@ -129,7 +129,7 @@ function assertNoWake(h: Harness, terminalId: string, rule: string): void {
 }
 
 function assertProblemDelivered(h: Harness, terminalId: string): void {
-	if (!h.notices().some((notice) => notice.terminal_id === terminalId && notice.body.kind === "abnormal_return")) {
+	if (!h.notices().some((notice) => notice.job_id === terminalId && notice.body.kind === "abnormal_return")) {
 		throw new Error(`terminal ${terminalId}'s abnormal return never reached the agent; a done verdict still delivers it`);
 	}
 }
@@ -156,7 +156,7 @@ async function readThroughTerm(h: Harness, terminalId: string): Promise<void> {
 async function backgroundWake(h: Harness, command: string, geometry: { readonly rows?: number } = {}): Promise<string> {
 	const started = await h.call("bash", { pty: true, title: "Wake", command, yield_time_ms: 250, on_exit: "wake", ...geometry });
 	assert.equal(started.details.completion_notification, "armed", JSON.stringify(started.details));
-	const terminalId = started.details.terminal_id;
+	const terminalId = started.details.job_id;
 	assert.ok(terminalId !== undefined);
 	return terminalId;
 }
@@ -258,7 +258,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		const h = await started();
 		const terminalId = await startHolders(h, marker);
 		await assertOwnProcessGroups(h, terminalId, marker);
-		await h.call("kill_session", { terminal_id: terminalId });
+		await h.call("kill_session", { job_id: terminalId });
 		assert.deepEqual(await orphansAfterEnd(marker), []);
 	});
 
@@ -267,7 +267,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		const h = await started();
 		const terminalId = await startHolders(h, marker, termImmuneHoldersOf);
 		await assertOwnProcessGroups(h, terminalId, marker);
-		await h.call("kill_session", { terminal_id: terminalId });
+		await h.call("kill_session", { job_id: terminalId });
 		assert.deepEqual(await orphansAfterEnd(marker), []);
 	});
 
@@ -290,7 +290,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		const marker = `omp-trace-${randomUUID()}`;
 		const h = await started({ host: { shellProcess: detachingShell } });
 		const terminalId = await startHolders(h, marker);
-		await h.call("kill_session", { terminal_id: terminalId });
+		await h.call("kill_session", { job_id: terminalId });
 		assert.notDeepEqual(await orphansAfterEnd(marker), [], "the oracle must report the escaped children");
 	});
 
@@ -411,7 +411,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const h = await started({ timers });
 		const terminalId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
 		await readThroughTerm(h, terminalId);
-		const answered = await h.call("write_stdin", { terminal_id: terminalId, chars: "ok\r", yield_time_ms: 400 });
+		const answered = await h.call("write_stdin", { job_id: terminalId, chars: "ok\r", yield_time_ms: 400 });
 		assert.match(answered.details.output, /line=ok/);
 		assert.equal(answered.details.status, "running", JSON.stringify(answered.details));
 		assertObservationKept(answered.details.output);
@@ -427,7 +427,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const session = h.activated.store().get(terminalId);
 		assert.ok(session !== undefined);
 		await session.collect({ deadlineMs: Date.now() });
-		const answered = await h.call("write_stdin", { terminal_id: terminalId, chars: "ok\r", yield_time_ms: 400 });
+		const answered = await h.call("write_stdin", { job_id: terminalId, chars: "ok\r", yield_time_ms: 400 });
 		assert.match(answered.details.output, /line=ok/);
 		assert.throws(() => assertObservationKept(answered.details.output), /lost output/);
 	});

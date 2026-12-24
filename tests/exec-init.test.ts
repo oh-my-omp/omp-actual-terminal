@@ -43,7 +43,7 @@ describe("exec.initFile", () => {
 			await h.start();
 			const { details: r } = await h.call("bash", { pty: true, title: "init test", command: "touch ran", shell: "bash" });
 			assert.equal(r.failure_message, message, JSON.stringify(r));
-			assert.equal(r.terminal_id, undefined);
+			assert.equal(r.job_id, undefined);
 			assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
 			assert.equal(existsSync(join(root, "ran")), false, "nothing may run");
 		}

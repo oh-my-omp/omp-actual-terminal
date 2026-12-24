@@ -70,7 +70,7 @@ function rows(root: UiNode): readonly { readonly k: unknown; readonly v: unknown
 }
 
 describe("omp-actual-terminal-notice renderer", () => {
-	it("draws a section with one kv row per notice: title, terminal_id and the reason", async () => {
+	it("draws a section with one kv row per notice: title, job_id and the reason", async () => {
 		const renderer = await noticeRenderer();
 		const details = JSON.parse(JSON.stringify(buildNoticeMessage(notices).details));
 		const root = withLanguage("en", () => asNode(rendered(renderer, details)));
@@ -99,6 +99,6 @@ describe("omp-actual-terminal-notice renderer", () => {
 		const renderer = await noticeRenderer();
 		assert.equal(rendered(renderer, undefined), undefined);
 		assert.equal(rendered(renderer, { notices: [] }), undefined);
-		assert.equal(rendered(renderer, { notices: [{ terminal_id: "0f3c9a5d7b21", title: "t", body: { kind: "exit_wake" } }] }), undefined);
+		assert.equal(rendered(renderer, { notices: [{ job_id: "0f3c9a5d7b21", title: "t", body: { kind: "exit_wake" } }] }), undefined);
 	});
 });

@@ -31,8 +31,8 @@ async function kid(t: TestContext, id = "Kid", omp = new OmpAgents()): Promise<H
 async function open(harness: Harness, command = "sleep 600"): Promise<Opened> {
 	const { details } = await harness.call("bash", { command, pty: true, yield_time_ms: 300 });
 	assert.equal(details.running, true, details.output);
-	const id = details.terminal_id;
-	const session = (await harness.call("list_sessions", {})).details.sessions.find((entry) => entry.terminal_id === id);
+	const id = details.job_id;
+	const session = (await harness.call("list_sessions", {})).details.sessions.find((entry) => entry.job_id === id);
 	assert.ok(id !== undefined && session?.pid !== undefined);
 	return { id, pid: session.pid };
 }
@@ -76,7 +76,7 @@ describe("a subagent's terminals", { skip: IS_WINDOWS }, () => {
 		const { id, pid } = await open(child, "cat");
 		child.omp.idle("Kid");
 		child.omp.resume("Kid");
-		const { details } = await child.call("write_stdin", { terminal_id: id, chars: "still here\\r" });
+		const { details } = await child.call("write_stdin", { job_id: id, chars: "still here\\r" });
 		assert.match(details.output, /still here/);
 		assert.ok(alive(pid));
 	});
@@ -241,18 +241,18 @@ describe("a subagent's terminals", { skip: IS_WINDOWS }, () => {
 		const child = await kid(t, "Kid", omp);
 		const { id, pid } = await open(child, "echo kid-text; cat");
 		const owned = /not_terminal_owner: .*agent Kid/;
-		await assert.rejects(main.call("write_stdin", { terminal_id: id, chars: "x" }), owned);
-		await assert.rejects(main.call("kill_session", { terminal_id: id }), owned);
-		await assert.rejects(main.call("set_on_exit", { terminal_id: id, on_exit: "wake" }), owned);
-		assert.match(textOf(await main.call("monitor", { terminal_id: id })), owned);
+		await assert.rejects(main.call("write_stdin", { job_id: id, chars: "x" }), owned);
+		await assert.rejects(main.call("kill_session", { job_id: id }), owned);
+		await assert.rejects(main.call("set_on_exit", { job_id: id, on_exit: "wake" }), owned);
+		assert.match(textOf(await main.call("monitor", { job_id: id })), owned);
 		await assert.rejects(main.writeUrl(`term://${id}`, "x"), owned);
 		assert.match(await main.readUrl(`term://${id}`), /kid-text/);
 		assert.match(textOf(await child.writeUrl(`term://${id}`, "typed")), /typed/);
-		await assert.rejects(main.call("write_stdin", { terminal_id: "sleep-1", chars: "x" }), /unknown_terminal/);
-		await child.call("kill_session", { terminal_id: id });
+		await assert.rejects(main.call("write_stdin", { job_id: "sleep-1", chars: "x" }), /unknown_terminal/);
+		await child.call("kill_session", { job_id: id });
 		assert.ok(await gone(pid));
 		const closed = new RegExp(`terminal_closed: .*term://${id}`);
-		await assert.rejects(child.call("write_stdin", { terminal_id: id, chars: "x" }), closed);
+		await assert.rejects(child.call("write_stdin", { job_id: id, chars: "x" }), closed);
 		await assert.rejects(main.writeUrl(`term://${id}`, "x"), closed);
 		await assert.rejects(main.writeUrl("term://0123456789abcdef", "x"), /unknown_terminal/);
 	});
@@ -286,7 +286,7 @@ describe("the main agent's terminals", { skip: IS_WINDOWS }, () => {
 		const resume: ExtensionEvent = { type: "session_switch", reason: "resume", previousSessionFile };
 
 		await main.emit(resume);
-		const { details } = await main.call("write_stdin", { terminal_id: id, chars: "still here\\r" });
+		const { details } = await main.call("write_stdin", { job_id: id, chars: "still here\\r" });
 		assert.match(details.output, /still here/);
 
 		await sessionManager.newSession();

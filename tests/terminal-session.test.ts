@@ -17,7 +17,6 @@ const realHost = await loadTerminalHost();
 
 function realShellHost(extra: Partial<TerminalHost> = {}): Partial<TerminalHost> {
 	return {
-		interactiveShell: realHost.interactiveShell,
 		shellProcess: realHost.shellProcess,
 		mounts: realHost.mounts,
 		urlPath: realHost.urlPath,
@@ -34,10 +33,12 @@ async function started(t: TestContext, options: HarnessOptions = {}): Promise<Ha
 	return harness;
 }
 
-async function openId(harness: Harness, params: { command?: string; title?: string; yield_time_ms?: number }): Promise<string> {
+const SHELL = "bash --norc -i";
+
+async function openId(harness: Harness, params: { command: string; title?: string; yield_time_ms?: number }): Promise<string> {
 	const { details } = await harness.call("bash", { pty: true, yield_time_ms: 300, ...params });
-	assert.ok(details.running && details.terminal_id !== undefined, details.output);
-	return details.terminal_id;
+	assert.ok(details.running && details.job_id !== undefined, details.output);
+	return details.job_id;
 }
 
 function alive(pid: number): boolean {
@@ -69,15 +70,15 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		const h = await started(t);
 		const ids = [await openId(h, { command: "cat" }), await openId(h, { command: "cat" }), await openId(h, { command: "cat" })];
 		assert.equal(new Set(ids).size, 3);
-		for (const [index, id] of ids.entries()) await h.call("write_stdin", { terminal_id: id, chars: `only-${index}\r` });
+		for (const [index, id] of ids.entries()) await h.call("write_stdin", { job_id: id, chars: `only-${index}\r` });
 		for (const [index, id] of ids.entries()) {
 			const text = await screenOf(h, id, new RegExp(`only-${index}`));
 			assert.deepEqual([...new Set(text.match(/only-\d/g))], [`only-${index}`]);
 		}
 		for (const row of terminalRows(h)) {
 			for (const address of [row.id, "cat"]) {
-				await assert.rejects(h.call("write_stdin", { terminal_id: address, chars: "x\r" }), /unknown_terminal/);
-				await assert.rejects(h.call("kill_session", { terminal_id: address }), /unknown_terminal/);
+				await assert.rejects(h.call("write_stdin", { job_id: address, chars: "x\r" }), /unknown_terminal/);
+				await assert.rejects(h.call("kill_session", { job_id: address }), /unknown_terminal/);
 			}
 		}
 		assert.equal((await h.call("list_sessions", {})).details.sessions.length, 3);
@@ -91,44 +92,29 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		assert.equal(terminalRows(h)[0]?.label, "sleep 0.6; exit 4");
 		assert.ok(await waitFor(() => h.notices().length > 0));
 		assert.deepEqual(
-			h.notices().map((notice) => [notice.terminal_id, notice.title, notice.body.kind]),
+			h.notices().map((notice) => [notice.job_id, notice.title, notice.body.kind]),
 			[[id, "sleep 0.6; exit 4", "abnormal_return"]],
 		);
 	});
 
-	it("without a command opens omp's session shell, which keeps variables and directory between commands", {
-		timeout: 30_000,
-	}, async (t) => {
-		const h = await started(t, { host: realShellHost() });
-		const id = await openId(h, { yield_time_ms: 1500 });
-		const [listed] = (await h.call("list_sessions", {})).details.sessions;
-		assert.equal(listed?.title, "interactive shell");
-		assert.equal(terminalRows(h)[0]?.label, "interactive shell");
-		await h.call("write_stdin", { terminal_id: id, chars: "marker=kept\r" });
-		await h.call("write_stdin", { terminal_id: id, chars: "cd /usr\r" });
-		await h.call("write_stdin", { terminal_id: id, chars: 'echo "[$marker:$PWD]"\r' });
-		await screenOf(h, id, /\[kept:\/usr\]/);
-		await assert.rejects(h.call("bash", { pty: false }), /`command` is required/);
-	});
-
 	it("closes at its main process's exit and takes its background processes along", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
-		const id = await openId(h, { yield_time_ms: 800 });
+		const id = await openId(h, { command: SHELL, yield_time_ms: 800 });
 		const [listed] = (await h.call("list_sessions", {})).details.sessions;
 		const shell = listed?.pid;
 		assert.ok(shell !== undefined);
 		await h.call("write_stdin", {
-			terminal_id: id,
+			job_id: id,
 			chars: "(trap '' HUP TERM; echo bg=$BASHPID.; while :; do sleep 1; done) & echo ready.\r",
 		});
 		const screen = await screenOf(h, id, /bg=\d+\./);
 		const pid = Number(/bg=(\d+)\./.exec(screen)?.[1]);
 		assert.ok(await waitFor(() => alive(pid) && sessionGroups(shell).has(pid), 2000), "the job runs in a process group of its own");
-		const { details } = await h.call("write_stdin", { terminal_id: id, chars: "exit 0\r", yield_time_ms: 5000 });
-		assert.deepEqual([details.terminal_id, details.running, details.exit_code], [id, false, 0]);
+		const { details } = await h.call("write_stdin", { job_id: id, chars: "exit 0\r", yield_time_ms: 5000 });
+		assert.deepEqual([details.job_id, details.running, details.exit_code], [id, false, 0]);
 		assert.ok(await waitFor(() => !alive(pid), 3000), "the job ignores SIGHUP and SIGTERM and ends with the terminal");
 		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
-		await assert.rejects(h.call("write_stdin", { terminal_id: id, chars: "x" }), /terminal_closed/);
+		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x" }), /terminal_closed/);
 		await Bun.sleep(350);
 		const removedKinds = ["unread", "reclaim_due", "reclaimed"];
 		assert.deepEqual(
@@ -148,11 +134,11 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 			pty: true,
 			yield_time_ms: 300,
 		});
-		const id = details.terminal_id;
+		const id = details.job_id;
 		assert.ok(details.running && id !== undefined, details.output);
 		assert.ok(await waitFor(() => h.notices().some((notice) => notice.body.kind === "input_wait"), 9000));
 		const [notice] = h.notices();
-		assert.equal(notice?.terminal_id, id);
+		assert.equal(notice?.job_id, id);
 		assert.equal(notice?.title, "sleep 0.5; printf 'Password: '; read x");
 		assert.equal(notice?.body.kind, "input_wait");
 		if (notice?.body.kind === "input_wait") {
@@ -162,10 +148,10 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		}
 		assert.equal(h.activated.store().get(id)?.hasExited, false);
 		assert.deepEqual(
-			(await h.call("list_sessions", {})).details.sessions.map((session) => session.terminal_id),
+			(await h.call("list_sessions", {})).details.sessions.map((session) => session.job_id),
 			[id],
 		);
-		const answered = await h.call("write_stdin", { terminal_id: id, chars: "secret\r", yield_time_ms: 1000 });
+		const answered = await h.call("write_stdin", { job_id: id, chars: "secret\r", yield_time_ms: 1000 });
 		assert.equal(answered.details.running, false);
 		assert.equal(answered.details.exit_code, 0);
 	});
@@ -179,7 +165,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 			timeout: 1,
 			yield_time_ms: 300,
 		});
-		const id = details.terminal_id;
+		const id = details.job_id;
 		assert.ok(details.running && id !== undefined, details.output);
 		const [listed] = (await h.call("list_sessions", {})).details.sessions;
 		const main = listed?.pid;
@@ -192,7 +178,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 			h
 				.notices()
 				.map((notice) => [
-					notice.terminal_id,
+					notice.job_id,
 					notice.title,
 					notice.body.kind,
 					notice.body.kind === "abnormal_return" ? notice.body.reason : undefined,
@@ -201,14 +187,14 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		);
 		assert.ok(await waitFor(() => !alive(main) && !alive(bg), 3000));
 		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
-		await assert.rejects(h.call("write_stdin", { terminal_id: id, chars: "x" }), /terminal_closed/);
+		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x" }), /terminal_closed/);
 	});
 
 	it("answers a write_stdin while the terminal is closing with the final result", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
 		const command = "set -m; (trap '' HUP TERM; echo job=$BASHPID.; while :; do sleep 1; done) & echo main=$$.; sleep 0.5; exit 7";
 		const { details } = await h.call("bash", { command, pty: true, yield_time_ms: 250 });
-		const id = details.terminal_id;
+		const id = details.job_id;
 		assert.ok(details.running && id !== undefined, details.output);
 		const screen = await screenOf(h, id, /job=\d+\./);
 		const job = Number(/job=(\d+)\./.exec(screen)?.[1]);
@@ -218,9 +204,9 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		assert.ok(await waitFor(() => !alive(main), 3000), "the main process has exited");
 		assert.ok(alive(job), "the leftover holds the closing terminal");
 		assert.ok(h.activated.store().get(id) !== undefined, "the terminal is still open while closing");
-		const written = await h.call("write_stdin", { terminal_id: id, chars: "x\r", yield_time_ms: 3000 });
+		const written = await h.call("write_stdin", { job_id: id, chars: "x\r", yield_time_ms: 3000 });
 		assert.ok(await waitFor(() => !alive(job), 2000));
-		assert.deepEqual([written.details.terminal_id, written.details.running, written.details.exit_code], [id, false, 7]);
+		assert.deepEqual([written.details.job_id, written.details.running, written.details.exit_code], [id, false, 7]);
 		assert.equal(written.details.status, "exited");
 		assert.doesNotMatch(written.details.failure_message ?? "", /PTY write failed/);
 	});
@@ -228,7 +214,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 	it("answers a write_stdin after the terminal closed with terminal_closed", { timeout: 15_000 }, async (t) => {
 		const h = await started(t);
 		const { details } = await h.call("bash", { command: "sleep 0.2; exit 3", pty: true, yield_time_ms: 400 });
-		const id = details.terminal_id;
+		const id = details.job_id;
 		assert.ok(id !== undefined && !details.running, details.output);
 		assert.equal(details.exit_code, 3);
 		assert.ok(await waitFor(() => h.activated.store().get(id) === undefined));
@@ -241,16 +227,16 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 				}
 			}, 3000),
 		);
-		await assert.rejects(h.call("write_stdin", { terminal_id: id, chars: "x\r" }), new RegExp(`terminal_closed: .*term://${id}`));
+		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x\r" }), new RegExp(`terminal_closed: .*term://${id}`));
 	});
 
 	it("still reports an exit wake and a monitor's end after it closed", { timeout: 15_000 }, async (t) => {
 		const h = await started(t);
 		const { details } = await h.call("bash", { command: "read x; echo bye", pty: true, on_exit: "wake", yield_time_ms: 300 });
-		const id = details.terminal_id;
+		const id = details.job_id;
 		assert.ok(id !== undefined);
 		const watched = await openId(h, { command: "read x; echo watched" });
-		const monitor = await h.call("monitor", { terminal_id: watched });
+		const monitor = await h.call("monitor", { job_id: watched });
 		assert.equal(monitor.details.status, "started");
 		h.activated.store().get(id)?.write(new TextEncoder().encode("\r"));
 		h.activated.store().get(watched)?.write(new TextEncoder().encode("\r"));
@@ -258,7 +244,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(
 			h
 				.notices()
-				.map((notice) => `${notice.terminal_id} ${notice.body.kind}`)
+				.map((notice) => `${notice.job_id} ${notice.body.kind}`)
 				.sort(),
 			[`${id} exit_wake`, `${watched} monitor_end`].sort(),
 		);
@@ -267,14 +253,14 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 
 	it("reports a monitor condition match while the terminal stays listed", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
-		const id = await openId(h, { yield_time_ms: 800 });
-		const monitor = await h.call("monitor", { terminal_id: id, condition: "READY_OK" });
+		const id = await openId(h, { command: SHELL, yield_time_ms: 800 });
+		const monitor = await h.call("monitor", { job_id: id, condition: "READY_OK" });
 		assert.equal(monitor.details.status, "started");
-		await h.call("write_stdin", { terminal_id: id, chars: "printf 'READY_%s\\n' OK\r" });
+		await h.call("write_stdin", { job_id: id, chars: "printf 'READY_%s\\n' OK\r" });
 		assert.ok(await waitFor(() => h.notices().some((notice) => notice.body.kind === "monitor_match"), 3000));
 		const notice = h.notices().find((entry) => entry.body.kind === "monitor_match");
 		assert.ok(notice !== undefined);
-		assert.equal(notice.terminal_id, id);
+		assert.equal(notice.job_id, id);
 		if (notice.body.kind === "monitor_match") {
 			assert.equal(notice.body.monitor.watch.kind, "regex");
 			assert.equal(notice.body.monitor.watch.condition, "READY_OK");
@@ -282,7 +268,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		}
 		assert.equal(h.activated.store().get(id)?.hasExited, false);
 		assert.deepEqual(
-			(await h.call("list_sessions", {})).details.sessions.map((session) => session.terminal_id),
+			(await h.call("list_sessions", {})).details.sessions.map((session) => session.job_id),
 			[id],
 		);
 	});
@@ -303,8 +289,8 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 	it("ends a terminal on kill_session without an abnormal-return notice", { timeout: 15_000 }, async (t) => {
 		const h = await started(t);
 		const id = await openId(h, { command: "sleep 600" });
-		const { details } = await h.call("kill_session", { terminal_id: id });
-		assert.deepEqual([details.terminal_id, details.killed, details.status], [id, true, "killed"]);
+		const { details } = await h.call("kill_session", { job_id: id });
+		assert.deepEqual([details.job_id, details.killed, details.status], [id, true, "killed"]);
 		assert.equal(h.activated.store().size, 0);
 		await Bun.sleep(400);
 		assert.deepEqual(h.notices(), []);
@@ -324,7 +310,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 			pty: true,
 			yield_time_ms: 5000,
 		});
-		assert.ok(details.terminal_id !== undefined, details.output);
+		assert.ok(details.job_id !== undefined, details.output);
 		assert.deepEqual([details.running, details.exit_code], [false, 0], details.output);
 		assert.match(details.output, /LOCAL_NOTE/);
 	});

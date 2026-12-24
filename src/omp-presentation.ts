@@ -163,7 +163,7 @@ export function parseResultView(result: ToolRenderResult, isPartial: boolean): R
 	switch (details.operation) {
 		case "bash":
 		case "write_stdin": {
-			const terminalId = optionalString(details.terminal_id);
+			const terminalId = optionalString(details.job_id);
 			if (details.status === "running" && terminalId !== undefined) {
 				return { kind: "open", output, terminalId, wallTimeMs, marker };
 			}
@@ -267,8 +267,8 @@ function stringifyChars(chars: string): string {
 	return safe.length > 40 ? `${safe.slice(0, 37)}…` : safe;
 }
 
-export function writeStdinShellArgs(args: StreamedArgs<"terminal_id" | "chars" | "chars_b64">): ShellArgs {
-	const target = optionalString(args?.terminal_id) ?? "?";
+export function writeStdinShellArgs(args: StreamedArgs<"job_id" | "chars" | "chars_b64">): ShellArgs {
+	const target = optionalString(args?.job_id) ?? "?";
 	if (typeof args?.chars === "string" && args.chars.length > 0) {
 		return { command: tr(`# stdin → ${target}: "${stringifyChars(args.chars)}"`, `# 输入 → ${target}：“${stringifyChars(args.chars)}”`) };
 	}
@@ -279,8 +279,8 @@ export function writeStdinShellArgs(args: StreamedArgs<"terminal_id" | "chars" |
 	return { command: tr(`# stdin → ${target}: (input required)`, `# 输入 → ${target}：（需要输入）`) };
 }
 
-export function killShellArgs(args: StreamedArgs<"terminal_id" | "signal">): ShellArgs {
-	const target = optionalString(args?.terminal_id) ?? "?";
+export function killShellArgs(args: StreamedArgs<"job_id" | "signal">): ShellArgs {
+	const target = optionalString(args?.job_id) ?? "?";
 	const signal = optionalString(args?.signal) ?? "SIGTERM";
 	return { command: tr(`# kill ${target} (${signal})`, `# 结束 ${target}（${signal}）`) };
 }

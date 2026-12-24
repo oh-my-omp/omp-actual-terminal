@@ -18,13 +18,13 @@ it("switching to another conversation and session_branch end the terminals, whil
 		await sessionManager.newSession();
 		const h = await createHarness({ cwd, sessionManager });
 		const list = async () => (await h.call("list_sessions", {})).details.sessions;
-		const ids = async () => (await list()).map((session) => session.terminal_id);
+		const ids = async () => (await list()).map((session) => session.job_id);
 		const openLive = async (title: string) => {
 			const { details } = await h.call("bash", { pty: true, title, command: "sleep 15", yield_time_ms: 250, on_exit: "wake" });
 			assert.equal(details.running, true);
-			const id = details.terminal_id;
+			const id = details.job_id;
 			assert.ok(id !== undefined, JSON.stringify(details));
-			const pid = (await list()).find((session) => session.terminal_id === id)?.pid;
+			const pid = (await list()).find((session) => session.job_id === id)?.pid;
 			assert.ok(typeof pid === "number");
 			return { id, pid };
 		};
@@ -84,7 +84,7 @@ it("switching to another conversation and session_branch end the terminals, whil
 			await h.emit({ type: "session_switch", reason: "resume", previousSessionFile: firstFile }, ctxFirst);
 			assert.deepEqual(await ids(), [kept.id]);
 			alive(kept.pid);
-			await h.call("kill_session", { terminal_id: kept.id });
+			await h.call("kill_session", { job_id: kept.id });
 			assert.deepEqual(await ids(), []);
 		} finally {
 			await h.shutdown();

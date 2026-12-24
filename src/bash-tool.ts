@@ -13,15 +13,11 @@ export const MIN_PTY_ROWS = 5;
 export const MAX_PTY_ROWS = 300;
 
 const PTY_ONLY = "Only with `pty: true`";
-const INTERACTIVE_SHELL = "interactive shell";
 
 const baseFields = {
-	command: Type.Optional(
-		Type.String({
-			description:
-				"Shell command. Without `pty: true` it is required and runs in omp's embedded shell; with `pty: true` it runs in the terminal's shell, and leaving it out opens an interactive shell that takes several commands in turn and keeps variables and directory between them; URL paths such as `local://` do not open in that shell.",
-		}),
-	),
+	command: Type.String({
+		description: "Shell command. Without `pty: true` it runs in omp's embedded shell; with `pty: true`, in the terminal's shell.",
+	}),
 	timeout: Type.Optional(
 		Type.Number({
 			description:
@@ -30,19 +26,19 @@ const baseFields = {
 	),
 	cwd: Type.Optional(
 		Type.String({
-			description: `${PTY_ONLY}: the terminal's working directory: a host path, relative to the session cwd, or, with \`command\` in the session's shell, a URL directory such as \`local://\`. Defaults to the session cwd. Without \`pty: true\`, start the command with \`cd <path> && …\` instead.`,
+			description: `${PTY_ONLY}: the terminal's working directory: a host path, relative to the session cwd, or a URL directory such as \`local://\`. Defaults to the session cwd. Without \`pty: true\`, start the command with \`cd <path> && …\` instead.`,
 		}),
 	),
 	pty: Type.Optional(
 		Type.Boolean({
 			description:
-				"`true`: open a terminal of its own that outlives this call (`help://bash/terminal`). Omitted or `false`: a finite command.",
+				"`true`: run `command` in a terminal of its own that outlives this call (`help://bash/terminal`). Omitted or `false`: a finite command.",
 		}),
 	),
 	async: Type.Optional(
 		Type.Boolean({
 			description:
-				"Without `pty: true`: run as a background job whose result arrives as a follow-up (needs `async.enabled`). With `pty: true`: return the terminal's `terminal_id` at once, without waiting for output.",
+				"Without `pty: true`: run as a background job whose result arrives as a follow-up (needs `async.enabled`). With `pty: true`: return the terminal's `job_id` at once, without waiting for output.",
 		}),
 	),
 	notify: Type.Optional(
@@ -53,7 +49,7 @@ const baseFields = {
 	),
 	title: Type.Optional(
 		Type.String({
-			description: `${PTY_ONLY}: optional label shown with the terminal in list_sessions, omp's jobs page, the Console and notices; one line, at most ${MAX_TITLE_CHARS} characters kept. Without it the command is the label. It does not address the terminal; \`terminal_id\` does.`,
+			description: `${PTY_ONLY}: optional label shown with the terminal in list_sessions, omp's jobs page, the Console and notices; one line, at most ${MAX_TITLE_CHARS} characters kept. Without it the command is the label. It does not address the terminal; \`job_id\` does.`,
 		}),
 	),
 	shell: Type.Optional(
@@ -136,8 +132,7 @@ function stripPassiveTerminalFields(params: BashParams): BashParams {
 export type Deadline = { readonly kind: "none" } | { readonly kind: "after"; readonly seconds: number };
 
 export interface TerminalRequest {
-	readonly command: string | undefined;
-	readonly displayCommand: string;
+	readonly command: string;
 	readonly cwd: string | undefined;
 	readonly label: string;
 	readonly shell: string | undefined;
@@ -153,7 +148,7 @@ export interface TerminalRequest {
 }
 
 export type BashCall =
-	| { readonly kind: "native"; readonly params: BashParams & { readonly command: string } }
+	| { readonly kind: "native"; readonly params: BashParams }
 	| { readonly kind: "terminal"; readonly request: TerminalRequest };
 
 /** Splits a validated `bash` call into omp's own bash and the plugin's terminal; throws for a call neither accepts. */
@@ -180,18 +175,12 @@ export function parseBashCall(input: unknown): BashCall {
 					: `bash: ${fields} only ${applies} to a terminal (\`pty: true\` without \`name\`); a named service takes none of these fields.${cdHint}`,
 			);
 		}
-		const { command } = params;
-		if (command === undefined) {
-			throw new Error("bash: `command` is required without `pty: true`; only a terminal opens an interactive shell when it is left out.");
-		}
-		return { kind: "native", params: { ...(explicitNonPty ? stripPassiveTerminalFields(params) : params), command } };
+		return { kind: "native", params: explicitNonPty ? stripPassiveTerminalFields(params) : params };
 	}
 	if (params.ready !== undefined) {
 		throw new Error("bash: `ready` only applies to a named service; add `name` to start a service, or drop `ready` to open a terminal.");
 	}
-	const command = params.command?.trim() ? params.command : undefined;
-	const displayCommand = command ?? INTERACTIVE_SHELL;
-	const notify = params.notify;
+	const { command, notify } = params;
 	if (notify !== undefined) {
 		try {
 			new RegExp(notify);
@@ -204,9 +193,8 @@ export function parseBashCall(input: unknown): BashCall {
 		kind: "terminal",
 		request: {
 			command,
-			displayCommand,
 			cwd: params.cwd,
-			label: parseTerminalTitle(params.title) ?? parseTerminalTitle(displayCommand) ?? INTERACTIVE_SHELL,
+			label: parseTerminalTitle(params.title) ?? parseTerminalTitle(command) ?? command,
 			shell: params.shell,
 			cols: params.cols,
 			rows: params.rows,

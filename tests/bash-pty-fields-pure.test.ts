@@ -8,10 +8,10 @@ it("keeps the monitor tool's error result: status, code and the code-prefixed me
 	const h = await createHarness();
 	await h.start();
 	try {
-		const r = await h.call("monitor", { terminal_id: UNKNOWN_TERMINAL, condition: "x" });
+		const r = await h.call("monitor", { job_id: UNKNOWN_TERMINAL, condition: "x" });
 		assert.equal(r.isError, true);
 		assert.deepEqual(r.details, {
-			terminal_id: UNKNOWN_TERMINAL,
+			job_id: UNKNOWN_TERMINAL,
 			status: "error",
 			code: "unknown_terminal",
 			message: `unknown_terminal: This conversation has no terminal ${UNKNOWN_TERMINAL}; read term:// lists its terminals.`,

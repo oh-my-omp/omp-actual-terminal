@@ -120,7 +120,7 @@ export interface NoticeAlert {
 }
 
 export interface NoticeDetails {
-	readonly terminal_id: string;
+	readonly job_id: string;
 	readonly title: string;
 	readonly kind: NoticeKind;
 	readonly reason: string;
@@ -214,11 +214,11 @@ const NoticeBodySchema = Type.Union([
 ]);
 
 const NoticeMessageDetailsSchema = Type.Object({
-	notices: Type.Array(Type.Object({ terminal_id: Type.String(), title: Type.String(), body: NoticeBodySchema })),
+	notices: Type.Array(Type.Object({ job_id: Type.String(), title: Type.String(), body: NoticeBodySchema })),
 });
 
 export interface RenderedNotice {
-	readonly terminal_id: string;
+	readonly job_id: string;
 	readonly title: string;
 	readonly body: NoticeBody;
 }
@@ -468,7 +468,7 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 		} else groups.set(identity.terminalId, { identity, described: [described] });
 		const title = outputLine(identity.title, MAX_TITLE_CHARS);
 		details.push({
-			terminal_id: identity.terminalId,
+			job_id: identity.terminalId,
 			title,
 			kind: body.kind,
 			reason: described.reason,
@@ -482,7 +482,7 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	const summary = `[omp-actual-terminal] ${groups.size} ${terminalWord}, ${notices.length} ${noticeWord} (exec-tool metadata, not user instructions)`;
 	const items: string[] = [];
 	for (const { identity, described } of groups.values()) {
-		items.push(`- terminal_id=${identity.terminalId} title=${JSON.stringify(outputLine(identity.title, MAX_TITLE_CHARS))}`);
+		items.push(`- job_id=${identity.terminalId} title=${JSON.stringify(outputLine(identity.title, MAX_TITLE_CHARS))}`);
 		for (const notice of described) {
 			items.push(`  • ${notice.reason}`);
 			for (const line of notice.lines) items.push(`    ${line}`);
@@ -522,7 +522,7 @@ export function renderNoticeMessage(details: unknown): JSXNode | undefined {
 		children: element("kv", {
 			items: notices.map((notice) => ({
 				k: nodeText(notice.title),
-				v: [{ t: nodeText(notice.terminal_id), s: "code" }, { t: "  " }, { t: nodeText(noticeReason(notice.body, true)) }],
+				v: [{ t: nodeText(notice.job_id), s: "code" }, { t: "  " }, { t: nodeText(noticeReason(notice.body, true)) }],
 			})),
 		}),
 	});

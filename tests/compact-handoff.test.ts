@@ -193,7 +193,7 @@ describe("omp-actual-terminal compact handoff", () => {
 		expect(getSharedCompactCoordinator().getLastPrepared(h.sessionManager)?.inactiveStatefulPluginIds).toContain("omp-actual-terminal");
 		expectClaim(
 			empty,
-			/^harness-provided \[omp-actual-terminal\].*Zero live PTY terminals exist at compaction.*source="omp-actual-terminal\/sessions".*NEVER list historical prefix `terminal_id`s[^\n]*$/,
+			/^harness-provided \[omp-actual-terminal\].*Zero live PTY terminals exist at compaction.*source="omp-actual-terminal\/sessions".*NEVER list historical prefix `job_id`s[^\n]*$/,
 		);
 		await h.commit(100000);
 		expect(await h.start()).toEqual([]);
@@ -214,8 +214,8 @@ describe("omp-actual-terminal compact handoff", () => {
 			"0.message.content",
 			expect.stringContaining("[Authoritative PTY Terminal Table — omp-actual-terminal]"),
 		);
-		expect(results).toHaveProperty("0.message.content", expect.stringContaining("terminal_id=0f3c9a5d7b21 pid=4242 term://0f3c9a5d7b21"));
-		expect(results).toHaveProperty("0.message.content", expect.stringContaining("terminal_id=5e8d2b1c4a90 pid=4243 term://5e8d2b1c4a90"));
+		expect(results).toHaveProperty("0.message.content", expect.stringContaining("job_id=0f3c9a5d7b21 pid=4242 term://0f3c9a5d7b21"));
+		expect(results).toHaveProperty("0.message.content", expect.stringContaining("job_id=5e8d2b1c4a90 pid=4243 term://5e8d2b1c4a90"));
 		expect(results).toHaveProperty("0.message.content", expect.stringContaining("/tmp/omp-actual-terminal-1.log"));
 	});
 
@@ -260,7 +260,7 @@ describe("omp-actual-terminal compact handoff", () => {
 		await h.commit(450000);
 		const results = await h.start();
 		expect(results).toHaveLength(1);
-		expect(JSON.stringify(results)).toContain("terminal_id=0f3c9a5d7b21");
+		expect(JSON.stringify(results)).toContain("job_id=0f3c9a5d7b21");
 		expect(JSON.stringify(results)).not.toContain("5e8d2b1c4a90");
 	});
 });

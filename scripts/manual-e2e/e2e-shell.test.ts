@@ -38,10 +38,7 @@ describe("terminal shell choice", () => {
 			yield_time_ms: 20000,
 		});
 		assert.equal(r1.details.exit_code, 0, `powershell details=${JSON.stringify(r1.details)}`);
-		assert.ok(
-			r1.details.output.includes("ps-ok"),
-			`powershell output=${JSON.stringify(r1.details.output)} terminal_id=${r1.details.terminal_id}`,
-		);
+		assert.ok(r1.details.output.includes("ps-ok"), `powershell output=${JSON.stringify(r1.details.output)} job_id=${r1.details.job_id}`);
 	});
 
 	it("POSIX: an explicit shell names the resolved interpreter", { skip: IS_WINDOWS }, async () => {
@@ -128,7 +125,7 @@ describe("terminal shell choice", () => {
 				},
 			},
 		);
-		const sid = initial.details.terminal_id;
+		const sid = initial.details.job_id;
 
 		assert.ok(typeof sid === "string");
 		assert.match(initial.details.output, /interpreter:\/bin\/sh/);
@@ -149,25 +146,25 @@ describe("terminal shell choice", () => {
 		const writeUpdates: Array<string | undefined> = [];
 		const written = await h.call(
 			"write_stdin",
-			{ terminal_id: sid, chars: "still-original\n", yield_time_ms: 1000 },
+			{ job_id: sid, chars: "still-original\n", yield_time_ms: 1000 },
 			{
 				onUpdate: (partial) => {
 					writeUpdates.push(partial.details?.shell);
 				},
 			},
 		);
-		assert.equal(written.details.terminal_id, sid);
+		assert.equal(written.details.job_id, sid);
 		assert.match(written.details.output, /reply:still-original/);
 		assertReportedShell(written, "/bin/sh");
 		assert.ok(writeUpdates.length > 0, "expected a streaming update while the old PTY remains live");
 		assert.ok(writeUpdates.every((shell) => shell === "/bin/sh"));
 
 		const listed = await h.call("list_sessions", {});
-		assert.equal(listed.details.sessions.find((entry) => entry.terminal_id === sid)?.shell, "/bin/sh");
+		assert.equal(listed.details.sessions.find((entry) => entry.job_id === sid)?.shell, "/bin/sh");
 		assert.ok(textOf(listed).includes("shell: /bin/sh"));
 
-		const killed = await h.call("kill_session", { terminal_id: sid });
-		assert.equal(killed.details.terminal_id, sid);
+		const killed = await h.call("kill_session", { job_id: sid });
+		assert.equal(killed.details.job_id, sid);
 		assert.equal(killed.details.killed, true, JSON.stringify(killed.details));
 		assertReportedShell({ ...killed, details: killed.details }, "/bin/sh");
 	});

@@ -83,7 +83,7 @@ function toolResults(context: ModelContext, toolName: string): ToolResultMessage
 	return context.messages.filter((message): message is ToolResultMessage => message.role === "toolResult" && message.toolName === toolName);
 }
 
-function bashField(context: ModelContext, field: "terminal_id" | "cwd"): string | undefined {
+function bashField(context: ModelContext, field: "job_id" | "cwd"): string | undefined {
 	const results = toolResults(context, "bash");
 	const last = results[results.length - 1];
 	if (last === undefined) return undefined;
@@ -217,7 +217,7 @@ async function startOnHost(
 }
 
 function assertTerminalRunning(state: ScriptState): void {
-	assert.ok(state.terminalId !== undefined, "bash returned a terminal_id");
+	assert.ok(state.terminalId !== undefined, "bash returned a job_id");
 	assert.ok(state.pids.length > 0, "the terminal's job lists a live process");
 	assert.ok(state.pids.every(alive), `terminal processes alive: ${state.pids.join(", ")}`);
 }
@@ -236,7 +236,7 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 					content: [{ type: "toolCall", name: "bash", arguments: { command: "sleep 600", pty: true, yield_time_ms: 300 } }],
 				};
 			}
-			state.terminalId = bashField(context, "terminal_id");
+			state.terminalId = bashField(context, "job_id");
 			state.pids = livePids(state.jobs);
 			return YIELD_DONE;
 		});
@@ -259,7 +259,7 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 						content: [{ type: "toolCall", name: "bash", arguments: { command: "sleep 600", pty: true, yield_time_ms: 300 } }],
 					};
 				}
-				state.terminalId = bashField(context, "terminal_id");
+				state.terminalId = bashField(context, "job_id");
 				state.terminalCwd = bashField(context, "cwd");
 				state.pids = livePids(state.jobs);
 				return YIELD_DONE;
@@ -296,7 +296,7 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 				};
 			}
 			if (state.calls === 2) {
-				state.terminalId = bashField(context, "terminal_id");
+				state.terminalId = bashField(context, "job_id");
 				state.pids = livePids(state.jobs);
 				return { content: ["stopped without yielding"] };
 			}
@@ -307,7 +307,7 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 						{
 							type: "toolCall",
 							name: "write_stdin",
-							arguments: { terminal_id: state.terminalId, chars: "still here\r", yield_time_ms: 500 },
+							arguments: { job_id: state.terminalId, chars: "still here\r", yield_time_ms: 500 },
 						},
 					],
 				};
@@ -339,11 +339,11 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 					};
 				}
 				if (state.calls === 2) {
-					firstTerminalId = bashField(context, "terminal_id");
+					firstTerminalId = bashField(context, "job_id");
 					firstPids = livePids(state.jobs);
 					return YIELD_DONE;
 				}
-				followUpTerminalId = bashField(context, "terminal_id");
+				followUpTerminalId = bashField(context, "job_id");
 				followUpPids = livePids(state.jobs);
 				return YIELD_DONE;
 			},
@@ -376,7 +376,7 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 					content: [{ type: "toolCall", name: "bash", arguments: { command: "sleep 600", pty: true, yield_time_ms: 300 } }],
 				};
 			}
-			state.terminalId = bashField(context, "terminal_id");
+			state.terminalId = bashField(context, "job_id");
 			state.pids = livePids(state.jobs);
 			return { content: [], stopReason: "error", errorMessage: "scripted model failure" };
 		});
@@ -395,7 +395,7 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 					content: [{ type: "toolCall", name: "bash", arguments: { command: "sleep 600", pty: true, yield_time_ms: 300 } }],
 				};
 			}
-			state.terminalId = bashField(context, "terminal_id");
+			state.terminalId = bashField(context, "job_id");
 			state.pids = livePids(state.jobs);
 			state.ready.resolve();
 			return { content: ["waiting"], delayMs: 60_000 };

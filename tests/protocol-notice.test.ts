@@ -86,7 +86,7 @@ describe("protocol notice rendering", () => {
 describe("protocol notice message", () => {
 	it("tells the agent what the program reported and how to answer", () => {
 		const message = withLanguage("en", () => buildNoticeMessage([notice(programStatus("blocked"))]));
-		assert.match(message.content, /terminal_id=0f3c9a5d7b21 title="claude session"/);
+		assert.match(message.content, /job_id=0f3c9a5d7b21 title="claude session"/);
 		assert.match(message.content, /claude reports blocked \(permission\)/);
 		assert.match(message.content, /status_id: s1/);
 		assert.match(message.content, /title: Run/);
@@ -164,9 +164,7 @@ describe("protocol notice merging", () => {
 		timers[1]!();
 		assert.deepEqual([await done, await doneAgain, await otherTerminal], ["delivered", "dropped", "delivered"] satisfies NoticeOutcome[]);
 		assert.deepEqual(
-			sent.map((message) =>
-				message.details.notices.map((n) => [n.terminal_id, n.body.kind === "program_status" ? n.body.state : undefined]),
-			),
+			sent.map((message) => message.details.notices.map((n) => [n.job_id, n.body.kind === "program_status" ? n.body.state : undefined])),
 			[
 				[["0f3c9a5d7b21", "blocked"]],
 				[

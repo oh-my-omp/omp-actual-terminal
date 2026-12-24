@@ -123,9 +123,9 @@ async function openTerminal(
 ): Promise<{ readonly id: string; readonly pid: number; readonly output: string }> {
 	const { details } = await harness.call("bash", { command, pty: true, yield_time_ms: 300 });
 	assert.equal(details.running, true, details.output);
-	const id = details.terminal_id;
+	const id = details.job_id;
 	assert.ok(id !== undefined);
-	const listed = (await harness.call("list_sessions", {})).details.sessions.find((entry) => entry.terminal_id === id);
+	const listed = (await harness.call("list_sessions", {})).details.sessions.find((entry) => entry.job_id === id);
 	assert.ok(listed?.pid !== undefined);
 	return { id, pid: listed.pid, output: details.output };
 }
@@ -162,8 +162,8 @@ describe("a person's Console paths", { skip: IS_WINDOWS }, () => {
 		const kid = await started(t, { omp, agent: subagent("Kid") });
 		const { id, pid } = await openTerminal(kid, `read -r line; printf 'heard:%s\\n' "$line"; cat`);
 		const owned = /not_terminal_owner: .*agent Kid/;
-		await assert.rejects(main.call("write_stdin", { terminal_id: id, chars: "tool\r" }), owned);
-		await assert.rejects(main.call("kill_session", { terminal_id: id }), owned);
+		await assert.rejects(main.call("write_stdin", { job_id: id, chars: "tool\r" }), owned);
+		await assert.rejects(main.call("kill_session", { job_id: id }), owned);
 
 		const mainView = mountConsole(main);
 		const kidView = mountConsole(kid);

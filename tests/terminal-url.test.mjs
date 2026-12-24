@@ -50,7 +50,7 @@ describe("term:// registration", () => {
 		const handler = router.getHandler("term");
 		expect(handler).toBeDefined();
 		const probe = newTerminalId();
-		expect(handler.promptReference?.()).toContain("write term://<terminal_id>/kill");
+		expect(handler.promptReference?.()).toContain("write term://<job_id>/kill");
 		expect(handler.spec.write?.via).toBe("handler");
 		expect(handler.spec.write?.payload).toBe("verbatim");
 		expect(handler.spec.write?.scope).toBe("workspace");

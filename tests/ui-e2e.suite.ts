@@ -39,10 +39,10 @@ function resultsSince(messages: readonly WireMessage[], prompt: string): readonl
 
 function firstTerminalId(messages: readonly WireMessage[]): string {
 	for (const message of messages) {
-		const id = message.role === "tool" ? /^terminal_id: (\S+)$/m.exec(message.text)?.[1] : undefined;
+		const id = message.role === "tool" ? /^job_id: (\S+)$/m.exec(message.text)?.[1] : undefined;
 		if (id !== undefined) return id;
 	}
-	throw new Error("ui-e2e: no tool result reported a terminal_id");
+	throw new Error("ui-e2e: no tool result reported a job_id");
 }
 
 function toolCall(name: string, args: Readonly<Record<string, unknown>>): UiE2eTurn {
@@ -92,9 +92,9 @@ function reply(request: UiE2eRequest): UiE2eTurn {
 		const terminalId = firstTerminalId(messages);
 		switch (drive.length) {
 			case 0:
-				return toolCall("write_stdin", { terminal_id: terminalId, chars: "ping\n", yield_time_ms: 1000 });
+				return toolCall("write_stdin", { job_id: terminalId, chars: "ping\n", yield_time_ms: 1000 });
 			case 1:
-				return toolCall("kill_session", { terminal_id: terminalId });
+				return toolCall("kill_session", { job_id: terminalId });
 			case 2:
 				return toolCall("bash", { command: NATIVE_COMMAND });
 			case 3:

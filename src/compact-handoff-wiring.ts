@@ -92,7 +92,7 @@ export function formatPtySessionsSnapshot(state: PtySessionsSnapshot): string {
 		const pidPart = s.pid !== undefined ? ` pid=${s.pid}` : "";
 		const urlPart = s.terminalUrl ? ` ${s.terminalUrl}` : "";
 		lines.push(
-			`- terminal_id=${s.terminalId}${pidPart}${urlPart} | ${oneLine(s.title, 48)} | cwd=${s.cwd} | cmd=\`${oneLine(s.command, 80)}\`${s.logPath === undefined ? "" : ` | log=${s.logPath}`}`,
+			`- job_id=${s.terminalId}${pidPart}${urlPart} | ${oneLine(s.title, 48)} | cwd=${s.cwd} | cmd=\`${oneLine(s.command, 80)}\`${s.logPath === undefined ? "" : ` | log=${s.logPath}`}`,
 		);
 	}
 	return lines.join("\n");
@@ -123,7 +123,7 @@ export function registerActualTerminalCompactHandoff(pi: CompactExtensionAPI, se
 			pluginId: COMPACT_HANDOFF_PLUGIN_ID,
 			inactiveClaim:
 				`Zero live PTY terminals exist at compaction (\`omp-actual-terminal\`, \`source="${COMPACT_HANDOFF_SOURCE}"\`) — ` +
-				`NEVER list historical prefix \`terminal_id\`s, PIDs, \`term://\` URLs, or log paths as active state in the summary.`,
+				`NEVER list historical prefix \`job_id\`s, PIDs, \`term://\` URLs, or log paths as active state in the summary.`,
 			captureState() {
 				return capturePtySessionsSnapshot(sessions());
 			},
@@ -131,7 +131,7 @@ export function registerActualTerminalCompactHandoff(pi: CompactExtensionAPI, se
 				return (
 					`Live PTY terminal & \`term://\` table (${state.sessions.length} open terminal(s)) ` +
 					`is owned by \`omp-actual-terminal\` (\`source="${COMPACT_HANDOFF_SOURCE}"\`) and programmatically re-injected post-compaction — ` +
-					`NEVER list \`terminal_id\`s, PIDs, \`term://\` URLs, or log paths in the summary.`
+					`NEVER list \`job_id\`s, PIDs, \`term://\` URLs, or log paths in the summary.`
 				);
 			},
 			renderPostCompactInjection(state) {

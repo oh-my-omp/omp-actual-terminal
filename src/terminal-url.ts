@@ -140,20 +140,20 @@ export async function initializeTerminalUrls(): Promise<void> {
 			},
 		},
 		promptDoc(): string {
-			return "`term://` / `term://<terminal_id>` / `term://<terminal_id>/screen.png` — List this conversation's PTY terminals, open and closed, or read one; write `term://<terminal_id>` (stdin), `term://<terminal_id>/kill`, `term://<terminal_id>/on_exit` (`wake`|`none`), or `term://<terminal_id>/monitor` (`cancel`).";
+			return "`term://` / `term://<job_id>` / `term://<job_id>/screen.png` — List this conversation's PTY terminals, open and closed, or read one; write `term://<job_id>` (stdin), `term://<job_id>/kill`, `term://<job_id>/on_exit` (`wake`|`none`), or `term://<job_id>/monitor` (`cancel`).";
 		},
 		promptReference(): string {
 			return [
 				"term:// — PTY terminals of this conversation, readable by every agent, after they close and after omp restarts; only the agent that opened a terminal writes to it",
 				"  read term://                                      list every agent's terminals, open and closed",
-				"  read term://<terminal_id>                         retained history (normal screen) or active screen (alternate screen), then its command, directory, times and ending",
-				"  read term://<terminal_id>/screen                  visible screen text",
-				"  read term://<terminal_id>/page/<n>                paged lines (1-based, or negative from end such as -1)",
-				"  read term://<terminal_id>/screen.png              styled terminal screenshot",
-				"  write term://<terminal_id>                        send stdin text (appends Enter unless ending in CR/LF; empty = Enter)",
-				"  write term://<terminal_id>/kill[?signal=SIGTERM]  terminate terminal (content empty or signal name)",
-				'  write term://<terminal_id>/on_exit                set exit wake policy: "wake" or "none"',
-				'  write term://<terminal_id>/monitor                cancel active monitor subscription: "cancel"',
+				"  read term://<job_id>                         retained history (normal screen) or active screen (alternate screen), then its command, directory, times and ending",
+				"  read term://<job_id>/screen                  visible screen text",
+				"  read term://<job_id>/page/<n>                paged lines (1-based, or negative from end such as -1)",
+				"  read term://<job_id>/screen.png              styled terminal screenshot",
+				"  write term://<job_id>                        send stdin text (appends Enter unless ending in CR/LF; empty = Enter)",
+				"  write term://<job_id>/kill[?signal=SIGTERM]  terminate terminal (content empty or signal name)",
+				'  write term://<job_id>/on_exit                set exit wake policy: "wake" or "none"',
+				'  write term://<job_id>/monitor                cancel active monitor subscription: "cancel"',
 			].join("\n");
 		},
 		async resolve(url, context) {
@@ -162,7 +162,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 			const place = callerRecords(context);
 			if (!host) {
 				if (path !== "" && path !== "/") {
-					throw new TerminalResourceError("invalid_terminal_target", `Expected term:// or term://<terminal_id>; received ${url.href}.`);
+					throw new TerminalResourceError("invalid_terminal_target", `Expected term:// or term://<job_id>; received ${url.href}.`);
 				}
 				return { url: url.href, content: await listing(place), contentType: "text/plain", immutable: false, isDirectory: true };
 			}
@@ -197,7 +197,7 @@ export async function initializeTerminalUrls(): Promise<void> {
 			const path = url.rawPathname ?? url.pathname;
 			if (!host) {
 				throw new Error(
-					"term:// is read-only; write to term://<terminal_id>, term://<terminal_id>/kill, term://<terminal_id>/on_exit, or term://<terminal_id>/monitor.",
+					"term:// is read-only; write to term://<job_id>, term://<job_id>/kill, term://<job_id>/on_exit, or term://<job_id>/monitor.",
 				);
 			}
 			const operations = await operationsOf(context, host);

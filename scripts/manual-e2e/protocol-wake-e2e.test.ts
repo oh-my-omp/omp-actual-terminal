@@ -68,13 +68,13 @@ const waitMarker = (path: string) => `while [ ! -f "${path}" ]; do sleep 0.05; d
 
 async function start(h: Harness, script: string) {
 	const { details } = await h.call("bash", { pty: true, title: "Protocol notices", command: script, yield_time_ms: 250 });
-	assert.ok(typeof details.terminal_id === "string", JSON.stringify(details));
-	return { terminalId: details.terminal_id, terminalUrl: details.terminal_url };
+	assert.ok(typeof details.job_id === "string", JSON.stringify(details));
+	return { terminalId: details.job_id, terminalUrl: details.terminal_url };
 }
 
 async function listing(h: Harness, terminalId: string) {
 	const result = await h.call("list_sessions", {});
-	const session = result.details.sessions.find((s) => s.terminal_id === terminalId);
+	const session = result.details.sessions.find((s) => s.job_id === terminalId);
 	assert.ok(session, `missing session ${terminalId}`);
 	return { text: textOf(result), session };
 }
@@ -101,7 +101,7 @@ describe("OSC protocol notices wake the agent", () => {
 		const notice = notices[0];
 		assert.ok(notice);
 		assert.equal(notice.kind, "program_status");
-		assert.equal(notice.terminal_id, terminalId);
+		assert.equal(notice.job_id, terminalId);
 		assert.ok(typeof terminalUrl === "string");
 		assert.match(terminalUrl, /^term:\/\/./);
 		assert.equal(notice.terminal_url, terminalUrl);
@@ -297,7 +297,7 @@ describe("OSC protocol notices wake the agent", () => {
 			h,
 			["sleep 0.8", osc("7501;state=blocked:kind=permission:app=claude"), `touch "${printed}"`, "sleep 30"].join("; "),
 		);
-		const write = await h.call("write_stdin", { terminal_id: terminalId, chars: "x", yield_time_ms: 3000 }, { toolCallId: "write" });
+		const write = await h.call("write_stdin", { job_id: terminalId, chars: "x", yield_time_ms: 3000 }, { toolCallId: "write" });
 		const returnedAt = Date.now();
 		assert.ok(existsSync(printed), "the OSC must have been printed while write_stdin was collecting");
 		assert.ok(statSync(printed).mtimeMs <= returnedAt);
@@ -336,7 +336,7 @@ describe("OSC protocol notices wake the agent", () => {
 			{ toolCallId: "launch" },
 		);
 		const returnedAt = Date.now();
-		const terminalId = r.details.terminal_id;
+		const terminalId = r.details.job_id;
 		assert.ok(typeof terminalId === "string", JSON.stringify(r.details));
 		assert.ok(existsSync(printed), "the burst must have been printed while bash was collecting");
 		assert.ok(statSync(printed).mtimeMs <= returnedAt);
@@ -361,7 +361,7 @@ describe("OSC protocol notices wake the agent", () => {
 		timeout: 15_000,
 	}, async () => {
 		const { terminalId } = await start(h, ["read -r line", osc("7501;state=blocked:kind=question:app=claude"), "sleep 30"].join("; "));
-		const write = await h.call("write_stdin", { terminal_id: terminalId, chars: "y\r", yield_time_ms: 1000 }, { toolCallId: "write" });
+		const write = await h.call("write_stdin", { job_id: terminalId, chars: "y\r", yield_time_ms: 1000 }, { toolCallId: "write" });
 		await h.emit({
 			type: "tool_execution_end",
 			toolName: "write_stdin",
@@ -384,7 +384,7 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.ok(await waitFor(() => noticesOfKind(h, "terminal_notification").length === 5), "expected the burst of 5");
 		await Bun.sleep(500);
 		assert.equal(noticesOf(h).length, 5);
-		const write = await h.call("write_stdin", { terminal_id: terminalId, chars: "go\r", yield_time_ms: 3000 }, { toolCallId: "write" });
+		const write = await h.call("write_stdin", { job_id: terminalId, chars: "go\r", yield_time_ms: 3000 }, { toolCallId: "write" });
 		assert.equal(write.details.exit_code, 0, JSON.stringify(write.details));
 		await h.emit({
 			type: "tool_execution_end",

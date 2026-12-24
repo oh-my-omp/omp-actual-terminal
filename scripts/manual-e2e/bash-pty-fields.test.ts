@@ -28,7 +28,7 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		});
 		assert.ok(Date.now() - started < 5000, "the deadline, not the yield, must end the call");
 		assert.equal(r.details.running, false);
-		assert.equal(typeof r.details.terminal_id, "string");
+		assert.equal(typeof r.details.job_id, "string");
 		assert.equal(r.details.status, "exited");
 		assert.match(r.details.output, /before-deadline/);
 		assert.match(r.details.failure_message ?? "", /timeout: ended after 1s/);
@@ -38,24 +38,24 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		const started = Date.now();
 		const r = await h.call("bash", { command: "sleep 30", pty: true, title: "Detached", async: true });
 		assert.ok(Date.now() - started < 1000, `async waited ${Date.now() - started}ms`);
-		assert.equal(typeof r.details.terminal_id, "string");
+		assert.equal(typeof r.details.job_id, "string");
 		assert.equal(r.details.status, "running");
 	});
 
 	it("starts a monitor on the terminal with notify", async () => {
 		const r = await h.call("bash", { command: "sleep 30", pty: true, title: "Notify", notify: "ready-line", yield_time_ms: 250 });
-		assert.equal(typeof r.details.terminal_id, "string");
+		assert.equal(typeof r.details.job_id, "string");
 		assert.match(r.details.monitor ?? "", /^started /);
 		assert.match(textOf(r), /monitor: started /);
 		const listed = await h.call("list_sessions", {});
-		assert.ok(listed.details.sessions.find((s) => s.terminal_id === r.details.terminal_id)?.monitor);
+		assert.ok(listed.details.sessions.find((s) => s.job_id === r.details.job_id)?.monitor);
 	});
 
 	it("a command that ends within the call returns its final result, reports its monitor as started, and sends no notice afterwards", async () => {
 		const r = await h.call("bash", { command: "sleep 0.2", pty: true, title: "Gone", notify: "never-printed", yield_time_ms: 5000 });
 		assert.equal(r.details.running, false);
 		assert.equal(r.details.exit_code, 0);
-		assert.equal(typeof r.details.terminal_id, "string");
+		assert.equal(typeof r.details.job_id, "string");
 		assert.equal(r.details.monitor, 'started condition="never-printed"');
 		assert.ok(textOf(r).split("\n").includes(`monitor: ${r.details.monitor}`), textOf(r));
 		const before = notices(h).length;
@@ -69,10 +69,10 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 			{ command: "sleep 30", pty: true, title: "Cancelled", notify: "ready-line", yield_time_ms: 5000 },
 			{ signal: AbortSignal.abort() },
 		);
-		assert.ok(typeof r.details.terminal_id === "string");
+		assert.ok(typeof r.details.job_id === "string");
 		assert.equal(r.details.monitor, "not started (monitor_cancelled): monitor establishment was cancelled");
 		assert.ok(textOf(r).split("\n").includes(`monitor: ${r.details.monitor}`), textOf(r));
-		await h.call("kill_session", { terminal_id: r.details.terminal_id });
+		await h.call("kill_session", { job_id: r.details.job_id });
 	});
 
 	it("returns at notify's first match inside the yield window and sends no notice for the line the result already shows", async () => {
@@ -87,14 +87,14 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		const waited = Date.now() - started;
 		assert.ok(waited < 4000, `the call waited ${waited}ms after notify matched`);
 		assert.equal(r.details.status, "running");
-		assert.ok(typeof r.details.terminal_id === "string");
+		assert.ok(typeof r.details.job_id === "string");
 		assert.match(r.details.output, /first-ready-line/);
 		assert.match(r.details.monitor ?? "", /^started /);
 		await Bun.sleep(1000);
 		assert.deepEqual(notices(h), []);
 		const listed = await h.call("list_sessions", {});
-		assert.equal(listed.details.sessions.find((s) => s.terminal_id === r.details.terminal_id)?.monitor?.returns, 0);
-		await h.call("kill_session", { terminal_id: r.details.terminal_id });
+		assert.equal(listed.details.sessions.find((s) => s.job_id === r.details.job_id)?.monitor?.returns, 0);
+		await h.call("kill_session", { job_id: r.details.job_id });
 	});
 
 	it("delivers a notify match printed after the call went to the background, counting one return", async () => {
@@ -106,7 +106,7 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 			yield_time_ms: 500,
 		});
 		assert.equal(r.details.status, "running");
-		assert.ok(typeof r.details.terminal_id === "string");
+		assert.ok(typeof r.details.job_id === "string");
 		assert.doesNotMatch(r.details.output, /later-ready-line/);
 		const match = () =>
 			notices(h).find((content): content is string => typeof content === "string" && content.includes("later-ready-line"));
@@ -115,10 +115,10 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		assert.ok(
 			await waitFor(async () => {
 				const listed = await h.call("list_sessions", {});
-				return listed.details.sessions.find((s) => s.terminal_id === r.details.terminal_id)?.monitor?.returns === 1;
+				return listed.details.sessions.find((s) => s.job_id === r.details.job_id)?.monitor?.returns === 1;
 			}),
 		);
-		await h.call("kill_session", { terminal_id: r.details.terminal_id });
+		await h.call("kill_session", { job_id: r.details.job_id });
 	});
 
 	it("waits the whole yield window when notify does not match, and an exit inside it leaves no monitor notice", async () => {
@@ -132,8 +132,8 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		});
 		assert.ok(Date.now() - started >= 1100, `returned after ${Date.now() - started}ms`);
 		assert.equal(running.details.status, "running");
-		assert.ok(typeof running.details.terminal_id === "string");
-		await h.call("kill_session", { terminal_id: running.details.terminal_id });
+		assert.ok(typeof running.details.job_id === "string");
+		await h.call("kill_session", { job_id: running.details.job_id });
 		const beforeExit = notices(h).length;
 		const exited = await h.call("bash", {
 			command: "sleep 0.3; echo done-line",
@@ -159,7 +159,7 @@ describe("bash pty fields", { skip: IS_WINDOWS }, () => {
 		const elapsed = Date.now() - started;
 		assert.ok(elapsed < 1500, `yield_time_ms: 0 waited ${elapsed}ms instead of clamping to 250ms`);
 		assert.equal(r.details.status, "running");
-		assert.equal(typeof r.details.terminal_id, "string");
+		assert.equal(typeof r.details.job_id, "string");
 		assert.equal(r.details.yield_time_ms, 250);
 	});
 });

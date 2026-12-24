@@ -60,7 +60,6 @@ export function stubTerminalHost(overrides: Partial<TerminalHost> = {}, session?
 		seed: async () => ({ env: processEnv(), script: "" }),
 		mounts: async () => "",
 		shellProcess: (spec) => ["bash", "-c", spec.source === undefined ? spec.command : `. ${posixQuote(spec.source)}\n${spec.command}`],
-		interactiveShell: (rcfile) => ["bash", "--noprofile", "--rcfile", rcfile, "-i"],
 		terminalEnv: (exports) => terminalEnvFrom(exports, {}),
 		urlPath: () => undefined,
 		urlDirectory: async () => ({ kind: "unavailable", reason: "the stub host has no internal URLs" }),

@@ -58,7 +58,7 @@ it("session_shutdown racing a terminal's creation leaves no open terminal in the
 	await h.shutdown();
 	const { details } = await inflight;
 	assert.equal(details.running, false);
-	assert.ok(details.terminal_id !== undefined, JSON.stringify(details));
+	assert.ok(details.job_id !== undefined, JSON.stringify(details));
 	await h.start();
 	assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
 });
@@ -86,7 +86,7 @@ it("a terminal that ignores SIGTERM is killed at shutdown and is gone in the nex
 		assert.ok(!returned && pending.details.sessions.length === 1, "the terminal is listed while its call is in flight");
 		await h.shutdown();
 		const { details } = await inflight;
-		assert.ok(details.terminal_id !== undefined, JSON.stringify(details));
+		assert.ok(details.job_id !== undefined, JSON.stringify(details));
 		assert.equal(details.running, false);
 		assert.equal(details.signal, "SIGKILL");
 		assert.equal(details.shell, "/bin/bash");
@@ -100,7 +100,7 @@ it("a terminal that ignores SIGTERM is killed at shutdown and is gone in the nex
 
 async function listedPid(h: Harness, id: string) {
 	const { details } = await h.call("list_sessions", {});
-	const pid = details.sessions.find((session) => session.terminal_id === id)?.pid;
+	const pid = details.sessions.find((session) => session.job_id === id)?.pid;
 	assert.ok(typeof pid === "number", `no pid for ${id}`);
 	return pid;
 }
@@ -117,11 +117,11 @@ it("an in-flight write_stdin released by shutdown before the child dies returns 
 			command: "trap '' TERM HUP; echo trap-ready; sleep 30",
 			yield_time_ms: 250,
 		});
-		const { terminal_id, log_path } = details;
-		assert.ok(terminal_id && log_path);
+		const { job_id, log_path } = details;
+		assert.ok(job_id && log_path);
 		assert.ok(await waitFor(() => readFileSync(log_path, "utf8").includes("trap-ready")), "SIGTERM trap was not installed");
-		const pid = await listedPid(h, terminal_id);
-		const inflight = h.call("write_stdin", { terminal_id, chars: "x", yield_time_ms: 500 });
+		const pid = await listedPid(h, job_id);
+		const inflight = h.call("write_stdin", { job_id, chars: "x", yield_time_ms: 500 });
 		await h.shutdown();
 		const result = await inflight;
 		assert.equal(result.details.running, true);
