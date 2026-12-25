@@ -133,8 +133,31 @@ function typedText(action: StepAction): string {
 	}
 }
 
-function typesMatch(typed: string, matcher: Matcher): boolean {
-	return typed.split(/\p{Cc}+/u).some((row) => row !== "" && matches(matcher, row));
+function matchEnd(matcher: Matcher, row: string): number | undefined {
+	switch (matcher.kind) {
+		case "text": {
+			const start = row.indexOf(matcher.text);
+			return start < 0 ? undefined : start + matcher.text.length;
+		}
+		case "regex": {
+			const found = matcher.regex.exec(row);
+			return found === null ? undefined : found.index + found[0].length;
+		}
+	}
+}
+
+function typedMatchAt(typed: string, matcher: Matcher): number | undefined {
+	for (const { 0: row, index } of typed.matchAll(/\P{Cc}+/gu)) {
+		const end = matchEnd(matcher, row) ?? matchEnd(matcher, row.trimEnd());
+		if (end !== undefined) return index + Math.max(end - 1, 0);
+	}
+	return undefined;
+}
+
+function stepTypingAt(typing: readonly Step[], position: number): Step {
+	let index = 0;
+	for (let end = typedText(typing[0]!.action).length; end <= position; end += typedText(typing[index]!.action).length) index++;
+	return typing[index]!;
 }
 
 function ownTextProblems(steps: readonly Step[]): StepProblem[] {
@@ -145,8 +168,9 @@ function ownTextProblems(steps: readonly Step[]): StepProblem[] {
 		if (step.action.kind === "expect") {
 			waited = true;
 			const { matcher } = step.action;
-			if (!typesMatch(typing.map(({ action }) => typedText(action)).join(""), matcher)) continue;
-			const own = typing.find(({ action }) => typesMatch(typedText(action), matcher)) ?? typing.at(-1)!;
+			const at = typedMatchAt(typing.map(({ action }) => typedText(action)).join(""), matcher);
+			if (at === undefined) continue;
+			const own = stepTypingAt(typing, at);
 			problems.push({
 				line: step.line,
 				reason: `this would match the text line ${own.line} types, which the terminal shows at once; wait for something only the program prints, for example a whole line with /^…$/`,

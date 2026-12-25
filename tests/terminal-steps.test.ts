@@ -153,20 +153,23 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 	it("refuses an expect that the typed text would satisfy, whichever operations type it", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
 		const id = await open(h, ECHO);
-		const typed: ReadonlyArray<readonly [string, string, number]> = [
-			["line sleep 3; echo token", "token", 2],
-			["line sleep 3; echo token", "/tok.n$/", 2],
-			["line echo token\nline sleep 3\nidle 1s", "token", 4],
-			["text to\ntext ken\nkey Enter", "token", 4],
-			["paste <<END\none\ntoken\nEND", "token", 5],
-			["key h i Enter", "hi", 2],
-			["hex 68 69 0d", "hi", 2],
-			["line hi\nexpect got:hi", "hi", 3],
+		const typed: ReadonlyArray<readonly [string, string, number, number]> = [
+			["line sleep 3; echo token", "token", 2, 1],
+			["line sleep 3; echo token", "/tok.n$/", 2, 1],
+			["line sleep 3; echo token ", "/token$/", 2, 1],
+			["line echo token\nline sleep 3\nidle 1s", "token", 4, 1],
+			["text to\ntext ken\nkey Enter", "token", 4, 2],
+			["text to\ntext ken\nkey Enter\nline sleep 3", "token", 5, 2],
+			["text to\nline ken\nline to", "/to$/", 4, 3],
+			["paste <<END\none\ntoken\nEND", "token", 5, 1],
+			["key h i Enter", "hi", 2, 1],
+			["hex 68 69 0d", "hi", 2, 1],
+			["line hi\nexpect got:hi", "hi", 3, 1],
 		];
-		for (const [input, matcher, line] of typed) {
+		for (const [input, matcher, line, own] of typed) {
 			await assert.rejects(
 				h.call("terminal_steps", { job_id: id, steps: `${input}\nexpect ${matcher}` }),
-				new RegExp(`invalid_steps: nothing was sent\\.\\nline ${line}: this would match the text line \\d+ types`),
+				new RegExp(`invalid_steps: nothing was sent\\.\\nline ${line}: this would match the text line ${own} types`),
 				input,
 			);
 		}

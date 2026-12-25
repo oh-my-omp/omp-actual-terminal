@@ -27,7 +27,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Fixed
 
-- `expect` no longer matches lines typed ahead of a busy shell when the shell shows them again, and no longer skips program output that repeats the typed text
+- `expect` no longer matches lines typed ahead of a busy shell when the shell shows them again, no longer skips program output that repeats the typed text, and names the typing step whose text it would match, including text split across steps
 - `expect` matches a prompt by the trailing space it ends with
 - The `bash` parameter descriptions no longer say that `async` or `notify` moves a command without `pty: true` to the background; omp's own `bash` does neither
 - The READMEs name the plugin settings as the place of `stop`, `judgePrompt` and `noticeTemplate`, instead of the `omomp.*` files, which are not read
