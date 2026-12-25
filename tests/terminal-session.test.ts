@@ -249,6 +249,18 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "text x" }), new RegExp(`terminal_closed: .*term://${id}`));
 	});
 
+	it("names its backend also when its shell does not start", { timeout: 15_000 }, async (t) => {
+		const socket = process.env.TERN_PANE_SOCKET;
+		delete process.env.TERN_PANE_SOCKET;
+		t.after(() => {
+			if (socket !== undefined) process.env.TERN_PANE_SOCKET = socket;
+		});
+		const h = await started(t, { pluginSettings: async () => ({ backend: "tern" }) });
+		const refused = await h.call("bash", { command: "echo hi", pty: true, shell: "/nonexistent/bash" });
+		assert.equal(refused.isError, true);
+		assert.equal(refused.details.backend, "ghostty (no Tern panel: omp is not running in a Tern pane)");
+	});
+
 	it("still reports an exit wake and a monitor's end after it closed", { timeout: 15_000 }, async (t) => {
 		const h = await started(t);
 		const { details } = await h.call("bash", { command: "read x; echo bye", pty: true, on_exit: "wake", yield_time_ms: 300 });

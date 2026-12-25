@@ -422,7 +422,7 @@ async function runTerminal(
 	const hostCwd = cwd.kind === "host" ? cwd.path : caller.cwd;
 	const shownCwd = cwd.kind === "host" ? cwd.path : cwd.url;
 	const yieldTimeMs = request.detached ? 0 : clampYield(request.yieldTimeMs, DEFAULT_TERMINAL_YIELD_MS);
-	const setupFailure = (shell: string, failure: string): ResponseShape =>
+	const setupFailure = (shell: string, failure: string, backend?: string): ResponseShape =>
 		finalizeProcessResult({
 			operation: "bash",
 			wallTimeSec: 0,
@@ -437,6 +437,7 @@ async function runTerminal(
 			shell,
 			command: request.command,
 			yieldTimeMs,
+			extra: { backend },
 		});
 
 	const chosen = chooseShell(request.shell, ctx.shellHost.isCmdShell);
@@ -557,7 +558,7 @@ async function runTerminal(
 	}
 	if (opened.kind === "refused") {
 		await dropScratch();
-		return setupFailure(shellLabel, opened.reason);
+		return setupFailure(shellLabel, opened.reason, opened.backend);
 	}
 	const { session } = opened;
 	session.onExit(() => void dropScratch());
@@ -675,9 +676,8 @@ interface RunningTerminal {
 	readonly job: TerminalJob;
 }
 
-type Refused = { readonly kind: "refused"; readonly reason: string };
-type OpenedSession = ({ readonly kind: "open" } & RunningTerminal) | Refused;
-type OpenedTerminal = ({ readonly kind: "open"; readonly backend: string | undefined } & RunningTerminal) | Refused;
+type OpenedSession = ({ readonly kind: "open" } & RunningTerminal) | { readonly kind: "refused"; readonly reason: string };
+type OpenedTerminal = OpenedSession & { readonly backend: string | undefined };
 
 async function launchTerminal(
 	ctx: ExtensionCtx,
@@ -689,7 +689,7 @@ async function launchTerminal(
 ): Promise<OpenedTerminal> {
 	refuseAfterRunEnd(ctx);
 	const full = limitRefusal(ctx);
-	if (full !== undefined) return { kind: "refused", reason: full };
+	if (full !== undefined) return { kind: "refused", reason: full, backend: undefined };
 	const attempt = await tryTernPanel(
 		ctx,
 		agent,
@@ -703,7 +703,7 @@ async function launchTerminal(
 	} finally {
 		if (opened?.kind !== "open") child?.kill("SIGKILL");
 	}
-	return opened.kind === "open" ? { ...opened, backend: panelBackend(attempt) } : opened;
+	return { ...opened, backend: panelBackend(attempt) };
 }
 
 function openTerminalSession(
