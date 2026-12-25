@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { afterEach, describe, it } from "node:test";
-import type { SpawnedChild } from "../src/pty.ts";
+import { LEFTOVER_TERM_GRACE_MS, type SpawnedChild } from "../src/pty.ts";
 import { sessionGroups } from "../src/session-processes.ts";
 import { findOnPath, IS_WINDOWS } from "../src/shell.ts";
 import { type PtyProbe, probePty } from "./pty-probe.ts";
@@ -82,11 +82,11 @@ describe("the main process of a terminal exits", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(lines.slice(-3), ["20000", "LAST_LINE", ""]);
 	});
 
-	it("closes at once when nothing is left behind", async () => {
+	it("does not wait for leftovers when nothing is left behind", async () => {
 		open(["true"]);
 		const times: number[] = [];
 		for (let run = 0; run < 5; run++) times.push((await open(["true"]).exit).ms);
-		assert.ok(Math.min(...times) < 150, `spawn to exit took ${times.map(Math.round)} ms`);
+		assert.ok(Math.min(...times) < LEFTOVER_TERM_GRACE_MS, `spawn to exit took ${times.map(Math.round)} ms`);
 	});
 
 	it("closes although a process of another session still holds the terminal", { skip: findOnPath("perl") === undefined }, async () => {

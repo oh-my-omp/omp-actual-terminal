@@ -8,7 +8,7 @@ import { findOnPath, IS_WINDOWS, isFile, resolveBinary } from "./shell.ts";
 export const DEFAULT_PTY_COLS = 120;
 export const DEFAULT_PTY_ROWS = 80;
 
-const LEFTOVER_TERM_GRACE_MS = 500;
+export const LEFTOVER_TERM_GRACE_MS = 500;
 const LEFTOVER_KILL_GRACE_MS = 500;
 const EXIT_POLL_MS = 20;
 const DRAINED_AFTER_QUIET_POLLS = 10;
