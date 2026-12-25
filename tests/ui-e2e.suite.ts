@@ -232,6 +232,7 @@ export default defineUiE2eSuite({
 			timeoutMs: 60_000,
 			provider: { kind: "dynamic", reply },
 			steps: [
+				{ kind: "resize", cols: 140, rows: 80, heightPx: 1400 },
 				{ kind: "type", text: START_PROMPT },
 				{ kind: "key", combo: "Enter" },
 				{ kind: "expect-text", text: STARTED_REPLY },
