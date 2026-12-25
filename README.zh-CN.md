@@ -289,7 +289,6 @@ alias omp='omp --hide-thinking'
 | `idle 2s` | 等到终端连续 2 秒没有输出。 |
 | `sleep 500ms` | 等待这么久。时长单位为 `ms`、`s`、`m`、`h`。 |
 | `exit` | 等到终端结束。 |
-| `interrupt` | 只能在第一行：停止先前调用仍在后台的操作。它不向程序发送任何内容。 |
 
 ```
 # 启动服务，等它开始监听，再停掉它
@@ -323,7 +322,7 @@ steps: in the background at line 3: expect ready on
 steps_notice: one notice reports how they end; do not poll
 ```
 
-之后由一条 `steps_end` [终端通知](#terminal-notices)报告它们如何结束，并附上屏幕。它们没有截止时间；某个操作等待满 20 分钟时，发送一条 `steps_silent` 提醒。在它们结束之前，对该终端再次调用 `terminal_steps` 会以 `steps_running` 失败，除非第一行是 `interrupt`。这样的调用停止它们，不发通知，并写明停在哪里：
+之后由一条 `steps_end` [终端通知](#terminal-notices)报告它们如何结束，并附上屏幕。它们没有截止时间；某个操作等待满 20 分钟时，发送一条 `steps_silent` 提醒。在它们结束之前，对该终端再次调用 `terminal_steps` 会以 `steps_running` 失败，除非第一行以 `key Ctrl+c` 开头。这样的调用停止它们，不发通知，向程序按下 Ctrl+c，并写明停在哪里：
 
 ```
 interrupted: earlier steps stopped at line 3: expect ready on
@@ -633,7 +632,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 - **剩余进程：**主进程退出时，它留在终端里的一切随之结束，包括 `nohup` 的、忽略 SIGHUP 的，以及交互 shell 的后台任务。`kill_session`、`timeout` 和 agent 的运行结束同样作用于这些进程。自己开了会话（`setsid`）的进程已离开终端，不受影响。
 - **终端已关闭**不会让宿主崩溃；对它的写入返回 `terminal_closed`。
 - **Esc** 中断当前等待，但会话继续运行；被中断的 `terminal_steps` 调用不再执行后面的操作。
-- **操作**在同一个终端里从不交错：`terminal_steps` 调用会等另一个仍在前台运行的调用返回；有操作在后台时则被拒绝，除非它的第一行是 `interrupt`。
+- **操作**在同一个终端里从不交错：`terminal_steps` 调用会等另一个仍在前台运行的调用返回；有操作在后台时则被拒绝，除非它的第一行以 `key Ctrl+c` 开头。
 - **运行结束**时向该 agent 的每个终端发送 SIGTERM 和 SIGHUP，1 秒后对仍存活的发送 SIGKILL。交互 shell 立即结束；只处理 SIGTERM、不处理 SIGHUP 的程序也会立即结束，来不及完成收尾。此时仍在准备终端的 `bash` 调用什么都不启动。
 - **观察**按会话串行执行；流式更新、`read term://`、monitor 与 Tern Console 不消费普通观察。流式更新每 250 ms 检查一次，只在已解析屏幕、退出状态或字节计数自上一次更新后有变化时才发送。
 - **日志**是终端记录的一部分，位于对话产物目录的 `terminal.d/<job_id>.log`。日志保存会话的可读输出，而不是原始字节流：控制序列被去掉，`\r` 覆盖式进度刷新折叠为最终文本（尚未被覆盖的未结束行在 100 ms 无输出后按当时内容写入，之后对它的覆盖从新的一行开始），全屏（备用屏幕）程序的重绘被替换为 `[alternate screen entered]`、可选的最终屏幕快照和 `[alternate screen left]`（进程在备用屏幕内结束时为 `[alternate screen left at exit]`）。每个日志最大 8 MiB；超出后文件只保留最新的约 4 MiB，并在第一行写 `[log truncated: earlier <N> bytes omitted]`；保留部分从行边界开始，其中没有完整的更早一行时从字符边界开始。在 omp 的环境中设置 `OMP_ACTUAL_TERMINAL_RAW_LOG=1` 则改为写入原始字节流，同样以 8 MiB 为上限；请用不会执行控制序列的查看器查看原始日志，不要用 `cat`。

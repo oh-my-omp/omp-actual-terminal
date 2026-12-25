@@ -11,8 +11,7 @@ export type StepAction =
 	| { readonly kind: "expect"; readonly matcher: Matcher }
 	| { readonly kind: "idle"; readonly ms: number }
 	| { readonly kind: "sleep"; readonly ms: number }
-	| { readonly kind: "exit" }
-	| { readonly kind: "interrupt" };
+	| { readonly kind: "exit" };
 
 export interface Step {
 	readonly line: number;
@@ -31,7 +30,7 @@ export type ParsedSteps =
 
 type ParsedAction = { readonly kind: "ok"; readonly action: StepAction } | { readonly kind: "error"; readonly reason: string };
 
-export const STEP_NAMES = ["line", "text", "key", "paste", "hex", "expect", "idle", "sleep", "exit", "interrupt"] as const;
+export const STEP_NAMES = ["line", "text", "key", "paste", "hex", "expect", "idle", "sleep", "exit"] as const;
 
 const MAX_DURATION_MS = 2_147_483_647;
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
@@ -84,10 +83,6 @@ function parseTimed(kind: "idle" | "sleep", value: string): ParsedAction {
 	return ms === undefined ? error(`${kind} needs a duration such as 500ms, 2s or 5m`) : ok({ kind, ms });
 }
 
-function parseBare(kind: "exit" | "interrupt", value: string): ParsedAction {
-	return value.trim() === "" ? ok({ kind }) : error(`${kind} takes nothing after it`);
-}
-
 function parseAction(name: string, value: string): ParsedAction {
 	switch (name) {
 		case "line":
@@ -106,8 +101,7 @@ function parseAction(name: string, value: string): ParsedAction {
 		case "sleep":
 			return parseTimed(name, value);
 		case "exit":
-		case "interrupt":
-			return parseBare(name, value);
+			return value.trim() === "" ? ok({ kind: "exit" }) : error("exit takes nothing after it");
 		default:
 			return error(`unknown operation ${JSON.stringify(name)}; use ${STEP_NAMES.join(", ")}`);
 	}
@@ -128,7 +122,6 @@ function typedText(action: StepAction): string {
 		case "idle":
 		case "sleep":
 		case "exit":
-		case "interrupt":
 			return "";
 	}
 }
@@ -211,10 +204,6 @@ export function parseSteps(source: string): ParsedSteps {
 			problems.push({ line, reason: parsed.reason });
 			continue;
 		}
-		if (parsed.action.kind === "interrupt" && (steps.length > 0 || problems.length > 0)) {
-			problems.push({ line, reason: "interrupt can only be the first operation" });
-			continue;
-		}
 		steps.push({ line, source: row, action: parsed.action });
 	}
 	if (problems.length > 0) return { kind: "invalid", problems };
@@ -222,6 +211,11 @@ export function parseSteps(source: string): ParsedSteps {
 	if (own.length > 0) return { kind: "invalid", problems: own };
 	if (steps.length === 0) return { kind: "invalid", problems: [{ line: 1, reason: "there is no operation" }] };
 	return { kind: "ok", steps };
+}
+
+export function startsWithInterruptKey(steps: readonly Step[]): boolean {
+	const action = steps[0]?.action;
+	return action?.kind === "key" && encodeKey(action.keys[0]!, false) === "\x03";
 }
 
 export function matches(matcher: Matcher, line: string): boolean {

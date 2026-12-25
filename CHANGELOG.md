@@ -6,7 +6,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Added
 
-- Added `terminal_steps` to type text and keys and wait for output in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result. An `expect` that would match the text typed before it is refused before anything is sent
+- Added `terminal_steps` to type text and keys and wait for output in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result; until then only a call that starts with `key Ctrl+c` runs, which stops the rest and interrupts the program. An `expect` that would match the text typed before it is refused before anything is sent
 
 ### Changed
 

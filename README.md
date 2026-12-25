@@ -587,7 +587,6 @@ no escapes and no quoting. Blank lines and lines starting with `#` are skipped.
 | `idle 2s` | Waits until the terminal has printed nothing for 2 s. |
 | `sleep 500ms` | Waits that long. Durations take `ms`, `s`, `m` and `h`. |
 | `exit` | Waits until the terminal ends. |
-| `interrupt` | First line only: stops operations of an earlier call that are still in the background. It sends nothing to the program. |
 
 ```
 # start the server, wait until it listens, then stop it
@@ -641,8 +640,9 @@ steps_notice: one notice reports how they end; do not poll
 One `steps_end` [terminal notice](#terminal-notices) then reports how they ended,
 with the screen. They have no deadline; an operation that has waited 20 minutes
 sends one `steps_silent` reminder. Until they end, another `terminal_steps` on
-that terminal fails with `steps_running`, unless its first line is `interrupt`.
-Such a call stops them without a notice and says where:
+that terminal fails with `steps_running`, unless its first line starts with
+`key Ctrl+c`. Such a call stops them without a notice, presses Ctrl+c in the
+program, and says where they stopped:
 
 ```
 interrupted: earlier steps stopped at line 3: expect ready on
@@ -1180,7 +1180,8 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
   `terminal_steps` call it breaks runs no further operation.
 - **Operations** of one terminal never mix: a `terminal_steps` call waits until
   another one still running in the foreground has returned, and is refused while
-  operations are in the background, unless its first line is `interrupt`.
+  operations are in the background, unless its first line starts with
+  `key Ctrl+c`.
 - **The end of a run** sends SIGTERM and SIGHUP to every terminal of the agent
   and SIGKILLs survivors after 1s. An interactive shell ends at once; so does a
   program that handles SIGTERM but not SIGHUP, before its cleanup is done. A
