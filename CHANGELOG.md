@@ -20,6 +20,11 @@ All notable changes to this project. **Newest entries go on top.**
 - `read term://` lists the terminals of every agent in the conversation, open and closed, with their owner
 - The compaction prompt no longer names background jobs by a fixed `bg_N` form
 
+### Fixed
+
+- The `bash` parameter descriptions no longer say that `async` or `notify` moves a command without `pty: true` to the background; omp's own `bash` does neither
+- The READMEs name the plugin settings as the place of `stop`, `judgePrompt` and `noticeTemplate`, instead of the `omomp.*` files, which are not read
+
 ### Removed
 
 - The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting

@@ -89,7 +89,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 插件用自己的 `bash` 取代 omp 的 `bash`。不带 `pty: true` 的调用，或用 `name` 指定服务的调用，原样交给 omp 自己的 `bash`：字段、审批、执行、结果和渲染都不变。带 `pty: true` 的调用在一个持久的 PTY 会话里运行命令。用于长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon；短的一次性命令不带 `pty`。退出的进程不会被重启。用 `monitor` 和 `read term://…` 观察会话，用 `write_stdin` 发送输入；输出是渲染后的终端屏幕（见[终端输出](#terminal-output)）。
 
-schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`async`、`notify`，开启服务时还有 `name` / `ready`），加上下表中只用于终端的字段，`cwd` 也在其中。它在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是一句话加上 topic 索引；omp 自己的 `bash` 说明在读取时生成，放在 `help://bash/shell` topic 里。
+schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`notify`，开启服务时还有 `name` / `ready`），加上下表中用于终端的字段，`async` 和 `cwd` 也在其中。它在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是一句话加上 topic 索引；omp 自己的 `bash` 说明在读取时生成，放在 `help://bash/shell` topic 里。
 
 六个工具都是 omp 的顶层工具（`loadMode: "essential"`），不挂成工具命令。
 每个工具的说明是一句不到 100 个字符的正文，后接 topic 索引，每个 topic 一行；`read help://<tool>` 可以列出该工具的全部 topic 地址。
@@ -116,14 +116,14 @@ Markdown 文件随包放在 `src/topics/`；读取 topic 不依赖外部配置�
 | `cwd` | string | 会话 cwd | 仅带 `pty: true` 时有效：终端的工作目录：宿主路径（相对路径按会话 cwd 解析），或 `local://…` 这类 URL 目录，后者只有本会话的 shell 能进入。默认值在每次调用时读取；会话里的 `cd` 不会改变它。路径不存在或不是目录时，以 `Working directory does not exist: <路径>` / `Working directory is not a directory: <路径>`（与 omp bash 相同的文案）失败，不启动任何进程。 |
 | `shell` | string | 本会话的 shell | 代替本会话 shell 的 shell 可执行文件，见 [Shell 选择](#shell-selection)。`cmd` 会被拒绝；`powershell` / `pwsh` 带 `-Command`；其他 shell 一律使用 `-c`。 |
 | `timeout` | number | 无 | 秒。不传或 `0`：终端没有截止时间。正值让终端在到时结束（SIGTERM，2 秒后 SIGKILL），并算作异常返回（`timeout=Ns`）。omp 的 300 秒默认值只适用于不带 `pty` 的调用。 |
-| `async` | boolean | `false` | `true`：立即返回终端的 `job_id`，不等待输出。 |
+| `async` | boolean | `false` | `true`：立即返回终端的 `job_id`，不等待输出。对不带 `pty: true` 的调用没有作用：omp 自己的 `bash` 没有这个字段。 |
 | `notify` | string | 不传 | JavaScript 正则源码（不带 `/` 分隔符）：在终端上启动一个以它为 `condition` 的 [`monitor`](#monitor)。结果的 `monitor` 行写明 `started …` 或 monitor 没有启动的原因。调用还在等待时就出现匹配的行，调用立即返回，屏幕上带着这一行；这次匹配不发通知，也不占 return。调用返回之后的匹配才以通知送达。 |
 | `cols` | number | `120` | PTY 宽度。限制在 [20, 500]。在 [Tern panel](#tern-panels) 里不起作用。 |
 | `rows` | number | `80` | PTY 高度。限制在 [5, 300]。在 [Tern panel](#tern-panels) 里不起作用。 |
 | `yield_time_ms` | number | `10_000` | 本次调用保持连接、等待输出的时长（不是命令的生命期），限制在 [250, 30_000]。 |
 | `on_exit` | `"none"` \| `"wake"` | `"none"` | 无人观察时进程退出的处理策略。`"wake"`：发一条后续提示唤醒 agent——仅在人明确希望自动恢复时使用。之后可用 `set_on_exit` 修改。 |
 
-`cwd`、`title`、`shell`、`cols`、`rows`、`yield_time_ms` 和 `on_exit` 只适用于终端：不带 `pty: true`、或同时带 `name` 的调用带了其中任何一个，都在运行任何内容之前失败。omp 自己的 `bash` 没有 `cwd`，有限命令或服务要在别的目录运行时以 `cd <路径> && …` 开头，拒绝信息里会指出这一点。`ready` 只适用于命名服务，终端调用带了它同样失败。`async`、`notify` 和 `timeout` 在不带 `pty: true` 的调用和命名服务里保持 omp 的含义。
+`cwd`、`title`、`shell`、`cols`、`rows`、`yield_time_ms` 和 `on_exit` 只适用于终端：不带 `pty: true`、或同时带 `name` 的调用带了其中任何一个，都在运行任何内容之前失败。omp 自己的 `bash` 没有 `cwd`，有限命令或服务要在别的目录运行时以 `cd <路径> && …` 开头，拒绝信息里会指出这一点。`ready` 只适用于命名服务，终端调用带了它同样失败。`notify` 和 `timeout` 在不带 `pty: true` 的调用和命名服务里保持 omp 的含义。
 
 本插件注册的每个工具里，空值与不传该字段相同：`""` 或全空白字符串、`[]`、`{}` 和 `null` 都算没传，所以不带 `pty: true` 的调用里写空白 `title` 或 `shell` 时照常执行，不再失败。一个例外：`write_stdin` 的 `chars` 逐字写入，空白原样到达终端，只有 `""` 算没传。
 
@@ -516,7 +516,7 @@ omp 用 `session_stop` 报告主 agent 的最终停止，并带上它的最后�
 
 判定期间开始的运行会作废这次判定，通知送入那次运行。子 agent、被中止的运行和等待后台工作的运行没有最终回复，从不判定；子 agent 的终端及其通知随它的运行结束。
 
-omomp 中 `omp-actual-terminal` 段的 `stop` 选择判定方式：
+插件设置 `stop` 选择判定方式：
 
 | `stop` | 判定 |
 |---|---|
@@ -528,26 +528,21 @@ omomp 中 `omp-actual-terminal` 段的 `stop` 选择判定方式：
 
 显式选择的判定方式不可用时不判定；判定出错或超过 30 秒时还会显示一条警告。判定为已完成时显示一条注明判定方式的提示。
 
-```yaml
-omp-actual-terminal:
-  stop: auto
-  judgePrompt: |
-    A coding agent stopped. Its final response, its todo list and the terminal notices that arrived for it follow.
-
-    Final response:
-    {last_response}
-
-    Todo list:
-    {todo}
-
-    Pending terminal notices:
-    {notices}
-  noticeTemplate: "{summary}\n{items}\n{instruction}"
+```json
+{
+  "settings": {
+    "omp-actual-terminal": {
+      "stop": "auto",
+      "judgePrompt": "A coding agent stopped. Its final response, its todo list and the terminal notices that arrived for it follow.\n\nFinal response:\n{last_response}\n\nTodo list:\n{todo}\n\nPending terminal notices:\n{notices}",
+      "noticeTemplate": "{summary}\n{items}\n{instruction}"
+    }
+  }
+}
 ```
 
 以上即默认值。`judgePrompt` 是 judge 或 `@smol` 读到的材料；它回答的问题和回答格式是固定的。占位符：`{last_response}`（最终回复）、`{notices}`（agent 将读到的待发通知）和 `{todo}`（目标、各状态项数和未完成项，不可用时为 `(unavailable)`）。`noticeTemplate` 是注入的正文：`{summary}`（`[omp-actual-terminal] …` 那一行）、`{items}`（按终端的各行）、`{instruction}`（最后一行）、`{terminal_count}` 和 `{notice_count}`。花括号里不是单个名字时（如 `{ "done": true }`）原样保留。替换只做一遍，插入的文本不会再被展开。面向人的会话记录保持默认排版。
 
-该段先从 `<cwd>/.omp/omomp.{yml,yaml,json,toml}` 读取，再从 agent 目录的 `omomp.*` 读取，第一个有效副本生效；每次停止都重新读取，修改无需重启。未知的键、模式或占位符使该副本无效：警告提示一次，然后使用下一个位置或默认值。插件自己的配置与判定失败说明使用当前界面语言；字段名、模型标识与外部错误载荷保持原样。
+把它写进项目的 `.omp/plugin-overrides.json`，或在 omp 的 `/settings` → Plugins 或用 `omp plugin config` 设置用户值；项目值取代同一个键的用户值。每次停止都重新读取，修改无需重启。模式或占位符未知、模板为空白时警告一次，三项设置随后全部使用默认值。插件自己的配置与判定失败说明使用当前界面语言；字段名、模型标识与外部错误载荷保持原样。
 
 ## 呈现
 
