@@ -6,11 +6,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Added
 
-- Added `terminal_steps` to type text and keys and wait for output in one call
+- Added `terminal_steps` to type text and keys and wait for output in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result. An `expect` that would match the text typed before it is refused before anything is sent
 
 ### Changed
 
-- `expect` refuses a step whose pattern would match text the same script types, returning `invalid_steps`
 - **Breaking:** a terminal ends with the run of the agent that opened it: when a subagent hands in its result, fails or is stopped, and when the main agent's conversation is switched, forked or branched or omp quits. An open terminal no longer outlives its subagent
 - **Breaking:** the `job_id` a `bash` call with `pty: true` returns is random and never reused, and it is the only address of a terminal in the tools, notices, `list_sessions`, `/terminals` and `term://`; the ids on omp's jobs page and titles no longer address one
 - Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
@@ -27,13 +26,12 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Fixed
 
-- `expect` no longer matches lines typed ahead of a busy shell when the shell shows them again, no longer skips program output that repeats the typed text, and names the typing step whose text it would match, including text split across steps
-- `expect` matches a prompt by the trailing space it ends with
 - The `bash` parameter descriptions no longer say that `async` or `notify` moves a command without `pty: true` to the background; omp's own `bash` does neither
 - The READMEs name the plugin settings as the place of `stop`, `judgePrompt` and `noticeTemplate`, instead of the `omomp.*` files, which are not read
 
 ### Removed
 
+- **Breaking:** `write_stdin` with its `chars` and `chars_b64` parameters; `terminal_steps` replaces it
 - The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting
 - Terminals of an idle subagent surviving until it is woken again
 - The compression, 7-day retention and 256 MiB quota for terminal logs in the system temp directory; new logs are deleted with their conversation
