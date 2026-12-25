@@ -63,10 +63,10 @@ results remain in English.
 
 - **Sessions, not calls.** `bash` with `pty: true` starts a process in a PTY
   and returns within its yield window with output so far and a random
-  `job_id`, never used twice; on later turns `terminal_steps` types, presses
-  keys and waits for output in that terminal, one operation per line, several
-  in one call. Read `terminal_url`
-  for state/content and use `monitor` for events or completion. Several open
+  `job_id`, never used twice; on later turns `terminal_steps` types and presses
+  keys in that terminal, one operation per line, several in one call. Read
+  `terminal_url` for state/content and use `monitor` to wait for output or
+  completion. Several open
   terminals are told apart by their ids alone. Cancelling a call never kills
   the process. A terminal has no deadline unless the call sets `timeout`, and a
   process that exits is never restarted.
@@ -119,8 +119,8 @@ results remain in English.
   reads it at `term://<job_id>`, also after omp quits and the
   conversation is resumed. See
   [Reading terminals on omp](#reading-terminals-on-omp).
-- **Type and wait in one call.** `terminal_steps` runs lines such as
-  `line npm test`, `expect passed` and `key Ctrl+c` in order. Operations still
+- **Several inputs in one call.** `terminal_steps` runs lines such as
+  `line npm test`, `idle 2s` and `key Ctrl+c` in order. Operations still
   unfinished after 10 seconds go on in the background, and one notice reports
   how they end.
 - **One notice channel.** Wakes, monitor returns and reminders, the end of
@@ -291,7 +291,7 @@ Each tool supplies its own topic bodies through `docTopics()`:
 - `help://bash/terminal`: when to open a terminal, its id, its shell, what a call returns, sending input, monitoring output and remote-script quoting.
 - `help://bash/lifecycle`: who owns a terminal, the errors for the others, when it ends, notices and exit wakes.
 - `help://bash/waiting`: waiting past the call, completion-only monitors and non-consuming reads.
-- `help://terminal_steps/operations`: every operation, what `expect` accepts, what a call returns and operations in the background.
+- `help://terminal_steps/operations`: every operation, waiting for particular output, what a call returns and operations in the background.
 - `help://set_on_exit/wake`: arming, disarming and queued exit wakes.
 - `help://monitor/subscription`: future-output matching, judge monitors, cancellation, reminders and input-wait alerts.
 - `help://kill_session/termination`: signals, wake/monitor suppression and failed kills.
@@ -583,15 +583,15 @@ no escapes and no quoting. Blank lines and lines starting with `#` are skipped.
 | `key NAME…` | Presses keys in order, separated by spaces. |
 | `paste <<END` | Pastes the following lines, up to a line that is only `END`; any marker word works. A program that supports bracketed paste receives them as one paste. |
 | `hex 1b 5b 41` | Sends these bytes. |
-| `expect TEXT` | Waits until a new line of output contains TEXT. `expect /REGEX/` waits for a JavaScript regex; flags may follow, as in `/REGEX/i`. |
 | `idle 2s` | Waits until the terminal has printed nothing for 2 s. Durations take `ms`, `s`, `m` and `h`. |
 | `exit` | Waits until the terminal ends. |
 
 ```
-# start the server, wait until it listens, then stop it
-line npm run dev
-expect ready on
-key Ctrl+c
+# in a Python REPL: type, wait until the answer is out, then leave
+line print(7*6)
+idle 2s
+key Ctrl+d
+exit
 ```
 
 **Keys** are named `Enter`, `Escape`, `Tab`, `Backspace`, `Insert`, `Delete`,
@@ -605,25 +605,10 @@ and does nothing else. It interrupts the foreground program, and `key Ctrl+d` at
 the start of a line is end-of-file for a program that reads lines; programs in
 raw mode read both as keys.
 
-`expect`, `idle` and `exit` hold back the next line of the call.
-[`monitor`](#monitor) is a different wait: it wakes the agent while it does
-other work.
-
-**`expect` accepts only new output:**
-
-- It looks at output after the latest input before it. Text already on the
-  screen never matches.
-- The terminal also shows what is typed, so an `expect` that would match the text
-  typed before it is refused with `invalid_steps` and nothing is sent. Wait for
-  something only the program prints: after `line sleep 3; echo token`, use
-  `expect /^token$/`, not `expect token`. A match that spans a prompt and the
-  text typed after it is not refused, and is satisfied as soon as the text is
-  typed.
-- Spaces at the end of a line count only on the line the cursor is on, as in a
-  prompt.
-- An `expect` with no input before it also accepts what appeared since the
-  agent's last result from this terminal.
-- `expect` lines in a row look at the same output, in any order.
+`idle` and `exit` hold back the next line of the call. To wait for particular
+output, use [`monitor`](#monitor): it wakes the agent when matching output
+appears. It sees only output after it starts, so it is started before the input
+that causes the output, and it also sees the typed text the terminal shows.
 
 #### What a call returns
 
@@ -637,7 +622,7 @@ call, which returns with the line they are at:
 ```
 [still running]
 job_id: 9f2c1a7e4b0d6c35
-steps: in the background at line 3: expect ready on
+steps: in the background at line 2: idle 30s
 steps_notice: one notice reports how they end; do not poll
 ```
 
@@ -654,8 +639,8 @@ notice, names that line and every line not run:
 [exited]
 job_id: 9f2c1a7e4b0d6c35
 exit_code: 1
-steps: stopped at line 3: expect ready on (the terminal ended before it was done)
-not_run: line 4: key Ctrl+c
+steps: stopped at line 2: idle 30s (the terminal ended before it was done)
+not_run: line 3: key Ctrl+c
 ```
 
 `kill_session` and the end of the agent's run stop background operations without
@@ -673,9 +658,9 @@ An id that names no open terminal of this agent fails as described under
 
 1. Read `terminal_url` (or its `/screen`) for state and content without consuming
    ordinary observations.
-2. Use `expect` or `exit` in `terminal_steps` to wait once, for instance for what
-   your input causes. Use `monitor` with a condition for repeated output events,
-   or without a condition to await output closure and process completion.
+2. Use `monitor` with a condition to wait for output, once with `max_returns: 1`,
+   or without a condition to await output closure and process completion. `exit`
+   in `terminal_steps` waits for the end within the call.
 3. `on_exit` defaults to `"none"`. Use `"wake"` only when the human explicitly
    wants auto-resume; `set_on_exit(job_id, on_exit: "none")` disarms it
    without killing.
@@ -1248,13 +1233,14 @@ job_id: 41d0be7753a8f29c
 > bash(command="bash -i", pty=true, title="build shell", yield_time_ms=1000)
 [still running]
 job_id: c83e5f0a92b7d614
+> monitor(job_id="c83e5f0a92b7d614", condition="\\d+ fail", max_returns=1)
+{"job_id":"c83e5f0a92b7d614","status":"started",…}
 > terminal_steps(job_id="c83e5f0a92b7d614", steps="""
 line cd packages/api && export NODE_ENV=test
 line bun test
-expect /\d+ fail/
 """)
-# bun test runs in packages/api with NODE_ENV=test. If it takes longer than 10 s,
-# the call returns and a steps_end notice reports the end.
+# bun test runs in packages/api with NODE_ENV=test. A monitor_match notice wakes
+# the agent when the summary appears.
 > terminal_steps(job_id="c83e5f0a92b7d614", steps="line exit")   # ends the terminal
 ```
 
@@ -1337,7 +1323,7 @@ src/
 ├── terminal-protocol-state.ts # per-terminal protocol state: program status, progress, working directory; which reports wake the agent
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
-├── steps.ts              # the operations of `terminal_steps`: parsing, output matching, input bytes
+├── steps.ts              # the operations of `terminal_steps`: parsing, input bytes
 ├── keys.ts               # key names and the bytes they send
 ├── step-run.ts           # runs operations on a terminal, in the call and in the background; one run per terminal
 ├── step-report.ts        # how operations ended, as result and notice lines

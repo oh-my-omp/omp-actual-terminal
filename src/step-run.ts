@@ -1,10 +1,9 @@
-import { DEFAULT_REMIND_AFTER_MS, type MonitorSourceHandle, type MonitorStart } from "./monitor-subscription.ts";
-import { type InputModes, keyBytes, type Matcher, matches, pasteBytes, pressesOnlyCtrlC, type Step } from "./steps.ts";
+import { DEFAULT_REMIND_AFTER_MS } from "./monitor-subscription.ts";
+import { type InputModes, keyBytes, pasteBytes, pressesOnlyCtrlC, type Step } from "./steps.ts";
 
 export const STEP_FOREGROUND_MS = 10_000;
 const SETTLE_QUIET_MS = 1000;
 const ESCAPE_GAP_MS = 50;
-const MAX_WATCHED_LINES = 5000;
 
 const encoder = new TextEncoder();
 
@@ -15,13 +14,7 @@ export interface StepTerminal {
 	readonly outputClosed: { closed(): Promise<void> };
 	readonly lastOutputAt: number;
 	inputModes(): InputModes;
-	unseenLines(): readonly string[];
-	lineBeforeCursor(): string;
 	write(bytes: Uint8Array): boolean;
-	subscribeMonitor(
-		listener: { readonly watchesLines: boolean; lines(lines: readonly string[]): void; end(): void },
-		accept: (handle: MonitorSourceHandle) => boolean,
-	): Promise<MonitorStart>;
 }
 
 export type StopCause = "terminal_ended" | "cancelled";
@@ -43,58 +36,6 @@ function isInput(step: Step | undefined): boolean {
 	}
 }
 
-class OutputWatch {
-	private readonly seen: string[] = [];
-	private handle: MonitorSourceHandle | undefined;
-	private wake: (() => void) | undefined;
-	private ended = false;
-
-	constructor(
-		private readonly terminal: StepTerminal,
-		initial: readonly string[],
-	) {
-		this.add(initial);
-		void terminal
-			.subscribeMonitor({ watchesLines: true, lines: (lines) => this.add(lines), end: () => this.end() }, (handle) => {
-				this.handle = handle;
-				return true;
-			})
-			.then((start) => {
-				if (start !== "accepted") this.end();
-			});
-	}
-
-	private add(lines: readonly string[]): void {
-		const atCursor = this.terminal.lineBeforeCursor();
-		for (const line of lines) {
-			this.seen.push(atCursor.trimEnd() === line ? atCursor : line);
-		}
-		if (this.seen.length > MAX_WATCHED_LINES) this.seen.splice(0, this.seen.length - MAX_WATCHED_LINES);
-		this.wake?.();
-	}
-
-	private end(): void {
-		this.ended = true;
-		this.wake?.();
-	}
-
-	async find(matcher: Matcher, halted: AbortSignal): Promise<boolean> {
-		for (;;) {
-			if (this.seen.some((line) => matches(matcher, line))) return true;
-			if (this.ended || halted.aborted) return false;
-			const { promise, resolve } = Promise.withResolvers<void>();
-			this.wake = resolve;
-			halted.addEventListener("abort", () => resolve(), { once: true });
-			await promise;
-			this.wake = undefined;
-		}
-	}
-
-	close(): void {
-		this.handle?.cancel();
-	}
-}
-
 export class StepRun {
 	readonly finished: Promise<StepOutcome>;
 	readonly startedAt = Date.now();
@@ -103,7 +44,6 @@ export class StepRun {
 	private settled: StepOutcome | undefined;
 	private advanced: (() => void) | undefined;
 	private readonly halt = new AbortController();
-	private watch: OutputWatch | undefined;
 	private escapedAt = 0;
 	private inputAt = 0;
 
@@ -113,7 +53,6 @@ export class StepRun {
 		private readonly onInput: (bytes: Uint8Array) => void,
 	) {
 		this.finished = this.execute().then((outcome) => {
-			this.watch?.close();
 			this.settled = outcome;
 			return outcome;
 		});
@@ -162,7 +101,6 @@ export class StepRun {
 
 	private async perform({ action }: Step): Promise<boolean> {
 		if (action.kind === "exit") return this.awaitExit();
-		if (action.kind === "expect") return this.expect(action.matcher);
 		if (this.terminal.hasExited) return false;
 		switch (action.kind) {
 			case "line":
@@ -181,20 +119,8 @@ export class StepRun {
 	}
 
 	private async type(writes: ReadonlyArray<string | Uint8Array>): Promise<boolean> {
-		this.watchOutput();
 		for (const write of writes) if (!(await this.send(write))) return false;
 		return true;
-	}
-
-	private watchOutput(): void {
-		this.watch?.close();
-		this.watch = undefined;
-		for (const step of this.steps.slice(this.index + 1)) {
-			if (isInput(step)) return;
-			if (step.action.kind !== "expect") continue;
-			this.watch = new OutputWatch(this.terminal, []);
-			return;
-		}
 	}
 
 	private async send(input: string | Uint8Array): Promise<boolean> {
@@ -206,14 +132,6 @@ export class StepRun {
 		if (bytes.length === 1 && bytes[0] === 0x1b) this.escapedAt = this.inputAt;
 		this.onInput(bytes);
 		return true;
-	}
-
-	private async expect(matcher: Matcher): Promise<boolean> {
-		if (this.watch === undefined) {
-			if (this.terminal.hasExited) await this.terminal.outputClosed.closed();
-			this.watch = new OutputWatch(this.terminal, this.terminal.unseenLines());
-		}
-		return this.watch.find(matcher, this.halt.signal);
 	}
 
 	private async awaitExit(): Promise<boolean> {
