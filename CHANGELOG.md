@@ -11,6 +11,7 @@ All notable changes to this project. **Newest entries go on top.**
 - Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
 - `write_stdin`, `monitor`, `set_on_exit` and `kill_session` say that the agent's own open terminal of another plugin, such as a container session, is open, and name its `term://` address
 - A terminal closes as soon as its main process exits, and the processes it left in the background end with it
+- The end of an agent's run sends SIGHUP as well as SIGTERM, so interactive shells end at once instead of after 1 second; a program that handles only SIGTERM ends before its cleanup is done
 - `title` is optional for terminals; without it the command is the label
 - With 64 terminals open, opening another fails instead of ending an older one
 - `list_sessions` lists only the calling agent's open terminals; `read term://` lists all of them, closed ones included
