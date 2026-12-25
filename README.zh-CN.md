@@ -34,7 +34,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 ## 功能
 
-- **会话，而不是调用。** 带 `pty: true` 的 `bash` 在 PTY 中启动进程，在等待窗口内返回已有输出和一个随机生成、从不重用的 `job_id`；之后的轮次里，`terminal_steps` 在这个终端里输入文字、按键并等待输出，每行一个操作，一次调用可以写多行。状态与内容用 `read terminal_url` 读取，事件与完成用 `monitor` 等待。同时打开的多个终端只靠 id 区分。取消调用永远不会杀掉进程。调用不设 `timeout` 时终端没有截止时间，退出的进程也不会被重启。
+- **会话，而不是调用。** 带 `pty: true` 的 `bash` 在 PTY 中启动进程，在等待窗口内返回已有输出和一个随机生成、从不重用的 `job_id`；之后的轮次里，`terminal_steps` 在这个终端里输入文字和按键，每行一个操作，一次调用可以写多行。状态与内容用 `read terminal_url` 读取，输出与完成用 `monitor` 等待。同时打开的多个终端只靠 id 区分。取消调用永远不会杀掉进程。调用不设 `timeout` 时终端没有截止时间，退出的进程也不会被重启。
 - **终端归打开它的 agent 所有。** 只有这个 agent 能操作它，同一对话的每个 agent 都能读它；它的主进程退出、它被结束或到时、或这个 agent 的运行结束时，它就结束，留在后台的进程一并结束。见[终端生命周期](#terminal-lifecycle)。
 - **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp job。调用返回而终端仍打开时，omp 的 jobs 页面列出它，子 agent 的终端列在主 agent 名下；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。job 在那里有自己的 id（例如 `npm-test`），终端工具都不接受它。调用直接返回终端退出结果时不留下 job：此后 jobs 页面和 `wait` 都不再报告这个终端，也不会把它报告为结果从未读取。job 随终端结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上，不会拖住子 agent 的结果；但主 agent 显式调用 `wait` 时，会像等它的其他 job 一样等这个终端。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
 - **本会话的 shell。** 调用没有指定 `shell` 时，终端运行 omp 自己的 shell（bash 5.3 语法），从本会话之前的 `bash` 调用留下的状态启动：export 的变量、函数、别名以及本会话的 URL 路径（`local://`、`skill://` 等）都在。指定的 `shell` 只保留 export 的环境。`cmd` 会被拒绝，不会被启动。每个结果都写明启动所用的 shell，模型据此按该 shell 的语法写命令。

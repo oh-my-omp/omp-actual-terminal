@@ -63,10 +63,10 @@ results remain in English.
 
 - **Sessions, not calls.** `bash` with `pty: true` starts a process in a PTY
   and returns within its yield window with output so far and a random
-  `job_id`, never used twice; on later turns `terminal_steps` types, presses
-  keys and waits for output in that terminal, one operation per line, several
-  in one call. Read `terminal_url`
-  for state/content and use `monitor` for events or completion. Several open
+  `job_id`, never used twice; on later turns `terminal_steps` types and presses
+  keys in that terminal, one operation per line, several in one call. Read
+  `terminal_url` for state/content and use `monitor` to wait for output or
+  completion. Several open
   terminals are told apart by their ids alone. Cancelling a call never kills
   the process. A terminal has no deadline unless the call sets `timeout`, and a
   process that exits is never restarted.
