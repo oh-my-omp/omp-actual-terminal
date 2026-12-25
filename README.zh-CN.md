@@ -286,8 +286,7 @@ alias omp='omp --hide-thinking'
 | `paste <<END` | 粘贴后面的各行，直到只有 `END` 的一行；标记可以是任何单词。支持 bracketed paste 的程序会把它们作为一次粘贴收到。 |
 | `hex 1b 5b 41` | 发送这些字节。 |
 | `expect TEXT` | 等到新输出中有一行包含 TEXT。`expect /REGEX/` 等待 JavaScript 正则匹配。 |
-| `idle 2s` | 等到终端连续 2 秒没有输出。 |
-| `sleep 500ms` | 等待这么久。时长单位为 `ms`、`s`、`m`、`h`。 |
+| `idle 2s` | 等到终端连续 2 秒没有输出。时长单位为 `ms`、`s`、`m`、`h`。 |
 | `exit` | 等到终端结束。 |
 
 ```
@@ -299,7 +298,9 @@ key Ctrl+c
 
 **键名**有 `Enter`、`Escape`、`Tab`、`Backspace`、`Insert`、`Delete`、`Up`、`Down`、`Left`、`Right`、`Home`、`End`、`PageUp`、`PageDown`、`Space`、`Menu`、`F1` 到 `F35`，或直接写它键入的字符，例如 `q`。修饰键用 `+` 写在前面：`Ctrl+c`、`Shift+Tab`、`Alt+b`。名称不区分大小写；单个大写字母表示按住 Shift 的该键。
 
-`key Ctrl+c` 中断前台程序；行首的 `key Ctrl+d` 对按行读取的程序是文件结束；raw 模式的程序把两者都当作按键读取。
+`key Ctrl+c` 就是任何终端里的 Ctrl+c：随时都送到程序，不做别的事。它中断前台程序；行首的 `key Ctrl+d` 对按行读取的程序是文件结束；raw 模式的程序把两者都当作按键读取。
+
+`expect`、`idle` 和 `exit` 让本次调用的下一行等着。[`monitor`](#monitor) 是另一种等待：agent 去做别的事时，由它唤醒 agent。
 
 **`expect` 只接受新输出：**
 
@@ -322,11 +323,7 @@ steps: in the background at line 3: expect ready on
 steps_notice: one notice reports how they end; do not poll
 ```
 
-之后由一条 `steps_end` [终端通知](#terminal-notices)报告它们如何结束，并附上屏幕。它们没有截止时间；某个操作等待满 20 分钟时，发送一条 `steps_silent` 提醒。在它们结束之前，对该终端再次调用 `terminal_steps` 会以 `steps_running` 失败，除非第一行以 `key Ctrl+c` 开头。这样的调用停止它们，不发通知，向程序按下 Ctrl+c，并写明停在哪里：
-
-```
-interrupted: earlier steps stopped at line 3: expect ready on
-```
+之后由一条 `steps_end` [终端通知](#terminal-notices)报告它们如何结束，并附上屏幕。它们没有截止时间；某个操作等待满 20 分钟时，发送一条 `steps_silent` 提醒。在它们结束之前，对该终端再次调用 `terminal_steps` 会以 `steps_running` 失败，除非它只按 `key Ctrl+c`。这时按键送到程序，这些操作继续等待。
 
 **终端先结束时，**操作就停在那里。结果或通知写明那一行和每个未执行的行：
 
@@ -632,7 +629,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 - **剩余进程：**主进程退出时，它留在终端里的一切随之结束，包括 `nohup` 的、忽略 SIGHUP 的，以及交互 shell 的后台任务。`kill_session`、`timeout` 和 agent 的运行结束同样作用于这些进程。自己开了会话（`setsid`）的进程已离开终端，不受影响。
 - **终端已关闭**不会让宿主崩溃；对它的写入返回 `terminal_closed`。
 - **Esc** 中断当前等待，但会话继续运行；被中断的 `terminal_steps` 调用不再执行后面的操作。
-- **操作**在同一个终端里从不交错：`terminal_steps` 调用会等另一个仍在前台运行的调用返回；有操作在后台时则被拒绝，除非它的第一行以 `key Ctrl+c` 开头。
+- **操作**在同一个终端里从不交错：`terminal_steps` 调用会等另一个仍在前台运行的调用返回；有操作在后台时则被拒绝，除非它只按 `key Ctrl+c`。
 - **运行结束**时向该 agent 的每个终端发送 SIGTERM 和 SIGHUP，1 秒后对仍存活的发送 SIGKILL。交互 shell 立即结束；只处理 SIGTERM、不处理 SIGHUP 的程序也会立即结束，来不及完成收尾。此时仍在准备终端的 `bash` 调用什么都不启动。
 - **观察**按会话串行执行；流式更新、`read term://`、monitor 与 Tern Console 不消费普通观察。流式更新每 250 ms 检查一次，只在已解析屏幕、退出状态或字节计数自上一次更新后有变化时才发送。
 - **日志**是终端记录的一部分，位于对话产物目录的 `terminal.d/<job_id>.log`。日志保存会话的可读输出，而不是原始字节流：控制序列被去掉，`\r` 覆盖式进度刷新折叠为最终文本（尚未被覆盖的未结束行在 100 ms 无输出后按当时内容写入，之后对它的覆盖从新的一行开始），全屏（备用屏幕）程序的重绘被替换为 `[alternate screen entered]`、可选的最终屏幕快照和 `[alternate screen left]`（进程在备用屏幕内结束时为 `[alternate screen left at exit]`）。每个日志最大 8 MiB；超出后文件只保留最新的约 4 MiB，并在第一行写 `[log truncated: earlier <N> bytes omitted]`；保留部分从行边界开始，其中没有完整的更早一行时从字符边界开始。在 omp 的环境中设置 `OMP_ACTUAL_TERMINAL_RAW_LOG=1` 则改为写入原始字节流，同样以 8 MiB 为上限；请用不会执行控制序列的查看器查看原始日志，不要用 `cat`。

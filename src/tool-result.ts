@@ -10,7 +10,7 @@ import { formatBytes } from "@oh-my-pi/pi-utils";
 import type { CollectResult } from "./collect.ts";
 import type { OnExitPolicy } from "./completion.ts";
 import { oneLine, sanitizeOutputText } from "./output-safety.ts";
-import { placeText, reportLines, type StepPlace, type StepsReport } from "./step-report.ts";
+import { reportLines, type StepsReport } from "./step-report.ts";
 import { classifyReturn, NATURAL_ENDING } from "./terminal-lifecycle.ts";
 import type { TerminalObservation, TerminalScreenKind, TerminalView } from "./terminal-screen.ts";
 
@@ -74,7 +74,6 @@ export interface ProcessResultDetails extends OutputResultDetails {
 	monitor?: string;
 	backend?: string;
 	steps?: StepsReport;
-	interrupted_step?: StepPlace;
 }
 
 export interface KillResultDetails extends OutputResultDetails {
@@ -328,7 +327,6 @@ export function renderProcessResultText(shape: ProcessResultDetails): string {
 	if (shape.exit_code !== undefined) lines.push(`exit_code: ${shape.exit_code}`);
 	if (shape.signal) lines.push(`signal: ${safeMeta(shape.signal)}`);
 	if (shape.failure_message) lines.push(`failure: ${safeMeta(shape.failure_message)}`);
-	if (shape.interrupted_step) lines.push(`interrupted: earlier steps stopped at ${placeText(shape.interrupted_step)}`);
 	if (shape.steps) lines.push(...reportLines(shape.steps));
 	if (shape.on_exit) lines.push(`on_exit: ${safeMeta(shape.on_exit)}`);
 	if (shape.completion_notification) lines.push(`completion_notification: ${safeMeta(shape.completion_notification)}`);

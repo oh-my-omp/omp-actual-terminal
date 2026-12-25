@@ -120,7 +120,7 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 	it("lists every wrong line and sends nothing", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
 		const id = await open(h, ECHO);
-		const steps = "line sent\npress Enter\nkey Nope\nexpect /(/\nidle soon\nline x\ninterrupt\npaste <<END\nnever closed";
+		const steps = "line sent\npress Enter\nkey Nope\nexpect /(/\nidle soon\nline x\nsleep 5s\npaste <<END\nnever closed";
 		await assert.rejects(h.call("terminal_steps", { job_id: id, steps }), (error: unknown) => {
 			assert.ok(error instanceof Error);
 			for (const line of [2, 3, 4, 5, 7, 8]) assert.match(error.message, new RegExp(`^line ${line}: `, "m"));
@@ -261,19 +261,28 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.equal(h.notices().filter(({ body }) => body.kind === "steps_end").length, 1);
 	});
 
-	it("a leading Ctrl+c stops the background operations, reaches the program and reports where", { timeout: 40_000 }, async (t) => {
+	it("Ctrl+c reaches the program while operations wait in the background and leaves them waiting", { timeout: 40_000 }, async (t) => {
 		const h = await harness(t);
-		const id = await open(h, "trap 'echo caught' INT; echo ready; while :; do sleep 0.1; done");
-		await h.call("terminal_steps", { job_id: id, steps: "expect never\nline not-sent" });
-		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "line x\nkey Ctrl+c" }), /steps_running: .*`key Ctrl\+c`/);
-		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "key Enter Ctrl+c" }), /steps_running: /);
-		const { details, content } = await h.call("terminal_steps", { job_id: id, steps: "key Ctrl+c\nexpect caught" });
-		assert.deepEqual(details.steps, { state: "done", total: 2 });
-		assert.deepEqual(details.interrupted_step, { line: 1, source: "expect never" });
-		assert.match(content[0]?.type === "text" ? content[0].text : "", /interrupted: earlier steps stopped at line 1: expect never/);
-		await Bun.sleep(500);
+		const command = `n=0; trap 'n=$((n+1)); echo "caught=$n"' INT; echo ready; while [ $n -lt 2 ]; do sleep 0.1; done; read -r x; echo "got:$x"; sleep 100`;
+		const id = await open(h, command);
+		await h.call("terminal_steps", { job_id: id, steps: "expect caught=2\nline after" });
+		for (const steps of ["line x", "key Enter Ctrl+c", "key Ctrl+c\nexpect caught"]) {
+			await assert.rejects(
+				h.call("terminal_steps", { job_id: id, steps }),
+				/steps_running: .*line 1: expect caught=2.*`key Ctrl\+c`/,
+				steps,
+			);
+		}
+		const first = await h.call("terminal_steps", { job_id: id, steps: "key Ctrl+c" });
+		assert.deepEqual(first.details.steps, { state: "done", total: 1 });
+		assert.match(first.details.output, /caught=1/);
+		assert.doesNotMatch(first.details.output, /caught=2/);
 		assert.equal(stepsEnd(h), undefined);
-		assert.doesNotMatch(details.output, /not-sent/);
+		await h.call("terminal_steps", { job_id: id, steps: "key Ctrl+c" });
+		const notice = await until(() => stepsEnd(h));
+		assert.ok(notice.body.kind === "steps_end");
+		assert.deepEqual(notice.body.report, { state: "done", total: 2 });
+		assert.ok(notice.body.screenLines.some((line) => line.includes("got:after")));
 	});
 
 	it("stops at once when the terminal ends, in the foreground and in the background", { timeout: 40_000 }, async (t) => {
@@ -313,7 +322,7 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		const h = await harness(t);
 		const id = await open(h, ECHO);
 		const [first, second] = await Promise.all([
-			h.call("terminal_steps", { job_id: id, steps: "line one\nexpect got:one\nsleep 500ms" }),
+			h.call("terminal_steps", { job_id: id, steps: "line one\nexpect got:one\nidle 500ms" }),
 			h.call("terminal_steps", { job_id: id, steps: "line two\nexpect got:two" }),
 		]);
 		assert.doesNotMatch(first.details.output, /two/);

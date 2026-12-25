@@ -10,7 +10,6 @@ export type StepAction =
 	| { readonly kind: "hex"; readonly bytes: Uint8Array }
 	| { readonly kind: "expect"; readonly matcher: Matcher }
 	| { readonly kind: "idle"; readonly ms: number }
-	| { readonly kind: "sleep"; readonly ms: number }
 	| { readonly kind: "exit" };
 
 export interface Step {
@@ -30,7 +29,7 @@ export type ParsedSteps =
 
 type ParsedAction = { readonly kind: "ok"; readonly action: StepAction } | { readonly kind: "error"; readonly reason: string };
 
-export const STEP_NAMES = ["line", "text", "key", "paste", "hex", "expect", "idle", "sleep", "exit"] as const;
+export const STEP_NAMES = ["line", "text", "key", "paste", "hex", "expect", "idle", "exit"] as const;
 
 const MAX_DURATION_MS = 2_147_483_647;
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
@@ -78,9 +77,9 @@ function parseHex(value: string): ParsedAction {
 	return ok({ kind: "hex", bytes: new Uint8Array(Buffer.from(digits, "hex")) });
 }
 
-function parseTimed(kind: "idle" | "sleep", value: string): ParsedAction {
+function parseIdle(value: string): ParsedAction {
 	const ms = parseDuration(value);
-	return ms === undefined ? error(`${kind} needs a duration such as 500ms, 2s or 5m`) : ok({ kind, ms });
+	return ms === undefined ? error("idle needs a duration such as 500ms, 2s or 5m") : ok({ kind: "idle", ms });
 }
 
 function parseAction(name: string, value: string): ParsedAction {
@@ -98,8 +97,7 @@ function parseAction(name: string, value: string): ParsedAction {
 			return typeof matcher === "string" ? error(matcher) : ok({ kind: "expect", matcher });
 		}
 		case "idle":
-		case "sleep":
-			return parseTimed(name, value);
+			return parseIdle(value);
 		case "exit":
 			return value.trim() === "" ? ok({ kind: "exit" }) : error("exit takes nothing after it");
 		default:
@@ -120,7 +118,6 @@ function typedText(action: StepAction): string {
 			return new TextDecoder().decode(action.bytes);
 		case "expect":
 		case "idle":
-		case "sleep":
 		case "exit":
 			return "";
 	}
@@ -213,9 +210,8 @@ export function parseSteps(source: string): ParsedSteps {
 	return { kind: "ok", steps };
 }
 
-export function startsWithInterruptKey(steps: readonly Step[]): boolean {
-	const action = steps[0]?.action;
-	return action?.kind === "key" && encodeKey(action.keys[0]!, false) === "\x03";
+export function pressesOnlyCtrlC(steps: readonly Step[]): boolean {
+	return steps.every(({ action }) => action.kind === "key" && action.keys.every((key) => encodeKey(key, false) === "\x03"));
 }
 
 export function matches(matcher: Matcher, line: string): boolean {

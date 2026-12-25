@@ -1,5 +1,5 @@
 import { DEFAULT_REMIND_AFTER_MS, type MonitorSourceHandle, type MonitorStart } from "./monitor-subscription.ts";
-import { type InputModes, keyBytes, type Matcher, matches, pasteBytes, type Step } from "./steps.ts";
+import { type InputModes, keyBytes, type Matcher, matches, pasteBytes, pressesOnlyCtrlC, type Step } from "./steps.ts";
 
 export const STEP_FOREGROUND_MS = 10_000;
 const SETTLE_QUIET_MS = 1000;
@@ -24,7 +24,7 @@ export interface StepTerminal {
 	): Promise<MonitorStart>;
 }
 
-export type StopCause = "terminal_ended" | "interrupted" | "cancelled";
+export type StopCause = "terminal_ended" | "cancelled";
 
 export type StepOutcome =
 	| { readonly kind: "done" }
@@ -103,7 +103,6 @@ export class StepRun {
 	private settled: StepOutcome | undefined;
 	private advanced: (() => void) | undefined;
 	private readonly halt = new AbortController();
-	private haltCause: StopCause = "cancelled";
 	private watch: OutputWatch | undefined;
 	private escapedAt = 0;
 	private inputAt = 0;
@@ -136,11 +135,8 @@ export class StepRun {
 		return this.executed;
 	}
 
-	async stop(cause: StopCause): Promise<StepOutcome> {
-		if (!this.halt.signal.aborted) {
-			this.haltCause = cause;
-			this.halt.abort();
-		}
+	async cancel(): Promise<StepOutcome> {
+		this.halt.abort();
 		return this.finished;
 	}
 
@@ -158,7 +154,7 @@ export class StepRun {
 	private stopped(): StepOutcome {
 		return {
 			kind: "stopped",
-			cause: this.halt.signal.aborted ? this.haltCause : "terminal_ended",
+			cause: this.halt.signal.aborted ? "cancelled" : "terminal_ended",
 			at: this.current,
 			notRun: this.steps.slice(this.index + 1),
 		};
@@ -181,8 +177,6 @@ export class StepRun {
 				return this.type([action.bytes]);
 			case "idle":
 				return this.quiet(action.ms, Number.POSITIVE_INFINITY);
-			case "sleep":
-				return this.pause(action.ms);
 		}
 	}
 
@@ -277,7 +271,7 @@ export class StepsBusyError extends Error {
 
 	constructor(terminalId: string, at: Step) {
 		super(
-			`steps_running: terminal ${terminalId} still runs earlier operations in the background, now at line ${at.line}: ${at.source}. Nothing was sent. Wait for their notice, or start the new operations with \`key Ctrl+c\`, which stops them and interrupts the program.`,
+			`steps_running: terminal ${terminalId} still runs earlier operations in the background, now at line ${at.line}: ${at.source}. Nothing was sent. Wait for their notice; until then this terminal takes only \`key Ctrl+c\`.`,
 		);
 		this.name = "StepsBusyError";
 	}
@@ -286,24 +280,18 @@ export class StepsBusyError extends Error {
 export class StepRuns {
 	private readonly slots = new Map<string, Slot>();
 
-	async start(
-		terminalId: string,
-		interrupts: boolean,
-		open: () => StepRun,
-	): Promise<{ readonly run: StepRun; readonly interrupted: Step | undefined }> {
-		let interrupted: Step | undefined;
+	async start(terminalId: string, steps: readonly Step[], open: () => StepRun): Promise<StepRun> {
 		for (let slot = this.slots.get(terminalId); slot !== undefined; slot = this.slots.get(terminalId)) {
 			if (slot.phase === "foreground") {
 				await slot.released.promise;
 				continue;
 			}
-			if (!interrupts) throw new StepsBusyError(terminalId, slot.run.current);
-			interrupted = slot.run.current;
-			await this.drop(terminalId, "interrupted");
+			if (!pressesOnlyCtrlC(steps)) throw new StepsBusyError(terminalId, slot.run.current);
+			return open();
 		}
 		const run = open();
 		this.slots.set(terminalId, { run, phase: "foreground", released: Promise.withResolvers(), reminder: undefined, muted: false });
-		return { run, interrupted };
+		return run;
 	}
 
 	release(terminalId: string, run: StepRun): void {
@@ -337,15 +325,15 @@ export class StepRuns {
 		slot.reminder.unref?.();
 	}
 
-	async drop(terminalId: string, cause: StopCause): Promise<void> {
+	async drop(terminalId: string): Promise<void> {
 		const slot = this.slots.get(terminalId);
 		if (slot === undefined) return;
 		slot.muted = true;
-		await slot.run.stop(cause);
+		await slot.run.cancel();
 		this.release(terminalId, slot.run);
 	}
 
 	shutdown(): void {
-		for (const terminalId of [...this.slots.keys()]) void this.drop(terminalId, "cancelled");
+		for (const terminalId of [...this.slots.keys()]) void this.drop(terminalId);
 	}
 }
