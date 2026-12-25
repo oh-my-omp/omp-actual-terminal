@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
 ### Added
 
 - Added `terminal_steps` to type text, press keys and wait until the terminal is quiet or ends in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result; until then the terminal takes only `key Ctrl+c`, which reaches the program and leaves the rest waiting. `monitor` waits for particular output
