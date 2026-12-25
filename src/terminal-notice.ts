@@ -4,6 +4,7 @@ import { formatElapsed, formatElapsedUi } from "./format-time.ts";
 import { element, nodeText } from "./nodes.ts";
 import { tr } from "./omomp-shared/i18n.ts";
 import { outputLine } from "./output-safety.ts";
+import { placeText, reportLines, type StepPlace, StepPlaceSchema, type StepsReport, StepsReportSchema } from "./step-report.ts";
 import { DEFAULT_NOTICE_TEMPLATE, DEFAULT_STOP_CONFIG, fillTemplate, type NoticeTemplateField, type StopConfig } from "./stop-config.ts";
 import type { StopReason } from "./stop-reasons.ts";
 import type { NotificationProtocol, NotificationUrgency, ProgramStatusKind } from "./terminal-protocol.ts";
@@ -77,6 +78,14 @@ export type NoticeBody =
 			readonly screenLines: readonly string[];
 	  }
 	| { readonly kind: "monitor_judge_failed"; readonly monitor: MonitorReturns; readonly detail: string }
+	| { readonly kind: "steps_end"; readonly report: StepsReport; readonly screenLines: readonly string[] }
+	| {
+			readonly kind: "steps_silent";
+			readonly at: StepPlace;
+			readonly silentMs: number;
+			readonly lastOutputAgoMs: number;
+			readonly screenLines: readonly string[];
+	  }
 	| {
 			readonly kind: "input_wait";
 			readonly command: string;
@@ -185,6 +194,14 @@ const NoticeBodySchema = Type.Union([
 	}),
 	Type.Object({ kind: Type.Literal("monitor_judge_match"), monitor: MonitorSchema, screenLines: LinesSchema }),
 	Type.Object({ kind: Type.Literal("monitor_judge_failed"), monitor: MonitorSchema, detail: Type.String() }),
+	Type.Object({ kind: Type.Literal("steps_end"), report: StepsReportSchema, screenLines: LinesSchema }),
+	Type.Object({
+		kind: Type.Literal("steps_silent"),
+		at: StepPlaceSchema,
+		silentMs: Type.Number(),
+		lastOutputAgoMs: Type.Number(),
+		screenLines: LinesSchema,
+	}),
 	Type.Object({
 		kind: Type.Literal("input_wait"),
 		command: Type.String(),
@@ -356,6 +373,13 @@ function noticeReason(body: NoticeBody, localized = false): string {
 				`monitor judge failed, monitor ended: ${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
 				`monitor 判定失败，monitor 已结束：${outputLine(body.detail, MAX_FAILURE_CHARS)}`,
 			);
+		case "steps_end":
+			return stepsEndReason(body.report, t);
+		case "steps_silent":
+			return t(
+				`terminal_steps has waited ${elapsed(body.silentMs)} at ${placeText(body.at)}`,
+				`terminal_steps 已在第 ${body.at.line} 行等待 ${elapsed(body.silentMs)}：${outputLine(body.at.source, MAX_META_CHARS)}`,
+			);
 		case "input_wait":
 			return t(
 				`appears to be waiting for input: ${promptLabel(body.prompt, false)}, screen unchanged for ${Math.round(body.quietMs / 1000)}s`,
@@ -377,10 +401,24 @@ function noticeReason(body: NoticeBody, localized = false): string {
 	}
 }
 
+function stepsEndReason(report: StepsReport, t: (en: string, zh: string) => string): string {
+	switch (report.state) {
+		case "done":
+			return t(`terminal_steps done: all ${report.total} operations ran`, `terminal_steps 已完成：${report.total} 个操作全部执行`);
+		case "background":
+			return t(`terminal_steps running at ${placeText(report.at)}`, `terminal_steps 正在执行第 ${report.at.line} 行`);
+		case "stopped":
+			return t(
+				`terminal_steps stopped at ${placeText(report.at)}`,
+				`terminal_steps 停在第 ${report.at.line} 行：${outputLine(report.at.source, MAX_META_CHARS)}`,
+			);
+	}
+}
+
 function programStatusGuidance(state: ProgramWakeState): string {
 	switch (state) {
 		case "blocked":
-			return "Answer with write_stdin or read the terminal; a permission or auth request may need the user's decision. Not repeated for the same status.";
+			return "Answer with terminal_steps or read the terminal; a permission or auth request may need the user's decision. Not repeated for the same status.";
 		case "done":
 			return "Read the terminal for the result.";
 		case "error":
@@ -425,12 +463,20 @@ function noticeLines(body: NoticeBody): readonly string[] {
 				`waiting for ${watchText(body.monitor.watch, false)}; ${returnsText(body.monitor.returns, body.monitor.maxReturns)}`,
 				"The process keeps running. Read the terminal, call monitor again, or wait another way.",
 			];
+		case "steps_end":
+			return [...reportLines(body.report), ...(body.screenLines.length ? [`screen ${OUTPUT_LABEL}`, ...body.screenLines] : [])];
+		case "steps_silent":
+			return [
+				`last output ${formatElapsed(body.lastOutputAgoMs, "nearest")} ago`,
+				...(body.screenLines.length ? [`screen ${OUTPUT_LABEL}`, ...body.screenLines] : []),
+				"The operations stay in the background. To stop them, call terminal_steps with `interrupt` as the first line. Sent once per operation.",
+			];
 		case "input_wait":
 			return [
 				commandLine(body.command),
 				OUTPUT_LABEL,
 				...body.lines,
-				"Answer with write_stdin (Enter is \\r; dialogs take Tab, arrows, Space), read the terminal for the full screen, or kill_session. Not repeated for this screen.",
+				"Answer with terminal_steps (`line TEXT` types and presses Enter; dialogs take `key Tab`, `key Up`, `key Space`), read the terminal for the full screen, or kill_session. Not repeated for this screen.",
 			];
 		case "program_status":
 			return [
@@ -542,6 +588,8 @@ export function isTerminalProblem(body: NoticeBody): boolean {
 		case "monitor_silent":
 		case "monitor_judge_match":
 		case "monitor_judge_failed":
+		case "steps_end":
+		case "steps_silent":
 		case "input_wait":
 		case "terminal_notification":
 			return false;
@@ -562,6 +610,8 @@ function mergeKey(notice: TerminalNotice, sequence: number): string {
 		case "monitor_silent":
 		case "monitor_judge_match":
 		case "monitor_judge_failed":
+		case "steps_end":
+		case "steps_silent":
 		case "terminal_notification":
 			return `#${sequence}`;
 	}

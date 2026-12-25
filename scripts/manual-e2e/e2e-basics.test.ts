@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { EmptyPollRemovedError } from "../../src/index.ts";
 import { createHarness, type Harness, projectionAt, textOf, waitFor } from "../../tests/harness.ts";
 
 function monitorEndText(h: Harness): string | undefined {
@@ -23,7 +22,7 @@ describe("terminal basics", () => {
 		await h.shutdown();
 	});
 
-	it("rejects zero-byte input before observation and preserves later input", async () => {
+	it("rejects invalid steps before terminal lookup and preserves unread output for a later call", async () => {
 		const started = await h.call("bash", {
 			pty: true,
 			title: "Test command",
@@ -34,20 +33,19 @@ describe("terminal basics", () => {
 		assert.ok(typeof sid === "string");
 		assert.ok(typeof url === "string");
 		assert.ok(await waitFor(async () => (await projectionAt(url)).screenLines.some((line) => line.includes("unobserved-marker"))));
-		for (const input of [{}, { chars: "" }, { chars_b64: "" }, { chars_b64: " \n" }]) {
-			await assert.rejects(h.call("write_stdin", { job_id: sid, ...input }), (error: unknown) => {
-				assert.ok(error instanceof EmptyPollRemovedError);
-				assert.equal(error.code, "empty_poll_removed");
-				assert.ok(error.message.includes(`read ${url}`), error.message);
-				assert.match(error.message, /monitor/);
+		for (const steps of ["", "bogus"]) {
+			await assert.rejects(h.call("terminal_steps", { job_id: sid, steps }), (error: unknown) => {
+				assert.ok(error instanceof Error);
+				assert.match(error.message, /invalid_steps/);
 				return true;
 			});
 		}
-		const after = await h.call("write_stdin", { job_id: sid, chars: "after\n" });
+		await assert.rejects(h.call("terminal_steps", { job_id: "0f3c9a5d7b21", steps: "" }), /invalid_steps/);
+		await assert.rejects(h.call("terminal_steps", { job_id: "0f3c9a5d7b21", steps: "text x" }), /unknown_terminal/);
+		const after = await h.call("terminal_steps", { job_id: sid, steps: "line after" });
 		assert.equal(after.details.running, true);
 		assert.match(after.details.output, /unobserved-marker/);
 		assert.match(after.details.output, /after/);
-		await assert.rejects(h.call("write_stdin", { job_id: "0f3c9a5d7b21", chars: "x" }), /unknown_terminal/);
 	});
 
 	it("short-lived command returns exit_code, running false and its job_id", async () => {
@@ -110,14 +108,14 @@ describe("terminal basics", () => {
 		assert.ok(await waitFor(() => monitorEndText(h) !== undefined));
 	});
 
-	it("write_stdin sends input and terminal EOF to cat", async () => {
+	it("terminal_steps sends input and terminal EOF to cat", async () => {
 		const started = await h.call("bash", { pty: true, title: "Test command", command: "stty -echo; exec cat", yield_time_ms: 300 });
 		const sid = started.details.job_id;
 		assert.ok(typeof sid === "string", `got ${JSON.stringify(started.details)}`);
-		const echoed = await h.call("write_stdin", { job_id: sid, chars: "hello from stdin\n", yield_time_ms: 400 });
+		const echoed = await h.call("terminal_steps", { job_id: sid, steps: "line hello from stdin" });
 		assert.ok(echoed.details.output.includes("hello from stdin"), `got ${JSON.stringify(echoed.details)}`);
 		assert.ok(typeof echoed.details.job_id === "string");
-		const ended = await h.call("write_stdin", { job_id: sid, chars: "\x04", yield_time_ms: 5000 });
+		const ended = await h.call("terminal_steps", { job_id: sid, steps: "key Ctrl+d\nexit" });
 		assert.equal(ended.details.exit_code, 0);
 		assert.equal(ended.details.running, false);
 		assert.equal(ended.details.job_id, sid);

@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert";
 import { afterEach, describe, it } from "node:test";
-import { EmptyPollRemovedError } from "../../src/index.ts";
 import { createHarness, type Harness, type HarnessOptions, projectionAt, textOf, waitFor } from "../../tests/harness.ts";
 
 const live = new Set<Harness>();
@@ -73,7 +72,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(!message.content.includes("BYE"), "wake must not contain raw stdout");
 		assert.ok(r1.details.terminal_url);
 		assert.ok(message.content.includes(`read ${r1.details.terminal_url}`));
-		assert.doesNotMatch(message.content, /write_stdin/);
+		assert.doesNotMatch(message.content, /terminal_steps/);
 
 		const projection = await projectionAt(r1.details.terminal_url);
 		assert.ok(projection.screenLines.some((line) => line.includes("BYE")));
@@ -86,24 +85,24 @@ describe("bash pty on_exit", () => {
 		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.5", yield_time_ms: 250, on_exit: "wake" });
 		const sid = r1.details.job_id;
 		assert.ok(typeof sid === "string");
-		const r2 = await h.call("write_stdin", { job_id: sid, chars: "x", yield_time_ms: 5000 }, { toolCallId: "observe" });
+		const r2 = await h.call("terminal_steps", { job_id: sid, steps: "text x\nexit" }, { toolCallId: "observe" });
 		assert.equal(r2.details.exit_code, 0);
 		assert.equal(r2.details.completion_delivery, "direct");
 		assert.equal(r2.details.on_exit_wake, "consumed");
-		await h.emit({ type: "tool_execution_end", toolCallId: "observe", toolName: "write_stdin", result: r2, isError: false });
+		await h.emit({ type: "tool_execution_end", toolCallId: "observe", toolName: "terminal_steps", result: r2, isError: false });
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 0);
 	});
 
-	it("input attachment window first, then exit: wake remains armed exactly once", async () => {
+	it("input attachment window first, then exit: wake remains armed exactly once", { timeout: 15_000 }, async () => {
 		const h = await started();
-		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 1.2", yield_time_ms: 250, on_exit: "wake" });
+		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 2.2", yield_time_ms: 250, on_exit: "wake" });
 		const sid = r1.details.job_id;
 		assert.ok(typeof sid === "string");
-		const r2 = await h.call("write_stdin", { job_id: sid, chars: "x", yield_time_ms: 250 }, { toolCallId: "observe" });
+		const r2 = await h.call("terminal_steps", { job_id: sid, steps: "text x" }, { toolCallId: "observe" });
 		assert.equal(r2.details.job_id, sid);
 		assert.equal(r2.details.completion_notification, "armed");
-		await h.emit({ type: "tool_execution_end", toolCallId: "observe", toolName: "write_stdin", result: r2, isError: false });
+		await h.emit({ type: "tool_execution_end", toolCallId: "observe", toolName: "terminal_steps", result: r2, isError: false });
 		assert.ok(await waitFor(() => h.sent.length === 1), "wake after later exit");
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 1, "exactly one");
@@ -114,12 +113,12 @@ describe("bash pty on_exit", () => {
 		);
 	});
 
-	it("rejected zero-byte input keeps the wake armed; later exit sends exactly one wake", async () => {
+	it("rejected invalid steps keeps the wake armed; later exit sends exactly one wake", async () => {
 		const h = await started();
 		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 1.2", yield_time_ms: 250, on_exit: "wake" });
 		const sid = r1.details.job_id;
 		assert.ok(typeof sid === "string");
-		await assert.rejects(h.call("write_stdin", { job_id: sid }), EmptyPollRemovedError);
+		await assert.rejects(h.call("terminal_steps", { job_id: sid, steps: "" }), /invalid_steps/);
 		assert.ok(await waitFor(() => h.sent.length === 1), "wake after later exit");
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 1);
@@ -132,12 +131,12 @@ describe("bash pty on_exit", () => {
 		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.4", yield_time_ms: 250, on_exit: "wake" });
 		const sid = r1.details.job_id;
 		assert.ok(typeof sid === "string");
-		const r2 = await h.call("write_stdin", { job_id: sid, chars: "x", yield_time_ms: 10_000 }, { toolCallId: "observe" });
+		const r2 = await h.call("terminal_steps", { job_id: sid, steps: "text x\nexit" }, { toolCallId: "observe" });
 		assert.equal(r2.details.exit_code, 0);
 		await h.emit({
 			type: "tool_execution_end",
 			toolCallId: "observe",
-			toolName: "write_stdin",
+			toolName: "terminal_steps",
 			result: { content: [{ type: "text", text: "Failed to deliver terminal result" }] },
 			isError: true,
 		});

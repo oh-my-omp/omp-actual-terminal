@@ -24,7 +24,7 @@ So a subagent must not hand in its result while something it started in a termin
 ## Notices
 
 - Notices name a terminal by `job_id` and its label. While you work they arrive between your steps, after the current tool results; when you are idle, a notice wakes you. They are not addressed to the user and need no reply.
-- An abnormal return (non-zero exit, signal, failure, or `timeout`) is reported at once; a normal one is not. An end after your own `kill_session`, or after you wrote Ctrl-C (`\x03`) or Ctrl-\ (`\x1c`) with `write_stdin`, is normal; input you write after the interrupt makes a later failure abnormal again.
+- An abnormal return (non-zero exit, signal, failure, or `timeout`) is reported at once; a normal one is not. An end after your own `kill_session`, or after you pressed `Ctrl+c` or `Ctrl+\` with `terminal_steps`, is normal; input you write after the interrupt makes a later failure abnormal again.
 - When the main agent's final response shows the task finished, only an abnormal return or an error its program reports wakes it until its next run; armed wakes, monitors and input prompts are settled without a notice.
 - In the main agent, `wait` counts running terminals among your jobs, so it blocks while a server or watcher runs; to wait for a terminal's output or end, use `monitor`.
 

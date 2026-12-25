@@ -5,6 +5,7 @@ import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monit
 import { Gate, Notify } from "./notify.ts";
 import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type SpawnedChild, spawnChild } from "./pty.ts";
 import { SessionLog } from "./session-log.ts";
+import type { InputModes } from "./steps.ts";
 import type { NoticeAlert } from "./terminal-notice.ts";
 import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
 import {
@@ -439,6 +440,18 @@ export class ExecSession {
 
 	applicationCursorKeys(): boolean {
 		return this.screen?.applicationCursorKeys() ?? false;
+	}
+
+	inputModes(): InputModes {
+		return this.screen?.inputModes() ?? { applicationCursorKeys: false, bracketedPaste: false };
+	}
+
+	lineBeforeCursor(): string {
+		return this.screen?.lineBeforeCursor() ?? "";
+	}
+
+	unseenLines(): readonly string[] {
+		return this.screen?.unseenLines() ?? [];
 	}
 
 	screenRevision(): number | undefined {

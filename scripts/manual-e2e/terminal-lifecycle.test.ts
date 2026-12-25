@@ -101,7 +101,7 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 	it("a return after the agent's own Ctrl-C is a normal ending, not an abnormal return", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "sleep 300", "interrupted");
-		await h.call("write_stdin", { job_id: sid, chars: "\u0003", yield_time_ms: 250 });
+		await h.call("terminal_steps", { job_id: sid, steps: "key Ctrl+c\nexit" });
 		assert.ok(await waitFor(async () => (await listed(h, sid)) === undefined), "Ctrl-C ended the terminal");
 		await settle();
 		assert.equal(notices(h, "abnormal_return").length, 0);
@@ -111,9 +111,9 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 	it("input after an interrupt the program survived lets a later failure count as abnormal", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "trap '' INT; read line; exit 3", "survives interrupt");
-		await h.call("write_stdin", { job_id: sid, chars: "\u0003", yield_time_ms: 250 });
+		await h.call("terminal_steps", { job_id: sid, steps: "key Ctrl+c" });
 		assert.ok((await listed(h, sid)) !== undefined, "the program ignored the interrupt");
-		await h.call("write_stdin", { job_id: sid, chars: "go\r", yield_time_ms: 250 });
+		await h.call("terminal_steps", { job_id: sid, steps: "line go\nexit" });
 		assert.ok(await waitFor(() => notices(h, "abnormal_return").length === 1));
 		assert.match(reasonFor(h, "abnormal_return"), /exit_code=3/);
 	});
@@ -131,10 +131,10 @@ describe("terminal lifecycle", { skip: process.platform === "win32" }, () => {
 		assert.match(messageText(message), /needle-line/);
 	});
 
-	it("a write_stdin result that shows an abnormal return is an error result", async () => {
+	it("a terminal_steps result that shows an abnormal return is an error result", async () => {
 		const h = await started();
 		const { sid } = await startBackground(h, "read line; exit 5", "refused");
-		const answered = await h.call("write_stdin", { job_id: sid, chars: "no\r", yield_time_ms: 2000 });
+		const answered = await h.call("terminal_steps", { job_id: sid, steps: "line no\nexit" });
 		assert.equal(answered.details.job_id, sid);
 		assert.equal(answered.details.exit_code, 5);
 		assert.equal(answered.details.running, false);

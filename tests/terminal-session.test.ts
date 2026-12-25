@@ -72,14 +72,14 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		const h = await started(t);
 		const ids = [await openId(h, { command: "cat" }), await openId(h, { command: "cat" }), await openId(h, { command: "cat" })];
 		assert.equal(new Set(ids).size, 3);
-		for (const [index, id] of ids.entries()) await h.call("write_stdin", { job_id: id, chars: `only-${index}\r` });
+		for (const [index, id] of ids.entries()) await h.call("terminal_steps", { job_id: id, steps: `line only-${index}` });
 		for (const [index, id] of ids.entries()) {
 			const text = await screenOf(h, id, new RegExp(`only-${index}`));
 			assert.deepEqual([...new Set(text.match(/only-\d/g))], [`only-${index}`]);
 		}
 		for (const row of terminalRows(h)) {
 			for (const address of [row.id, "cat"]) {
-				await assert.rejects(h.call("write_stdin", { job_id: address, chars: "x\r" }), /unknown_terminal/);
+				await assert.rejects(h.call("terminal_steps", { job_id: address, steps: "line x" }), /unknown_terminal/);
 				await assert.rejects(h.call("kill_session", { job_id: address }), /unknown_terminal/);
 			}
 		}
@@ -105,18 +105,18 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		const [listed] = (await h.call("list_sessions", {})).details.sessions;
 		const shell = listed?.pid;
 		assert.ok(shell !== undefined);
-		await h.call("write_stdin", {
+		await h.call("terminal_steps", {
 			job_id: id,
-			chars: "(trap '' HUP TERM; sh -c 'echo bg=$PPID.'; while :; do sleep 1; done) & echo ready.\r",
+			steps: "line (trap '' HUP TERM; sh -c 'echo bg=$PPID.'; while :; do sleep 1; done) & echo ready.",
 		});
 		const screen = await screenOf(h, id, /bg=\d+\./);
 		const pid = Number(/bg=(\d+)\./.exec(screen)?.[1]);
 		assert.ok(await waitFor(() => alive(pid) && sessionGroups(shell).has(pid), 2000), "the job runs in a process group of its own");
-		const { details } = await h.call("write_stdin", { job_id: id, chars: "exit 0\r", yield_time_ms: 5000 });
+		const { details } = await h.call("terminal_steps", { job_id: id, steps: "line exit 0\nexit" });
 		assert.deepEqual([details.job_id, details.running, details.exit_code], [id, false, 0]);
 		assert.ok(await waitFor(() => !alive(pid), 3000), "the job ignores SIGHUP and SIGTERM and ends with the terminal");
 		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
-		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x" }), /terminal_closed/);
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "text x" }), /terminal_closed/);
 		await Bun.sleep(350);
 		const removedKinds = ["unread", "reclaim_due", "reclaimed"];
 		assert.deepEqual(
@@ -153,7 +153,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 			(await h.call("list_sessions", {})).details.sessions.map((session) => session.job_id),
 			[id],
 		);
-		const answered = await h.call("write_stdin", { job_id: id, chars: "secret\r", yield_time_ms: 1000 });
+		const answered = await h.call("terminal_steps", { job_id: id, steps: "line secret\nexit" });
 		assert.equal(answered.details.running, false);
 		assert.equal(answered.details.exit_code, 0);
 	});
@@ -189,14 +189,14 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		);
 		assert.ok(await waitFor(() => !alive(main) && !alive(bg), 3000));
 		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
-		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x" }), /terminal_closed/);
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "text x" }), /terminal_closed/);
 	});
 
 	it("ends interactive shells with the run before the SIGKILL grace is over, and keeps their screens", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
 		const ids = [await openId(h, { command: SHELL }), await openId(h, { command: SHELL })];
 		for (const [index, id] of ids.entries()) {
-			await h.call("write_stdin", { job_id: id, chars: `echo kept-$((40 + ${index}))\r` });
+			await h.call("terminal_steps", { job_id: id, steps: `line echo kept-$((40 + ${index}))` });
 			await screenOf(h, id, new RegExp(`kept-4${index}`));
 		}
 		const start = performance.now();
@@ -210,7 +210,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		}
 	});
 
-	it("answers a write_stdin while the terminal is closing with the final result", { timeout: 20_000 }, async (t) => {
+	it("answers a terminal_steps call while the terminal is closing with the final result", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
 		const command = "set -m; (trap '' HUP TERM; sh -c 'echo job=$PPID.'; while :; do sleep 1; done) & echo main=$$.; sleep 0.5; exit 7";
 		const { details } = await h.call("bash", { command, pty: true, yield_time_ms: 250 });
@@ -224,14 +224,14 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		assert.ok(await waitFor(() => !alive(main), 3000), "the main process has exited");
 		assert.ok(alive(job), "the leftover holds the closing terminal");
 		assert.ok(h.activated.store().get(id) !== undefined, "the terminal is still open while closing");
-		const written = await h.call("write_stdin", { job_id: id, chars: "x\r", yield_time_ms: 3000 });
+		const written = await h.call("terminal_steps", { job_id: id, steps: "exit" });
 		assert.ok(await waitFor(() => !alive(job), 2000));
 		assert.deepEqual([written.details.job_id, written.details.running, written.details.exit_code], [id, false, 7]);
 		assert.equal(written.details.status, "exited");
 		assert.doesNotMatch(written.details.failure_message ?? "", /PTY write failed/);
 	});
 
-	it("answers a write_stdin after the terminal closed with terminal_closed", { timeout: 15_000 }, async (t) => {
+	it("answers terminal_steps after the terminal closed with terminal_closed", { timeout: 15_000 }, async (t) => {
 		const h = await started(t);
 		const { details } = await h.call("bash", { command: "sleep 0.2; exit 3", pty: true, yield_time_ms: 10_000 });
 		const id = details.job_id;
@@ -247,7 +247,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 				}
 			}, 3000),
 		);
-		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x\r" }), new RegExp(`terminal_closed: .*term://${id}`));
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "text x" }), new RegExp(`terminal_closed: .*term://${id}`));
 	});
 
 	it("does not call the agent's own open terminal of another plugin closed", { timeout: 15_000 }, async (t) => {
@@ -264,7 +264,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		t.after(() => other.kill("SIGKILL"));
 		assert.match(await h.readUrl(`term://${other.id}`), /agent Main \[open/);
 		const calls = [
-			["write_stdin", { job_id: other.id, chars: "x\r" }],
+			["terminal_steps", { job_id: other.id, steps: "line x" }],
 			["set_on_exit", { job_id: other.id, on_exit: "none" }],
 			["monitor", { job_id: other.id }],
 			["kill_session", { job_id: other.id }],
@@ -301,7 +301,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		const id = await openId(h, { command: SHELL, yield_time_ms: 800 });
 		const monitor = await h.call("monitor", { job_id: id, condition: "READY_OK" });
 		assert.equal(monitor.details.status, "started");
-		await h.call("write_stdin", { job_id: id, chars: "printf 'READY_%s\\n' OK\r" });
+		await h.call("terminal_steps", { job_id: id, steps: "line printf 'READY_%s\\n' OK" });
 		assert.ok(await waitFor(() => h.notices().some((notice) => notice.body.kind === "monitor_match"), 3000));
 		const notice = h.notices().find((entry) => entry.body.kind === "monitor_match");
 		assert.ok(notice !== undefined);
