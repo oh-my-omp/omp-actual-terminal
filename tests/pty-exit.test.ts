@@ -59,7 +59,7 @@ describe("the main process of a terminal exits", { skip: IS_WINDOWS }, () => {
 	});
 
 	it("ends a leftover that ignores SIGTERM and SIGHUP", async () => {
-		const terminal = open(["bash", "-c", "set -m; (trap '' TERM HUP; echo JOB=$BASHPID; while :; do sleep 1; done) & read"]);
+		const terminal = open(["bash", "-c", "set -m; (trap '' TERM HUP; sh -c 'echo JOB=$PPID'; while :; do sleep 1; done) & read"]);
 		const job = await printedPid(terminal, "JOB");
 		terminal.send("");
 		await terminal.exit;
