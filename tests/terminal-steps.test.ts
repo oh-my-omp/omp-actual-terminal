@@ -141,14 +141,8 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.match(pasted.details.output, /2\s+0\s+0\s+~\s+a\s+b\s+\\n\s+c\s+d/);
 	});
 
-	it("does not accept old screen text or the echo of its own input", { timeout: 40_000 }, async (t) => {
+	it("does not accept old screen text", { timeout: 40_000 }, async (t) => {
 		const h = await harness(t);
-		const normal = await open(h, `echo ready; read -r x; sleep 1; echo "done:$x"; sleep 100`);
-		const started = Date.now();
-		const answered = await h.call("terminal_steps", { job_id: normal, steps: "line token\nexpect token" });
-		assert.ok(Date.now() - started >= 900, "the echo must not satisfy expect");
-		assert.match(answered.details.output, /done:token/);
-
 		const full = await open(h, FULL_SCREEN);
 		const stale = await h.call("terminal_steps", { job_id: full, steps: "expect old text" });
 		assert.equal(stale.details.steps?.state, "background");
@@ -156,38 +150,40 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(redrawn.details.steps, { state: "done", total: 3 });
 	});
 
-	it("waits for the answer whichever operations typed the text", { timeout: 60_000 }, async (t) => {
+	it("refuses an expect that the typed text would satisfy, whichever operations type it", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
-		const typed: ReadonlyArray<readonly [string, string]> = [
-			["text token\nkey Enter", "token"],
-			["text to\ntext ken\nkey Enter", "token"],
-			["paste <<END\ntoken\nEND\nkey Enter", "token"],
-			["key h i\nkey Enter", "hi"],
-			["key h i Enter", "hi"],
-			["hex 68 69 0d", "hi"],
-			["line hi", "hi"],
+		const id = await open(h, ECHO);
+		const typed: ReadonlyArray<readonly [string, string, number]> = [
+			["line sleep 3; echo token", "token", 2],
+			["line sleep 3; echo token", "/tok.n$/", 2],
+			["line echo token\nline sleep 3\nidle 1s", "token", 4],
+			["text to\ntext ken\nkey Enter", "token", 4],
+			["paste <<END\none\ntoken\nEND", "token", 5],
+			["key h i Enter", "hi", 2],
+			["hex 68 69 0d", "hi", 2],
+			["line hi\nexpect got:hi", "hi", 3],
 		];
-		await Promise.all(
-			typed.map(async ([input, answer]) => {
-				const id = await open(h, `echo ready; printf 'name? '; read -r x; sleep 2; echo "done:$x"; sleep 100`);
-				const started = Date.now();
-				const { details } = await h.call("terminal_steps", { job_id: id, steps: `${input}\nexpect ${answer}` });
-				assert.ok(Date.now() - started >= 1900, `${JSON.stringify(input)} matched its own echo`);
-				assert.match(details.output, new RegExp(`done:${answer}`));
-			}),
-		);
+		for (const [input, matcher, line] of typed) {
+			await assert.rejects(
+				h.call("terminal_steps", { job_id: id, steps: `${input}\nexpect ${matcher}` }),
+				new RegExp(`invalid_steps: nothing was sent\\.\\nline ${line}: this would match the text line \\d+ types`),
+				input,
+			);
+		}
+		const { details } = await h.call("terminal_steps", { job_id: id, steps: "line after\nexpect got:after\nkey Up\nexpect /./" });
+		assert.doesNotMatch(details.output, /token|got:hi/);
 	});
 
-	it("ignores lines typed ahead of a busy shell, also when the shell shows them again", { timeout: 30_000 }, async (t) => {
+	it("waits for a whole line the program prints although a busy shell shows the typed line again", { timeout: 30_000 }, async (t) => {
 		const h = await harness(t);
-		const shell = await open(h, "PS1='ready$ ' bash --norc --noprofile -i");
+		const shell = await open(h, "PROMPT_COMMAND='sleep 0.1' PS1='ready \\w$ ' bash --norc --noprofile -i");
 		const started = Date.now();
 		const { details } = await h.call("terminal_steps", {
 			job_id: shell,
-			steps: "line sleep 1\nline sleep 3; echo token\nexpect token",
+			steps: "line cd /tmp\nline sleep 1\nline sleep 3; echo token\nexpect /^token$/",
 		});
 		assert.ok(Date.now() - started >= 3800, "the typed command must not satisfy expect");
-		assert.deepEqual(details.steps, { state: "done", total: 3 });
+		assert.deepEqual(details.steps, { state: "done", total: 4 });
 		assert.match(details.output, /^token$/m);
 	});
 
@@ -196,8 +192,7 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		const cases: ReadonlyArray<readonly [string, string]> = [
 			[`echo ready; printf 'Name: '; read -r x; sleep 1; echo "Name: $x"; sleep 100`, "line bob\nexpect Name: bob"],
 			["PS1='ready$ ' bash --norc --noprofile -i", "line echo hi\nexpect /^hi$/\nidle 500ms\nkey Up\nexpect echo hi"],
-			[`stty -echo; echo ready; printf 'Name: '; read -r x; sleep 1; echo; echo "$x accepted"; sleep 100`, "line bob\nexpect bob"],
-			[`stty -echo; echo ready; read -r x; sleep 1; echo "$x accepted"; sleep 100`, "line bob\nexpect bob"],
+			[`stty -echo; echo ready; read -r x; sleep 1; echo "$x accepted"; sleep 100`, "line bob\nexpect bob accepted"],
 			[`echo ready; printf 'Branch: '; read -r x; sleep 1; echo "push main -> $x"; sleep 100`, "line main\nexpect -> main"],
 		];
 		await Promise.all(
@@ -216,14 +211,11 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(details.steps, { state: "done", total: 3 });
 	});
 
-	it("keeps output that merely contains the typed text, with and without echo", { timeout: 20_000 }, async (t) => {
+	it("accepts output that starts with the typed text", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
 		const silent = await open(h, `stty raw -echo; printf 'ready\\r\\n'; head -c 1 >/dev/null; printf 'yes, really\\r\\n'; sleep 100`);
 		const answered = await h.call("terminal_steps", { job_id: silent, steps: "key y\nexpect yes, really" });
 		assert.deepEqual(answered.details.steps, { state: "done", total: 2 });
-		const repeated = await open(h, "echo ready; cat");
-		const same = await h.call("terminal_steps", { job_id: repeated, steps: "line same\nexpect /^same$/" });
-		assert.deepEqual(same.details.steps, { state: "done", total: 2 });
 	});
 
 	it("a leading expect sees what appeared since the last result", { timeout: 20_000 }, async (t) => {

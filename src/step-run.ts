@@ -3,47 +3,17 @@ import { type InputModes, keyBytes, type Matcher, matches, pasteBytes, type Step
 
 export const STEP_FOREGROUND_MS = 10_000;
 const SETTLE_QUIET_MS = 1000;
-const ECHO_START_MS = 500;
-const ECHO_LIMIT_MS = 1000;
 const ESCAPE_GAP_MS = 50;
 const MAX_WATCHED_LINES = 5000;
 
 const encoder = new TextEncoder();
 
-const MAX_REMEMBERED = 32;
-
-export class TypeAhead {
-	private readonly prompts = new Set<string>();
-	private readonly waiting: string[] = [];
-
-	typed({ before, typed }: Echo): void {
-		if (before === "") {
-			this.waiting.push(typed);
-			if (this.waiting.length > MAX_REMEMBERED) this.waiting.shift();
-			return;
-		}
-		this.prompts.delete(before);
-		this.prompts.add(before);
-		if (this.prompts.size > MAX_REMEMBERED) this.prompts.delete(this.prompts.values().next().value!);
-	}
-
-	takeRedisplay(line: string): boolean {
-		const prompts = [...this.prompts];
-		const at = this.waiting.findIndex((typed) => prompts.some((prompt) => line.trimEnd() === `${prompt}${typed}`.trimEnd()));
-		if (at < 0) return false;
-		this.waiting.splice(at, 1);
-		return true;
-	}
-}
-
 export interface StepTerminal {
 	readonly id: string;
-	readonly typeAhead: TypeAhead;
 	readonly hasExited: boolean;
 	readonly exited: AbortSignal;
 	readonly outputClosed: { closed(): Promise<void> };
 	readonly lastOutputAt: number;
-	readonly totalBytesSeen: number;
 	inputModes(): InputModes;
 	unseenLines(): readonly string[];
 	lineBeforeCursor(): string;
@@ -73,41 +43,8 @@ function isInput(step: Step | undefined): boolean {
 	}
 }
 
-interface Echo {
-	readonly before: string;
-	readonly typed: string;
-}
-
-interface SeenLine {
-	readonly text: string;
-	readonly echoLength: number;
-}
-
-function echoesOf(before: string, input: string): Echo[] {
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: typed text ends at the first control character other than a line end.
-	const typed = /^[^\x00-\x09\x0b\x0c\x0e-\x1f\x7f]*/.exec(input)![0];
-	return typed
-		.split(/\r\n|\r|\n/)
-		.map((text, index) => ({ before: index === 0 ? before : "", typed: text }))
-		.filter((echo) => echo.typed !== "");
-}
-
-function echoLength({ before, typed }: Echo, line: string): number {
-	if (!line.startsWith(before)) return 0;
-	let length = 0;
-	while (length < typed.length && line[before.length + length] === typed[length]) length++;
-	const end = before.length + length;
-	return length === 0 || /[\p{L}\p{N}]/u.test(line.slice(end)) ? 0 : end;
-}
-
-function answers(matcher: Matcher, { text, echoLength }: SeenLine): boolean {
-	if (echoLength === 0) return matches(matcher, text);
-	return matches(matcher, text.slice(echoLength)) || (matches(matcher, text) && !matches(matcher, text.slice(0, echoLength)));
-}
-
 class OutputWatch {
-	private readonly seen: SeenLine[] = [];
-	private readonly echoes: Echo[];
+	private readonly seen: string[] = [];
 	private handle: MonitorSourceHandle | undefined;
 	private wake: (() => void) | undefined;
 	private ended = false;
@@ -115,9 +52,7 @@ class OutputWatch {
 	constructor(
 		private readonly terminal: StepTerminal,
 		initial: readonly string[],
-		echoes: readonly Echo[],
 	) {
-		this.echoes = [...echoes];
 		this.add(initial);
 		void terminal
 			.subscribeMonitor({ watchesLines: true, lines: (lines) => this.add(lines), end: () => this.end() }, (handle) => {
@@ -132,21 +67,10 @@ class OutputWatch {
 	private add(lines: readonly string[]): void {
 		const atCursor = this.terminal.lineBeforeCursor();
 		for (const line of lines) {
-			const text = atCursor.trimEnd() === line ? atCursor : line;
-			this.seen.push({ text, echoLength: this.terminal.typeAhead.takeRedisplay(text) ? text.length : this.takeEcho(text) });
+			this.seen.push(atCursor.trimEnd() === line ? atCursor : line);
 		}
 		if (this.seen.length > MAX_WATCHED_LINES) this.seen.splice(0, this.seen.length - MAX_WATCHED_LINES);
 		this.wake?.();
-	}
-
-	private takeEcho(line: string): number {
-		for (const [index, echo] of this.echoes.entries()) {
-			const length = echoLength(echo, line);
-			if (length === 0) continue;
-			if (length >= `${echo.before}${echo.typed}`.trimEnd().length) this.echoes.splice(index, 1);
-			return length;
-		}
-		return 0;
 	}
 
 	private end(): void {
@@ -156,7 +80,7 @@ class OutputWatch {
 
 	async find(matcher: Matcher, halted: AbortSignal): Promise<boolean> {
 		for (;;) {
-			if (this.seen.some((line) => answers(matcher, line))) return true;
+			if (this.seen.some((line) => matches(matcher, line))) return true;
 			if (this.ended || halted.aborted) return false;
 			const { promise, resolve } = Promise.withResolvers<void>();
 			this.wake = resolve;
@@ -183,7 +107,6 @@ export class StepRun {
 	private watch: OutputWatch | undefined;
 	private escapedAt = 0;
 	private inputAt = 0;
-	private unsettled: { readonly echoes: readonly Echo[]; readonly bytes: number; shown(line: string): boolean } | undefined;
 
 	constructor(
 		private readonly terminal: StepTerminal,
@@ -247,18 +170,15 @@ export class StepRun {
 		if (this.terminal.hasExited) return false;
 		switch (action.kind) {
 			case "line":
-				if (action.text !== "" && !(await this.type(action.text, [action.text]))) return false;
-				return this.type("\r", ["\r"]);
+				return this.type([`${action.text}\r`]);
 			case "text":
-				return this.type(action.text, [action.text]);
-			case "key": {
-				const presses = action.keys.map((key) => keyBytes([key], this.terminal.inputModes()));
-				return this.type(presses.join(""), presses);
-			}
+				return this.type([action.text]);
+			case "key":
+				return this.type(action.keys.map((key) => keyBytes([key], this.terminal.inputModes())));
 			case "paste":
-				return this.type(action.text, [pasteBytes(action.text, this.terminal.inputModes())]);
+				return this.type([pasteBytes(action.text, this.terminal.inputModes())]);
 			case "hex":
-				return this.type(new TextDecoder().decode(action.bytes), [action.bytes]);
+				return this.type([action.bytes]);
 			case "idle":
 				return this.quiet(action.ms, Number.POSITIVE_INFINITY);
 			case "sleep":
@@ -268,27 +188,19 @@ export class StepRun {
 		}
 	}
 
-	private async type(typed: string, writes: ReadonlyArray<string | Uint8Array>): Promise<boolean> {
-		const late = await this.lateEchoes();
-		const before = this.terminal.lineBeforeCursor();
-		const echoes = echoesOf(before, typed);
-		for (const echo of echoes) this.terminal.typeAhead.typed(echo);
-		this.watchFrom([...late, ...echoes]);
-		const bytes = this.terminal.totalBytesSeen;
+	private async type(writes: ReadonlyArray<string | Uint8Array>): Promise<boolean> {
+		this.watchOutput();
 		for (const write of writes) if (!(await this.send(write))) return false;
-		if (/[\r\n]$/.test(typed)) this.unsettled = { echoes, bytes, shown: (line) => before === "" || line !== before };
-		else if (echoes.length > 0) this.unsettled = { echoes, bytes, shown: (line) => line.endsWith(echoes.at(-1)!.typed) };
-		else this.unsettled = undefined;
 		return true;
 	}
 
-	private watchFrom(echoes: readonly Echo[]): void {
+	private watchOutput(): void {
 		this.watch?.close();
 		this.watch = undefined;
 		for (const step of this.steps.slice(this.index + 1)) {
 			if (isInput(step)) return;
 			if (step.action.kind !== "expect") continue;
-			this.watch = new OutputWatch(this.terminal, [], echoes);
+			this.watch = new OutputWatch(this.terminal, []);
 			return;
 		}
 	}
@@ -304,22 +216,10 @@ export class StepRun {
 		return true;
 	}
 
-	private async lateEchoes(): Promise<readonly Echo[]> {
-		const { terminal, unsettled } = this;
-		if (unsettled === undefined) return [];
-		this.unsettled = undefined;
-		for (;;) {
-			const answered = terminal.totalBytesSeen !== unsettled.bytes;
-			if (answered && unsettled.shown(terminal.lineBeforeCursor())) return [];
-			const waited = Date.now() - this.inputAt;
-			if (waited >= (answered ? ECHO_LIMIT_MS : ECHO_START_MS) || !(await this.pause(10))) return unsettled.echoes;
-		}
-	}
-
 	private async expect(matcher: Matcher): Promise<boolean> {
 		if (this.watch === undefined) {
 			if (this.terminal.hasExited) await this.terminal.outputClosed.closed();
-			this.watch = new OutputWatch(this.terminal, this.terminal.unseenLines(), []);
+			this.watch = new OutputWatch(this.terminal, this.terminal.unseenLines());
 		}
 		return this.watch.find(matcher, this.halt.signal);
 	}

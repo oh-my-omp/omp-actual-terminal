@@ -161,3 +161,7 @@ export function encodeKey({ code, modifiers }: Key, applicationCursorKeys: boole
 		}
 	}
 }
+
+export function typedByKey({ code, modifiers }: Key): string {
+	return code.kind === "character" && (modifiers & ~SHIFT) === 0 ? encodeCharacter(code.character, modifiers) : "\n";
+}

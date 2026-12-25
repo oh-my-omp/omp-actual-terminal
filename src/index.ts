@@ -165,7 +165,7 @@ const terminalStepsParameters = Type.Object(
 			Type.Optional(
 				Type.String({
 					description:
-						"Operations, one per line, run in order: `line TEXT` types TEXT and presses Enter; `text TEXT` types without Enter; `key Up Ctrl+c`; `paste <<END` … `END`; `hex 1b 5b 41`; `expect TEXT` or `expect /regex/` waits for new output; `idle 2s`; `sleep 500ms`; `exit` waits for the end; `interrupt`, first line only, stops operations still in the background. Text is literal, without escapes. Mutually exclusive with file.",
+						"Operations, one per line, run in order: `line TEXT` types TEXT and presses Enter; `text TEXT` types without Enter; `key Up Ctrl+c`; `paste <<END` … `END`; `hex 1b 5b 41`; `expect TEXT` or `expect /regex/` waits for new output and must not match text you typed before it; `idle 2s`; `sleep 500ms`; `exit` waits for the end; `interrupt`, first line only, stops operations still in the background. Text is literal, without escapes. Mutually exclusive with file.",
 				}),
 			),
 		),

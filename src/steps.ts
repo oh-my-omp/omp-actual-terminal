@@ -1,4 +1,4 @@
-import { encodeKey, type Key, parseKey } from "./keys.ts";
+import { encodeKey, type Key, parseKey, typedByKey } from "./keys.ts";
 
 export type Matcher = { readonly kind: "text"; readonly text: string } | { readonly kind: "regex"; readonly regex: RegExp };
 
@@ -113,6 +113,53 @@ function parseAction(name: string, value: string): ParsedAction {
 	}
 }
 
+function typedText(action: StepAction): string {
+	switch (action.kind) {
+		case "line":
+			return `${action.text}\n`;
+		case "text":
+		case "paste":
+			return action.text;
+		case "key":
+			return action.keys.map(typedByKey).join("");
+		case "hex":
+			return new TextDecoder().decode(action.bytes);
+		case "expect":
+		case "idle":
+		case "sleep":
+		case "exit":
+		case "interrupt":
+			return "";
+	}
+}
+
+function typesMatch(typed: string, matcher: Matcher): boolean {
+	return typed.split(/\p{Cc}+/u).some((row) => row !== "" && matches(matcher, row));
+}
+
+function ownTextProblems(steps: readonly Step[]): StepProblem[] {
+	const problems: StepProblem[] = [];
+	let typing: Step[] = [];
+	let waited = false;
+	for (const step of steps) {
+		if (step.action.kind === "expect") {
+			waited = true;
+			const { matcher } = step.action;
+			if (!typesMatch(typing.map(({ action }) => typedText(action)).join(""), matcher)) continue;
+			const own = typing.find(({ action }) => typesMatch(typedText(action), matcher)) ?? typing.at(-1)!;
+			problems.push({
+				line: step.line,
+				reason: `this would match the text line ${own.line} types, which the terminal shows at once; wait for something only the program prints, for example a whole line with /^…$/`,
+			});
+		} else if (typedText(step.action) !== "") {
+			if (waited) typing = [];
+			waited = false;
+			typing.push(step);
+		}
+	}
+	return problems;
+}
+
 export function parseSteps(source: string): ParsedSteps {
 	const rows = source.split(/\r?\n/);
 	const steps: Step[] = [];
@@ -147,6 +194,8 @@ export function parseSteps(source: string): ParsedSteps {
 		steps.push({ line, source: row, action: parsed.action });
 	}
 	if (problems.length > 0) return { kind: "invalid", problems };
+	const own = ownTextProblems(steps);
+	if (own.length > 0) return { kind: "invalid", problems: own };
 	if (steps.length === 0) return { kind: "invalid", problems: [{ line: 1, reason: "there is no operation" }] };
 	return { kind: "ok", steps };
 }

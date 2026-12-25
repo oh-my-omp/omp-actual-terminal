@@ -608,9 +608,14 @@ both as keys.
 
 **`expect` accepts only new output:**
 
-- It looks at output after the latest input before it, without the echo of what
-  was typed. Output of the program that contains the typed text still counts.
-  Text already on the screen never matches.
+- It looks at output after the latest input before it. Text already on the
+  screen never matches.
+- The terminal also shows what is typed, so an `expect` that would match the text
+  typed before it is refused with `invalid_steps` and nothing is sent. Wait for
+  something only the program prints: after `line sleep 3; echo token`, use
+  `expect /^token$/`, not `expect token`. A match that spans a prompt and the
+  text typed after it is not refused, and is satisfied as soon as the text is
+  typed.
 - Spaces at the end of a line count only on the line the cursor is on, as in a
   prompt.
 - An `expect` with no input before it also accepts what appeared since the

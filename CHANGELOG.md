@@ -10,6 +10,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- `expect` refuses a step whose pattern would match text the same script types, returning `invalid_steps`
 - **Breaking:** a terminal ends with the run of the agent that opened it: when a subagent hands in its result, fails or is stopped, and when the main agent's conversation is switched, forked or branched or omp quits. An open terminal no longer outlives its subagent
 - **Breaking:** the `job_id` a `bash` call with `pty: true` returns is random and never reused, and it is the only address of a terminal in the tools, notices, `list_sessions`, `/terminals` and `term://`; the ids on omp's jobs page and titles no longer address one
 - Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
