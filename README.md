@@ -63,8 +63,9 @@ results remain in English.
 
 - **Sessions, not calls.** `bash` with `pty: true` starts a process in a PTY
   and returns within its yield window with output so far and a random
-  `job_id`, never used twice; on later turns `write_stdin` writes bytes to
-  that terminal verbatim (text, `\x03` Ctrl-C, arrow keys). Read `terminal_url`
+  `job_id`, never used twice; on later turns `terminal_steps` types, presses
+  keys and waits for output in that terminal, one operation per line, several
+  in one call. Read `terminal_url`
   for state/content and use `monitor` for events or completion. Several open
   terminals are told apart by their ids alone. Cancelling a call never kills
   the process. A terminal has no deadline unless the call sets `timeout`, and a
@@ -118,7 +119,12 @@ results remain in English.
   reads it at `term://<job_id>`, also after omp quits and the
   conversation is resumed. See
   [Reading terminals on omp](#reading-terminals-on-omp).
-- **One notice channel.** Wakes, monitor returns and reminders, input-wait
+- **Type and wait in one call.** `terminal_steps` runs lines such as
+  `line npm test`, `expect passed` and `key Ctrl+c` in order. Operations still
+  unfinished after 10 seconds go on in the background, and one notice reports
+  how they end.
+- **One notice channel.** Wakes, monitor returns and reminders, the end of
+  background operations, input-wait
   alerts, program status and notifications from the program itself, and
   abnormal returns are all terminal notices: each names the
   terminal by `job_id` and its label (the `title` given to its `bash`
@@ -149,7 +155,7 @@ results remain in English.
   its other reports (`working`, `idle`, progress, shell-integration marks,
   title, working directory, bell) never wake it. See
   [Program status and notifications](#program-status-and-notifications).
-- **omp-native presentation.** `bash`, `write_stdin` and `kill_session`
+- **omp-native presentation.** `bash`, `terminal_steps` and `kill_session`
   render as bash cards built from omp's own UI nodes (command line, output,
   a state line with the exit code, terminal id and wall time, error tone), in the
   ANSI TUI and in Tern alike; in Tern a `bash` call without `pty` keeps omp's
@@ -197,8 +203,8 @@ When omp renders natively in Tern:
   (`… N more lines` in the ANSI TUI; in Tern a `N earlier lines` row that
   expands them), so the newest output, End and Leave stay in view however long
   the history grows. Typed keys go to the terminal as omp's Console sends them,
-  so the model sees their effect, and what the model writes with
-  `write_stdin` shows here at once. Esc / Leave closes the Console and leaves
+  so the model sees their effect, and what the model types with
+  `terminal_steps` shows here at once. Esc / Leave closes the Console and leaves
   the terminal running; End ends it as a person's kill, and its job shows as
   cancelled.
 - **Size.** While the Console is open the terminal takes the Console's grid,
@@ -241,7 +247,7 @@ Write that to a project's `.omp/plugin-overrides.json`, or set the user value in
 omp's `/settings` → Plugins or with `omp plugin config`. It is read at each call.
 
 - **Use.** omp keeps the focus. You type in the panel and the model uses
-  `write_stdin`; both reach the same program. Reading, `monitor`, notices, logs
+  `terminal_steps`; both reach the same program. Reading, `monitor`, notices, logs
   and `kill_session` work as for any terminal. The result's `backend` line names
   the panel.
 - **Size.** The terminal is as large as the panel and follows it when it is
@@ -265,7 +271,7 @@ the same fields, approval, execution, result and rendering. A call with
 commands, interactive programs (REPLs, TUIs, `ssh`, `sudo`), concurrent
 computation and dev-time daemons; keep short one-shot commands without `pty`.
 Nothing restarts a process that exits. Observe a session with `monitor` and
-`read term://…`, and send input with `write_stdin`; its output is the rendered
+`read term://…`, and send input with `terminal_steps`; its output is the rendered
 terminal screen (see [Terminal output](#terminal-output)).
 
 The plugin declares its own schema: the fields omp's own `bash` takes
@@ -282,10 +288,10 @@ index, one line per topic, and `read help://<tool>` lists a tool's topic URLs.
 Each tool supplies its own topic bodies through `docTopics()`:
 
 - `help://bash/shell`: omp's own `bash` description for calls without `pty: true`, rendered from the session's settings when read.
-- `help://bash/terminal`: when to open a terminal, its id, its shell, what a call returns, input bytes, monitoring output and remote-script quoting.
+- `help://bash/terminal`: when to open a terminal, its id, its shell, what a call returns, sending input, monitoring output and remote-script quoting.
 - `help://bash/lifecycle`: who owns a terminal, the errors for the others, when it ends, notices and exit wakes.
 - `help://bash/waiting`: waiting past the call, completion-only monitors and non-consuming reads.
-- `help://write_stdin/input`: verbatim input, empty-input rejection, cancellation and observed exits.
+- `help://terminal_steps/operations`: every operation, what `expect` accepts, what a call returns and operations in the background.
 - `help://set_on_exit/wake`: arming, disarming and queued exit wakes.
 - `help://monitor/subscription`: future-output matching, judge monitors, cancellation, reminders and input-wait alerts.
 - `help://kill_session/termination`: signals, wake/monitor suppression and failed kills.
@@ -320,9 +326,9 @@ meaning on calls without `pty: true` and on named services.
 On every tool this plugin registers, an empty value is the same as omitting the
 field: `""` or whitespace-only strings, `[]`, `{}` and `null` all count as not
 passed, so a blank `title` or `shell` on a call without `pty: true` executes
-instead of failing. One exception: `write_stdin`'s `chars` is written verbatim,
-so whitespace reaches the terminal byte for byte and only `""` counts as not
-passed.
+instead of failing. One exception: `terminal_steps`'s `steps` is taken as
+written, so only `""` counts as not passed, and `steps` of whitespace alone is
+refused for having no operation.
 
 Response body (running, short output, no truncation):
 
@@ -331,6 +337,7 @@ Response body (running, short output, no truncation):
 job_id: 9f2c1a7e4b0d6c35       (random; the terminal's id for every later call)
 exit_code: 0                        (once it exited)
 signal: SIGTERM                     (optional, if killed)
+steps: all 3 done                   (terminal_steps only)
 log_path: …/<conversation>/terminal.d/9f2c1a7e4b0d6c35.log  (absent without a session file)
 terminal_url: term://9f2c1a7e4b0d6c35
 cwd: /home/you/project
@@ -366,7 +373,7 @@ Rules are read live from the calling session, including a child agent's own
 settings overlay. The first `session_start` binds that session by agent id and
 session-manager identity; switches and branches only recheck identity. A
 session omp's agent registry does not resolve keeps omp's own `bash`, without
-the terminal fields. Input written later with `write_stdin`, commands typed
+the terminal fields. Input typed later with `terminal_steps`, commands typed
 into a shell included, is not reinterpreted as a new command for approval.
 
 #### Shell selection
@@ -395,8 +402,8 @@ or a bash path. `omp-actual-terminal` never launches cmd.
 `powershell` / `pwsh` get `-NoProfile -NoLogo -Command`; every other shell
 runs as `<shell> -c <command>`. The command text is passed unchanged, so write
 it in the syntax of the shell the result names. To send several commands to one
-shell, start that shell as the `command`, for example `bash -i`, and write to
-it with `write_stdin`; URL paths do not open in it.
+shell, start that shell as the `command`, for example `bash -i`, and type into
+it with `terminal_steps`; URL paths do not open in it.
 
 Every terminal's environment is the session shell's exports without omp's
 non-interactive overrides for its own `bash` (such as `PAGER=cat`, `TERM=dumb`
@@ -404,7 +411,7 @@ and `CI=true`), plus `TERM=xterm-256color` and `PI_SESSION_ID`,
 `PI_SESSION_FILE` and `PI_TOOL_CALL_ID` naming the calling session and call.
 
 The result header and `details` carry the shell as `shell`: for short
-commands, started sessions and spawn failures alike. `write_stdin` results,
+commands, started sessions and spawn failures alike. `terminal_steps` results,
 streaming updates, `kill_session` results and `list_sessions` entries repeat
 the shell the session started with; they never select again. The shell is
 metadata only and is never added to `output`.
@@ -485,7 +492,7 @@ goes only to `log_path`.
   reported as `terminal: alternate screen …`; leaving it restores the normal screen.
 - **The child sees `TERM=xterm-256color`**, the terminal it actually draws on,
   whatever terminal omp itself runs in; a command can still set its own `TERM`.
-- **Plain text and cursor in tool results.** Colours stay out of exec/write/kill
+- **Plain text and cursor in tool results.** Colours stay out of result
   text; Tern's Console and explicit `read term://…/screen.png` show them.
 - **Terminal queries are answered** on the child's input: cursor position,
   device attributes (DA1/DA2), XTVERSION, mode reports (DECRQM, including
@@ -549,70 +556,130 @@ point-in-time copy, not a cache, and relies on OS cleanup.
 Restart omp once when upgrading from the text-only terminal handler; subsequent
 extension reloads preserve the image handler and existing URLs.
 
-### `write_stdin`
+### `terminal_steps`
 
-Sends nonempty decoded input to an existing session. Missing or zero-byte input
-returns the typed `empty_poll_removed` error without consuming observations or
-affecting the process. The error points to the session's `read term://…` address
-and `monitor`.
+Types, presses keys and waits in an open terminal of this agent, and returns the
+terminal's screen. Operations are written one per line and run in order; a
+single line is a complete call.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
 | `job_id` | string | — | Required: the `job_id` a `bash` call with `pty: true` returned to this agent. |
-| `chars` | string | omitted | Text decoded with C-style escapes, then written verbatim with nothing appended. Mutually exclusive with `chars_b64`; decoded input must be nonempty. |
-| `chars_b64` | string | omitted | Base64-encoded input bytes. Binary-safe; decoded input must be nonempty. Mutually exclusive with `chars`. |
-| `yield_time_ms` | number | `250` | Attachment window after writing, not a process timeout. Clamped to [250, 30_000]; fractional milliseconds round down. |
+| `steps` | string | omitted | The operations. Pass exactly one of `steps` and `file`. |
+| `file` | string | omitted | A file holding the operations: a path, a relative one resolving against the session cwd, or a URL such as `local://steps.txt`. |
+
+The operations may be at most 1 MiB. All lines are checked before anything is
+sent.
+
+#### Operations
+
+A line is the operation's name, one space, then its value. The value is literal:
+no escapes and no quoting. Blank lines and lines starting with `#` are skipped.
+
+| Line | Effect |
+|---|---|
+| `line TEXT` | Types TEXT and presses Enter. `line` alone presses Enter. |
+| `text TEXT` | Types TEXT without Enter. |
+| `key NAME…` | Presses keys in order, separated by spaces. |
+| `paste <<END` | Pastes the following lines, up to a line that is only `END`; any marker word works. A program that supports bracketed paste receives them as one paste. |
+| `hex 1b 5b 41` | Sends these bytes. |
+| `expect TEXT` | Waits until a new line of output contains TEXT. `expect /REGEX/` waits for a JavaScript regex. |
+| `idle 2s` | Waits until the terminal has printed nothing for 2 s. |
+| `sleep 500ms` | Waits that long. Durations take `ms`, `s`, `m` and `h`. |
+| `exit` | Waits until the terminal ends. |
+| `interrupt` | First line only: stops operations of an earlier call that are still in the background. It sends nothing to the program. |
+
+```
+# start the server, wait until it listens, then stop it
+line npm run dev
+expect ready on
+key Ctrl+c
+```
+
+**Keys** are named `Enter`, `Escape`, `Tab`, `Backspace`, `Insert`, `Delete`,
+`Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space`,
+`Menu`, `F1` to `F35`, or by the character they type, such as `q`. Modifiers go
+in front with `+`: `Ctrl+c`, `Shift+Tab`, `Alt+b`. Names are not case-sensitive;
+a single capital letter is the shifted key.
+
+`key Ctrl+c` interrupts the foreground program and `key Ctrl+d` at the start of
+a line is end-of-file for a program that reads lines; programs in raw mode read
+both as keys.
+
+**`expect` accepts only new output:**
+
+- It looks at output after the latest input before it, without the echo of what
+  was typed. Output of the program that contains the typed text still counts.
+  Text already on the screen never matches.
+- An `expect` with no input before it also accepts what appeared since the
+  agent's last result from this terminal.
+- `expect` lines in a row look at the same output, in any order.
+
+#### What a call returns
+
+The result is the terminal's screen, like that of `bash` with `pty: true`, with
+a `steps:` line. When the last operation is input, the call returns once the
+terminal has been quiet for 1 second, and after 10 seconds at the latest.
+
+**In the background.** After 10 seconds unfinished operations go on without the
+call, which returns with the line they are at:
+
+```
+[still running]
+job_id: 9f2c1a7e4b0d6c35
+steps: in the background at line 3: expect ready on
+steps_notice: one notice reports how they end; do not poll
+```
+
+One `steps_end` [terminal notice](#terminal-notices) then reports how they ended,
+with the screen. They have no deadline; an operation that has waited 20 minutes
+sends one `steps_silent` reminder. Until they end, another `terminal_steps` on
+that terminal fails with `steps_running`, unless its first line is `interrupt`.
+Such a call stops them without a notice and says where:
+
+```
+interrupted: earlier steps stopped at line 3: expect ready on
+```
+
+**When the terminal ends first,** the operations stop there. The result, or the
+notice, names that line and every line not run:
+
+```
+[exited]
+job_id: 9f2c1a7e4b0d6c35
+exit_code: 1
+steps: stopped at line 3: expect ready on (the terminal ended before it was done)
+not_run: line 4: key Ctrl+c
+```
+
+`kill_session` and the end of the agent's run stop background operations without
+a notice. Cancelling the call stops its operations; the terminal keeps running.
+
+| Error | Meaning |
+|---|---|
+| `invalid_steps` | Both or neither of `steps` and `file` were passed, the text is too large or holds no operation, or lines are wrong; every wrong line is listed. Nothing was sent. |
+| `steps_running` | Operations of an earlier call are still in the background; the error names the line they are at. Nothing was sent. |
+
+An id that names no open terminal of this agent fails as described under
+[Terminal lifecycle](#terminal-lifecycle).
 
 #### Waiting on long-running commands
 
 1. Read `terminal_url` (or its `/screen`) for state and content without consuming
    ordinary observations.
-2. Use `monitor` with a condition for future output events, or without a condition
-   to await output closure and process completion. Send input only with `write_stdin`.
+2. Use `expect` or `exit` in `terminal_steps` to wait once, for instance for what
+   your input causes. Use `monitor` with a condition for repeated output events,
+   or without a condition to await output closure and process completion.
 3. `on_exit` defaults to `"none"`. Use `"wake"` only when the human explicitly
    wants auto-resume; `set_on_exit(job_id, on_exit: "none")` disarms it
    without killing.
-4. A completion observed directly by an input-bearing tool result consumes the
-   wake; an attachment window ending or cancellation leaves it armed. Monitor
-   End merges an already-armed wake into the same notification.
+4. A completion observed directly by a `terminal_steps` result consumes the
+   wake; a call that returns with the terminal open, or is cancelled, leaves it
+   armed. Monitor End merges an already-armed wake into the same notification.
 
-The attachment window never kills a process. Cache warming during waits is the
+A call that returns never kills a process. Cache warming during waits is the
 host's business, not this package's. Logs are capped at 8 MiB each; see **Logs**
 under [Semantics](#semantics) for their archival and retention.
-
-#### Control bytes and escapes in `chars`
-
-`chars` is decoded as a C-style escape string before it is written.
-
-| Escape | Produces |
-|---|---|
-| `\\n` `\\r` `\\t` `\\b` `\\f` `\\v` | LF CR TAB BS FF VT |
-| `\\0` | NUL (0x00) |
-| `\\a` | BEL (0x07) |
-| `\\e` | ESC (0x1B) |
-| `\\xHH` (2 hex) | single byte |
-| `\\uHHHH` (4 hex) | Unicode char |
-| `\\u{H…H}` (1–6 hex) | Unicode code point |
-| `\\\\` `\\"` `\\'` | literal `\` `"` `'` |
-| `\\X` not in the list above | preserved literally (both chars) |
-| Raw bytes in the string | pass through untouched |
-
-```
-write_stdin chars="\x03"          → Ctrl-C   (0x03)
-write_stdin chars="\x04"          → Ctrl-D   (0x04)
-write_stdin chars="\x1b:wq\n"     → ESC + ":wq" + LF     (vim save+quit)
-write_stdin chars="\x1b[A"        → ESC + "[A"           (up arrow)
-write_stdin chars="C:\\\\temp"    → "C:\\temp"           (must escape \)
-write_stdin chars_b64="G3s6wgo="  → exact 5 decoded bytes
-```
-
-Passing both `chars` and `chars_b64`, or malformed base64, rejects the call.
-Bytes reach the PTY verbatim: nothing (no `\r` or `\n`) is appended, so ESC and
-arrow keys go alone. The terminal's line discipline turns `\x03` (Ctrl-C) into
-SIGINT for the foreground process group, and `\x04` (Ctrl-D) at the start of a
-line into end-of-file for a program reading in canonical mode; programs in raw
-mode read both as keys. Submit a line with `\r` (Enter): it works everywhere,
-while `\n` does not run a line in legacy Windows consoles.
 
 ### `set_on_exit`
 
@@ -631,10 +698,11 @@ Status tokens: `disarmed`, `already_none`, `armed`, `already_armed`,
 > Terminal completion is delivered through a finalized tool result **or** it
 > causes one synthetic model prompt — never both.
 
-- An exit that lands while a `write_stdin` is observing is returned by that
+- An exit that lands while a `terminal_steps` call is waiting is returned by that
   call, and the wake is consumed when the result is finalized. A result
   finalized as error or cancelled keeps the wake eligible.
-- A deadline or a cancelled call leaves the wake armed; when the process later
+- A call that returned with the terminal open, or was cancelled, leaves the wake
+  armed, also while its operations go on in the background; when the process later
   exits, exactly one notice is sent (`deliverAs: "aside"`): a running agent
   reads it at its next step boundary without being interrupted, and an idle
   agent is woken with a turn of its own. Simultaneous completions are batched
@@ -725,7 +793,8 @@ therefore examines its rendered screen once output has been quiet for 5 seconds
 and sends an `input_wait` [terminal notice](#terminal-notices) that wakes the model when all of
 these hold:
 
-- no `bash`/`write_stdin` call is attached (its result shows the screen), and
+- no `bash`/`terminal_steps` call is attached (its result shows the screen;
+  operations in the background are not attached), and
   no tool result has shown this exact screen yet;
 - the screen shows a prompt:
   - **dialog** — a `<Ok>`, `<Yes>`, `<No>` or `<Cancel>` button anywhere
@@ -802,7 +871,8 @@ lines.
   not itself ignored.
 - **While a call has the terminal.** Nothing is sent for a report that arrives
   while the `bash` call that started the terminal has not returned, or while a
-  `write_stdin` call runs (from writing its input until it returns), because
+  `terminal_steps` call runs (until it returns, not while its operations go on
+  in the background), because
   the call's result shows the screen; such a notification does not count
   toward the limit or the 10-second repeat either. A status reported then
   still shows in `list_sessions`; the program reporting it again after the
@@ -862,7 +932,7 @@ The window title and the phase appear only in `protocol`.
 
 **A terminal belongs to the agent that opened it.** Its `job_id` addresses
 it in every tool and in `term://`; its label and its id on omp's jobs page do
-not. Only the owner operates it: `write_stdin`, `monitor`,
+not. Only the owner operates it: `terminal_steps`, `monitor`,
 `set_on_exit`, `kill_session` and writes to `term://<job_id>` answer
 anyone else with an error, and so does an id that names no open terminal:
 
@@ -907,8 +977,8 @@ in a session of its own with nothing attached, where `setsid` is installed:
 call's `timeout`) sends an `abnormal_return` notice at once, unless the `bash`
 call that opened the terminal already returned it. A kill by
 `kill_session`, the Console's End or a jobs-page cancel is a normal ending, and
-so is an exit after the agent wrote Ctrl-C (`\x03`) or Ctrl-\ (`\x1c`) with
-`write_stdin`. Later input without one of them clears that mark, so a program
+so is an exit after the agent pressed `Ctrl+c` or `Ctrl+\` with
+`terminal_steps`. Later input without one of them clears that mark, so a program
 that survived the interrupt and fails afterwards is reported. The end of the
 agent's run sends no notices.
 
@@ -952,8 +1022,8 @@ Handle it with tools where it bears on your work, then continue the current task
 `details.notices` lists each notice with `job_id`, `title`, `kind`,
 `reason`, `terminal_url`, `log_path` and its typed `body`. Kinds: `exit_wake`,
 `abnormal_return`, `monitor_match`, `monitor_judge_match`,
-`monitor_judge_failed`, `monitor_end`, `monitor_silent`,
-`input_wait`, `program_status`, `terminal_notification`. A notice that no longer
+`monitor_judge_failed`, `monitor_end`, `monitor_silent`, `steps_end`,
+`steps_silent`, `input_wait`, `program_status`, `terminal_notification`. A notice that no longer
 describes its terminal (a wake observed or disarmed, a monitor cancelled, a
 screen already shown) is dropped unsent. A
 failed send is retried at the next tool end or settled run.
@@ -986,7 +1056,7 @@ silently:
 |---|---|
 | `exit_wake` | The armed wake is consumed |
 | `monitor_match`, `monitor_judge_match`, `monitor_judge_failed`, `monitor_end`, `monitor_silent` | The monitor ends, consuming its terminal's armed wake |
-| `input_wait`, `program_status` (blocked or done), `terminal_notification` | Nothing |
+| `steps_end`, `steps_silent`, `input_wait`, `program_status` (blocked or done), `terminal_notification` | Nothing |
 
 A run that starts during the decision discards it, and the notices go into
 that run. Subagents, aborted runs and runs awaiting background work
@@ -1001,7 +1071,7 @@ The plugin setting `stop` picks the detector:
 | `judge` | One done / not-done choice through OMP's judge role chain, billed to the session like OMP's own judgments |
 | `llm` | The chat models of the `@smol` role in order, each answering `DONE` or `NOT_DONE` on its first line; a provider error moves to the next |
 | `todo` | Done when omp-todo-ng's list has items and every one is completed or abandoned; a pending or in-progress item keeps it open; an empty list or no omp-todo-ng gives no decision |
-| `off` | No decision; `abnormal_return` notices are not delivered, while monitor, wake, input-wait, `program_status` and `terminal_notification` notices are |
+| `off` | No decision; `abnormal_return` notices are not delivered, while monitor, wake, `steps_end`, `steps_silent`, input-wait, `program_status` and `terminal_notification` notices are |
 
 An explicitly chosen detector that is unavailable gives no decision; one that
 fails, or runs past 30 seconds, also shows a warning. A done decision shows an
@@ -1041,15 +1111,18 @@ payloads remain unchanged.
 
 ## Presentation
 
-**On omp,** `bash`, `write_stdin` and `kill_session` render through omp's
+**On omp,** `bash`, `terminal_steps` and `kill_session` render through omp's
 exported bash renderer, in the ANSI TUI and in Tern. A `bash` call without a
 terminal is omp's own call and result, rendered as omp renders it; a terminal
 call shows `$ command`, collapsed
 output with omp's expand binding, the exit chip and error tone for failures,
 `background · terminal <job_id>` for open terminals, and the truncation marker with
-the log path as the last line. `write_stdin` and `kill_session` show their
-action as a bash comment (`# stdin → <job_id>: "…"`,
-`# kill <job_id> (SIGTERM)`). `monitor`, `set_on_exit` and `list_sessions`
+the log path as the last line. `terminal_steps` shows `# steps → <job_id>`
+followed by its operations, at most 12 lines of them, or by the file it read;
+its result adds a note when operations went to the background or stopped, with the
+line they are at and, when stopped, how many were not run. `kill_session` shows
+its action as a bash
+comment (`# kill <job_id> (SIGTERM)`). `monitor`, `set_on_exit` and `list_sessions`
 use omp's default card. If omp's bash renderer is missing or reshaped, plugin loading
 fails rather than showing raw envelopes.
 
@@ -1059,14 +1132,17 @@ fails rather than showing raw envelopes.
 MIN_YIELD_TIME_MS            = 250
 MAX_YIELD_TIME_MS            = 30_000
 DEFAULT_TERMINAL_YIELD_MS    = 10_000
-DEFAULT_WRITE_STDIN_YIELD_MS = 250
+STEP_FOREGROUND_MS           = 10_000 (terminal_steps: how long the call itself waits)
+SETTLE_QUIET_MS              = 1_000 (terminal_steps: quiet time after a final input)
+MAX_STEPS_BYTES              = 1 MiB (terminal_steps: size of the operations)
+TERMINAL_WRITE_YIELD_MS      = 250 (a write to term://<job_id>: wait for output)
 TERMINAL_HISTORY_CELLS       = 240_000 (history between calls: cells / cols rows, at least one screen)
 MAX_SESSIONS                 = 64
 DEFAULT_MAX_BYTES            = 50 KiB  (model-visible per-call cap)
 DEFAULT_MAX_LINES            = 3000
 MAX_SESSION_LOG_BYTES        = 8 MiB (per-session log cap)
 SESSION_LOG_TAIL_BYTES       = 4 MiB (newest bytes kept when the cap is reached)
-DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence before one reminder)
+DEFAULT_REMIND_AFTER_MS      = 1_200_000 (monitor silence, or one background operation's wait, before one reminder)
 DEFAULT_JUDGE_INTERVAL_MS    = 60_000 (judge monitor: time between judgments)
 JUDGE_DEADLINE_MS            = 30_000 (judge monitor: one judgment's deadline)
 INPUT_WAIT_QUIET_MS          = 5_000 (output silence before the screen is examined for a prompt)
@@ -1093,7 +1169,11 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
   agent's run reach the same processes. A process that started a session of its
   own (`setsid`) has left the terminal and is not touched.
 - **A closed terminal** never crashes the host; a write to it answers `terminal_closed`.
-- **Esc** breaks the current wait but leaves the session running.
+- **Esc** breaks the current wait but leaves the session running; a
+  `terminal_steps` call it breaks runs no further operation.
+- **Operations** of one terminal never mix: a `terminal_steps` call waits until
+  another one still running in the foreground has returned, and is refused while
+  operations are in the background, unless its first line is `interrupt`.
 - **The end of a run** sends SIGTERM and SIGHUP to every terminal of the agent
   and SIGKILLs survivors after 1s. An interactive shell ends at once; so does a
   program that handles SIGTERM but not SIGHUP, before its cleanup is done. A
@@ -1162,10 +1242,14 @@ job_id: 41d0be7753a8f29c
 > bash(command="bash -i", pty=true, title="build shell", yield_time_ms=1000)
 [still running]
 job_id: c83e5f0a92b7d614
-> write_stdin(job_id="c83e5f0a92b7d614", chars="cd packages/api && export NODE_ENV=test\r")
-> write_stdin(job_id="c83e5f0a92b7d614", chars="bun test\r", yield_time_ms=20000)
-# bun test runs in packages/api with NODE_ENV=test.
-> write_stdin(job_id="c83e5f0a92b7d614", chars="exit\r")   # ends the terminal
+> terminal_steps(job_id="c83e5f0a92b7d614", steps="""
+line cd packages/api && export NODE_ENV=test
+line bun test
+expect /\d+ fail/
+""")
+# bun test runs in packages/api with NODE_ENV=test. If it takes longer than 10 s,
+# the call returns and a steps_end notice reports the end.
+> terminal_steps(job_id="c83e5f0a92b7d614", steps="line exit")   # ends the terminal
 ```
 
 ### Interactive Python REPL
@@ -1178,8 +1262,10 @@ terminal: normal screen 120x80, cursor row 1 col 5
 ---
 >>>
 
-> write_stdin(job_id="7b19c4d2e65f80a3", chars="print(7*6)\r", yield_time_ms=1000)
+> terminal_steps(job_id="7b19c4d2e65f80a3", steps="line print(7*6)")
 [still running]
+job_id: 7b19c4d2e65f80a3
+steps: all 1 done
 terminal: normal screen 120x80, cursor row 3 col 5
 ---
 >>> print(7*6)
@@ -1215,7 +1301,7 @@ Every session runs in ConPTY through Bun's native `Bun.Terminal`.
   session's shell or a bash path.
 - **PowerShell** (`powershell`, or `pwsh` on any platform) runs as
   `-NoProfile -NoLogo -Command <command>`, so its interactive prompts can be
-  answered with `write_stdin`.
+  answered with `terminal_steps`.
 - **No POSIX signals:** every kill is a tree kill (`taskkill /T /F`); killed
   processes report `exit_code: 1`, and failed kills are reported, not hidden.
 
@@ -1245,8 +1331,11 @@ src/
 ├── terminal-protocol-state.ts # per-terminal protocol state: program status, progress, working directory; which reports wake the agent
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
-├── unescape.ts           # C-style escape decoder for `chars`
-├── omp-presentation.ts   # omp host detection, bash-renderer delegation, the bash/write/kill cards, theme appearance
+├── steps.ts              # the operations of `terminal_steps`: parsing, output matching, input bytes
+├── keys.ts               # key names and the bytes they send
+├── step-run.ts           # runs operations on a terminal, in the call and in the background; one run per terminal
+├── step-report.ts        # how operations ended, as result and notice lines
+├── omp-presentation.ts   # omp host detection, bash-renderer delegation, the bash/steps/kill cards, theme appearance
 ├── nodes.ts              # node construction and external text cleaned for nodes
 ├── host-internals.ts     # every omp-internal module and instance this plugin reaches (agent registry/lifecycle, AgentSession's job manager, the Console's pty-console)
 ├── shell-host.ts         # omp's cmd.exe test, loaded at factory time

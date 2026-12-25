@@ -1,0 +1,50 @@
+# Operating a terminal with `terminal_steps`
+
+Pass `job_id` and either `steps` (the text itself) or `file` (a path, or a URL such as `local://steps.txt`), never both. One line is a complete call:
+
+```
+line make test
+```
+
+Several lines run in order, in one call:
+
+```
+line npm run dev
+expect ready on
+key Ctrl+c
+```
+
+## Operations
+
+Each line is one operation: its name, one space, then its value. The value is literal: no escapes and no quoting. Blank lines and lines starting with `#` are skipped.
+
+| Line | Effect |
+|---|---|
+| `line TEXT` | Types TEXT and presses Enter. `line` alone presses Enter. |
+| `text TEXT` | Types TEXT without Enter. |
+| `key NAME…` | Presses keys in order: `Enter`, `Escape`, `Tab`, `Up`, `PageDown`, `Space`, `F5`, `q`, `Ctrl+c`, `Shift+Tab`, `Alt+b`. |
+| `paste <<END` | Pastes the following lines, up to a line that is only `END`. Any marker word works. The program receives them as one paste if it supports that. |
+| `hex 1b 5b 41` | Sends these bytes. |
+| `expect TEXT` | Waits until a new line contains TEXT. `expect /REGEX/` waits for a JavaScript regex. |
+| `idle 2s` | Waits until the terminal has printed nothing for 2 s. |
+| `sleep 500ms` | Waits that long. Durations take `ms`, `s`, `m`, `h`. |
+| `exit` | Waits until the terminal ends. |
+| `interrupt` | First line only: stops operations of an earlier call that are still in the background. It sends nothing to the program; use `key Ctrl+c` for that. |
+
+All lines are checked first. If one is wrong, nothing is sent and the error lists every wrong line.
+
+## What `expect` accepts
+
+- Only new output counts: output after the latest input before the `expect`, without the echo of what you typed. Text that was already on the screen never matches.
+- An `expect` with no input before it also accepts what appeared since your last result from this terminal, so you can start with the thing you are waiting for.
+- Two `expect` lines in a row look at the same output, in any order.
+
+## What a call returns
+
+- The screen, like a `bash` call with `pty: true`, and a `steps:` line. When the last operation is input, the call returns after the terminal has been quiet for 1 s.
+- After 10 s the unfinished operations go on in the background and the call returns with the line they are at. One notice reports how they end, with the screen. Do other work or end your turn; do not poll. There is no deadline, and one reminder is sent when an operation has waited 20 minutes.
+- While operations are in the background, another `terminal_steps` on that terminal fails with `steps_running`. Wait for the notice, or start with `interrupt`.
+- If the terminal ends first, the operations stop there. The result or notice names the line and the lines not run. An exit seen in a result consumes an armed wake.
+- `monitor` is separate and keeps working: use it for repeated matches, for a judge, or to watch without typing.
+
+Only the agent that opened the terminal can operate it, and only while it is open; `help://bash/lifecycle` explains the errors.

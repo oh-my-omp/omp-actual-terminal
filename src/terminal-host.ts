@@ -53,6 +53,7 @@ export interface TerminalHost extends SessionRegistry {
 	/** The normalized URL when `path` names an internal URL, otherwise undefined. */
 	readonly urlPath: (path: string) => string | undefined;
 	readonly urlDirectory: (url: string, context: ResolveContext, tier: ToolTier) => Promise<UrlDirectory>;
+	readonly urlText: (url: string, context: ResolveContext, maxBytes: number) => Promise<string>;
 }
 
 const SHELL_BOOKKEEPING: Readonly<Record<string, true>> = { PWD: true, OLDPWD: true, SHLVL: true, _: true };
@@ -228,6 +229,8 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 			const urls = InternalUrlRouter.instance();
 			return urls.canHandle(path) ? urls.normalize(path) : undefined;
 		},
+		urlText: async (url, context, maxBytes) =>
+			new TextDecoder().decode(await new InternalUrlFilesystem({ context, tier: "read" }).readPrefix(url, maxBytes)),
 		urlDirectory: async (url, context, tier) => {
 			try {
 				const stat = await new InternalUrlFilesystem({ context, tier }).stat(url);

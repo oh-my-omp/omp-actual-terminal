@@ -111,7 +111,7 @@ function agentDefinition(): AgentDefinition {
 		name: "scripted",
 		description: "A scripted subagent",
 		systemPrompt: "Execute the assigned steps and call yield when finished.",
-		tools: ["bash", "write_stdin"],
+		tools: ["bash", "terminal_steps"],
 		model: [MODEL],
 		source: "bundled",
 	};
@@ -306,13 +306,13 @@ describe("a subagent running under omp's executor", { skip: IS_WINDOWS }, () => 
 					content: [
 						{
 							type: "toolCall",
-							name: "write_stdin",
-							arguments: { job_id: state.terminalId, chars: "still here\r", yield_time_ms: 500 },
+							name: "terminal_steps",
+							arguments: { job_id: state.terminalId, steps: "line still here" },
 						},
 					],
 				};
 			}
-			const written = toolResults(context, "write_stdin");
+			const written = toolResults(context, "terminal_steps");
 			state.writeOutput = textOfMessage(written[written.length - 1]!);
 			return YIELD_DONE;
 		});

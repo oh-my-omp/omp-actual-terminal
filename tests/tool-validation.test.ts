@@ -168,22 +168,9 @@ describe("bash without a terminal", () => {
 });
 
 describe("calls on a terminal that does not exist", () => {
-	it("write_stdin on an unknown job_id throws unknown_terminal", async () => {
+	it("terminal_steps on an unknown job_id throws unknown_terminal", async () => {
 		const h = await started();
-		await assert.rejects(() => h.call("write_stdin", { job_id: UNKNOWN_TERMINAL, chars: "hi\n" }), /unknown_terminal/);
-	});
-
-	it("write_stdin refuses both chars and chars_b64 before looking the terminal up", async () => {
-		const h = await started();
-		await assert.rejects(
-			() => h.call("write_stdin", { job_id: UNKNOWN_TERMINAL, chars: "hi", chars_b64: "aGk=" }),
-			/either `chars` or `chars_b64`/,
-		);
-	});
-
-	it("write_stdin refuses malformed base64 before looking the terminal up", async () => {
-		const h = await started();
-		await assert.rejects(() => h.call("write_stdin", { job_id: UNKNOWN_TERMINAL, chars_b64: "not@valid!" }), /not valid base64/);
+		await assert.rejects(() => h.call("terminal_steps", { job_id: UNKNOWN_TERMINAL, steps: "line hi" }), /unknown_terminal/);
 	});
 
 	it("kill_session on an unknown job_id throws unknown_terminal", async () => {

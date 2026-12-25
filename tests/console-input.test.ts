@@ -162,7 +162,7 @@ describe("a person's Console paths", { skip: IS_WINDOWS }, () => {
 		const kid = await started(t, { omp, agent: subagent("Kid") });
 		const { id, pid } = await openTerminal(kid, `read -r line; printf 'heard:%s\\n' "$line"; cat`);
 		const owned = /not_terminal_owner: .*agent Kid/;
-		await assert.rejects(main.call("write_stdin", { job_id: id, chars: "tool\r" }), owned);
+		await assert.rejects(main.call("terminal_steps", { job_id: id, steps: "line tool" }), owned);
 		await assert.rejects(main.call("kill_session", { job_id: id }), owned);
 
 		const mainView = mountConsole(main);

@@ -10,6 +10,7 @@ import {
 } from "./ghostty-vt.ts";
 import type { InputScreen } from "./input-wait.ts";
 import type { MonitorStart } from "./monitor-subscription.ts";
+import type { InputModes } from "./steps.ts";
 import { Osc99Assembler, type TerminalProtocolEvent } from "./terminal-protocol.ts";
 
 const CR = 0x0d;
@@ -1016,6 +1017,45 @@ export class TerminalScreen {
 	/** Whether the program asked for application cursor keys (DECCKM); arrow keys a person types must follow it. */
 	applicationCursorKeys(): boolean {
 		return !this.disposed && this.vt.mode(1);
+	}
+
+	inputModes(): InputModes {
+		return { applicationCursorKeys: this.applicationCursorKeys(), bracketedPaste: !this.disposed && this.vt.mode(2004) };
+	}
+
+	lineBeforeCursor(): string {
+		if (this.disposed) return "";
+		const { history, offset } = this.window();
+		const at = (this.alternate ? 0 : history) + this.vt.cursorY + (this.alternate ? 0 : offset);
+		const column = this.vt.pendingWrap ? this.cols : this.vt.cursorX;
+		const row = this.vt.row(at, this.cols);
+		let text = row ? rowText(row.cells.slice(0, column)) : "";
+		for (let line = at, wrapped = row?.wrapped; wrapped && line > 0; ) {
+			const above = this.vt.row(--line, this.cols);
+			text = `${above ? rowText(above.cells) : ""}${text}`;
+			wrapped = above?.wrapped;
+		}
+		return text;
+	}
+
+	unseenLines(): string[] {
+		if (this.disposed) return [];
+		if (this.alternate) {
+			const rows = this.readRows("alternate", 0, this.rows);
+			const previous = this.lastScreen === "alternate" && this.lastAlt?.altEpoch === this.altEpoch ? this.lastAlt.rows : [];
+			return changedLines(
+				rows,
+				rows.map((row, index) => row.text.trimEnd() !== (previous[index]?.text.trimEnd() ?? "")),
+			);
+		}
+		const { history } = this.window();
+		const start = Math.min(this.observedTop?.line() ?? 0, history);
+		const rows = this.readRows("normal", start, history + this.rows);
+		const previous = this.lastNormal?.rows ?? [];
+		return changedLines(
+			rows,
+			rows.map((row, index) => row.text.trimEnd() !== (previous[index]?.text.trimEnd() ?? "")),
+		);
 	}
 
 	onChange(listener: () => void): () => void {

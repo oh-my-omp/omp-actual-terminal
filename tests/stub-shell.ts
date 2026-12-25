@@ -63,6 +63,9 @@ export function stubTerminalHost(overrides: Partial<TerminalHost> = {}, session?
 		terminalEnv: (exports) => terminalEnvFrom(exports, {}),
 		urlPath: () => undefined,
 		urlDirectory: async () => ({ kind: "unavailable", reason: "the stub host has no internal URLs" }),
+		urlText: async () => {
+			throw new Error("the stub host has no internal URLs");
+		},
 		...overrides,
 	};
 }

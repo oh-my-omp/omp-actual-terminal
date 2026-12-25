@@ -106,7 +106,7 @@ describe("terminal shell choice", () => {
 		assertReportedShell(result, "/bin/sh");
 	});
 
-	it("POSIX: a terminal keeps its shell through write_stdin, list, kill and streams", { skip: IS_WINDOWS }, async () => {
+	it("POSIX: a terminal keeps its shell through terminal_steps, list, kill and streams", { skip: IS_WINDOWS }, async () => {
 		const h = await started();
 
 		const initialUpdates: Array<string | undefined> = [];
@@ -145,8 +145,8 @@ describe("terminal shell choice", () => {
 
 		const writeUpdates: Array<string | undefined> = [];
 		const written = await h.call(
-			"write_stdin",
-			{ job_id: sid, chars: "still-original\n", yield_time_ms: 1000 },
+			"terminal_steps",
+			{ job_id: sid, steps: "line still-original\nexpect reply:still-original\nsleep 500ms" },
 			{
 				onUpdate: (partial) => {
 					writeUpdates.push(partial.details?.shell);

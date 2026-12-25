@@ -48,24 +48,24 @@ describe("omp-actual-terminal PTY mode", () => {
 		}
 	});
 
-	it("write_stdin drives a Python REPL over PTY", { skip: !hasRealPython3(), timeout: 15_000 }, async () => {
+	it("terminal_steps drives a Python REPL over PTY", { skip: !hasRealPython3(), timeout: 15_000 }, async () => {
 		const repl = await h.call("bash", { pty: true, title: "Python REPL", command: "python3 -q", yield_time_ms: 800 });
 		const id = repl.details.job_id;
 		assert.ok(typeof id === "string", `REPL did not stay alive: ${JSON.stringify(repl.details)}`);
-		const result = await h.call("write_stdin", { job_id: id, chars: "print(2 + 40)\r", yield_time_ms: 2000 });
+		const result = await h.call("terminal_steps", { job_id: id, steps: "line print(2 + 40)\nexpect 42" });
 		await assertOutput(result.details.output, repl.details.terminal_url, /^42$/m);
-		await h.call("write_stdin", { job_id: id, chars: "exit()\r", yield_time_ms: 1500 });
+		await h.call("terminal_steps", { job_id: id, steps: "line exit()\nexit" });
 	});
 
-	it("write_stdin round-trips input through a Node line-echo fixture", { timeout: 15_000 }, async () => {
+	it("terminal_steps round-trips input through a Node line-echo fixture", { timeout: 15_000 }, async () => {
 		const fixture =
 			'node -e \'let b="";process.stdin.on("data",d=>{b+=d.toString();let i;while((i=b.search(/[\\r\\n]/))>=0){const line=b.slice(0,i).trim();b=b.slice(i+1);if(line){process.stdout.write("GOT:"+line+"|\\n");if(line==="quit")process.exit(7);}}})\'';
 		const echo = await h.call("bash", { pty: true, title: "Line echo", command: fixture, yield_time_ms: 1500 });
 		const id = echo.details.job_id;
 		assert.ok(typeof id === "string", `fixture did not stay alive: ${JSON.stringify(echo.details)}`);
-		const result = await h.call("write_stdin", { job_id: id, chars: "hello\r", yield_time_ms: 2000 });
+		const result = await h.call("terminal_steps", { job_id: id, steps: "line hello\nexpect GOT:hello|" });
 		await assertOutput(result.details.output, echo.details.terminal_url, /GOT:hello\|/);
-		const quit = await h.call("write_stdin", { job_id: id, chars: "quit\r", yield_time_ms: 3000 });
+		const quit = await h.call("terminal_steps", { job_id: id, steps: "line quit\nexit" });
 		assert.deepEqual([quit.details.running, quit.details.exit_code], [false, 7], JSON.stringify(quit.details));
 	});
 });

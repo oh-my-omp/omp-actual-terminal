@@ -379,7 +379,7 @@ describe("CompletionCoordinator", () => {
 		assert.ok(!content.includes("\u0007"), "BEL stripped");
 		assert.ok(content.length < 2000, `content should be bounded; got ${content.length}`);
 		assert.match(content, /read term:\/\/c9d1e6a4b82f-fake/);
-		assert.doesNotMatch(content, /write_stdin/);
+		assert.doesNotMatch(content, /terminal_steps/);
 	});
 });
 

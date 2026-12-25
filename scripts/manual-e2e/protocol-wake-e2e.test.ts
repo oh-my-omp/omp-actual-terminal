@@ -175,7 +175,7 @@ describe("OSC protocol notices wake the agent", () => {
 		]);
 	});
 
-	it("passive protocol output wakes nothing and shows only in list_sessions until a prompt clears it", async () => {
+	it("passive protocol output wakes nothing and shows only in list_sessions until a prompt clears it", { timeout: 15_000 }, async () => {
 		const m1 = marker("m1");
 		const m2 = marker("m2");
 		const { terminalId } = await start(
@@ -291,19 +291,21 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.equal(folded.body, "note 40");
 	});
 
-	it("a blocked status printed while write_stdin is collecting does not wake, before or after the call returns", async () => {
+	it("a blocked status printed while terminal_steps is collecting does not wake, before or after the call returns", {
+		timeout: 15_000,
+	}, async () => {
 		const printed = marker("printed");
 		const { terminalId } = await start(
 			h,
 			["sleep 0.8", osc("7501;state=blocked:kind=permission:app=claude"), `touch "${printed}"`, "sleep 30"].join("; "),
 		);
-		const write = await h.call("write_stdin", { job_id: terminalId, chars: "x", yield_time_ms: 3000 }, { toolCallId: "write" });
+		const write = await h.call("terminal_steps", { job_id: terminalId, steps: "sleep 2s" }, { toolCallId: "write" });
 		const returnedAt = Date.now();
-		assert.ok(existsSync(printed), "the OSC must have been printed while write_stdin was collecting");
+		assert.ok(existsSync(printed), "the OSC must have been printed while terminal_steps was collecting");
 		assert.ok(statSync(printed).mtimeMs <= returnedAt);
 		await h.emit({
 			type: "tool_execution_end",
-			toolName: "write_stdin",
+			toolName: "terminal_steps",
 			toolCallId: "write",
 			result: write,
 			isError: write.isError === true,
@@ -357,14 +359,14 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.equal(noticesOf(h).length, 1, JSON.stringify(noticesOf(h)));
 	});
 
-	it("a blocked status printed in reaction to write_stdin input does not wake, before or after the call returns", {
+	it("a blocked status printed in reaction to terminal_steps input does not wake, before or after the call returns", {
 		timeout: 15_000,
 	}, async () => {
 		const { terminalId } = await start(h, ["read -r line", osc("7501;state=blocked:kind=question:app=claude"), "sleep 30"].join("; "));
-		const write = await h.call("write_stdin", { job_id: terminalId, chars: "y\r", yield_time_ms: 1000 }, { toolCallId: "write" });
+		const write = await h.call("terminal_steps", { job_id: terminalId, steps: "line y" }, { toolCallId: "write" });
 		await h.emit({
 			type: "tool_execution_end",
-			toolName: "write_stdin",
+			toolName: "terminal_steps",
 			toolCallId: "write",
 			result: write,
 			isError: write.isError === true,
@@ -374,7 +376,7 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.match((await listing(h, terminalId)).text, /^\s+status: claude blocked \(question\)$/m);
 	});
 
-	it("a fold of notifications printed before a write_stdin call is delivered after that call when the terminal exits during it", {
+	it("a fold of notifications printed before a terminal_steps call is delivered after that call when the terminal exits during it", {
 		timeout: 15_000,
 	}, async () => {
 		const { terminalId } = await start(
@@ -384,11 +386,11 @@ describe("OSC protocol notices wake the agent", () => {
 		assert.ok(await waitFor(() => noticesOfKind(h, "terminal_notification").length === 5), "expected the burst of 5");
 		await Bun.sleep(500);
 		assert.equal(noticesOf(h).length, 5);
-		const write = await h.call("write_stdin", { job_id: terminalId, chars: "go\r", yield_time_ms: 3000 }, { toolCallId: "write" });
+		const write = await h.call("terminal_steps", { job_id: terminalId, steps: "line go\nexit" }, { toolCallId: "write" });
 		assert.equal(write.details.exit_code, 0, JSON.stringify(write.details));
 		await h.emit({
 			type: "tool_execution_end",
-			toolName: "write_stdin",
+			toolName: "terminal_steps",
 			toolCallId: "write",
 			result: write,
 			isError: write.isError === true,

@@ -30,7 +30,7 @@ function assertNoEscapeCharacters(text: string): void {
 
 function screenResult(observation: TerminalObservation) {
 	return finalizeProcessResult({
-		operation: "write_stdin",
+		operation: "terminal_steps",
 		wallTimeSec: 0.1,
 		collected: { kind: "screen", observation },
 		terminalId: "0f3c9a5d7b21",
@@ -127,7 +127,7 @@ describe("bounded tool results", () => {
 	it("sanitizes final-screen text before exposing it to the model", () => {
 		const dangerous = "before\x1b]52;c;YXR0YWNrZXI=\x07after\x1b[?1049h";
 		const details = finalizeProcessResult({
-			operation: "write_stdin",
+			operation: "terminal_steps",
 			wallTimeSec: 0.1,
 			collected: finalScreen(dangerous),
 			terminalId: "0f3c9a5d7b21",
