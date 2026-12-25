@@ -406,12 +406,12 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 });
 
 describe("trace: reading term:// consumes nothing", { skip: process.platform === "win32" }, () => {
-	it("a term:// read leaves the next write_stdin observation and the armed wake intact", async () => {
+	it("a term:// read leaves the next terminal_steps observation and the armed wake intact", async () => {
 		const timers = new ManualTimers();
 		const h = await started({ timers });
 		const terminalId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
 		await readThroughTerm(h, terminalId);
-		const answered = await h.call("write_stdin", { job_id: terminalId, chars: "ok\r", yield_time_ms: 400 });
+		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nexpect line=ok" });
 		assert.match(answered.details.output, /line=ok/);
 		assert.equal(answered.details.status, "running", JSON.stringify(answered.details));
 		assertObservationKept(answered.details.output);
@@ -427,7 +427,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const session = h.activated.store().get(terminalId);
 		assert.ok(session !== undefined);
 		await session.collect({ deadlineMs: Date.now() });
-		const answered = await h.call("write_stdin", { job_id: terminalId, chars: "ok\r", yield_time_ms: 400 });
+		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nexpect line=ok" });
 		assert.match(answered.details.output, /line=ok/);
 		assert.throws(() => assertObservationKept(answered.details.output), /lost output/);
 	});

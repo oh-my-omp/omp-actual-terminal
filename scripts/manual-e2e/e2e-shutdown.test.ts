@@ -105,7 +105,7 @@ async function listedPid(h: Harness, id: string) {
 	return pid;
 }
 
-it("an in-flight write_stdin released by shutdown before the child dies returns the screen", { skip: IS_WINDOWS }, async () => {
+it("an in-flight terminal_steps released by shutdown before the child dies returns the screen", { skip: IS_WINDOWS }, async () => {
 	const unhandled: unknown[] = [];
 	const onUnhandled = (reason: unknown) => unhandled.push(reason);
 	process.on("unhandledRejection", onUnhandled);
@@ -114,14 +114,15 @@ it("an in-flight write_stdin released by shutdown before the child dies returns 
 		const { details } = await h.call("bash", {
 			pty: true,
 			title: "Wait for input",
-			command: "trap '' TERM HUP; echo trap-ready; sleep 30",
+			command: "trap '' TERM HUP; echo trap-ready; read -r line; printf 'got:%s\\n' \"$line\"; sleep 30",
 			yield_time_ms: 250,
 		});
 		const { job_id, log_path } = details;
 		assert.ok(job_id && log_path);
 		assert.ok(await waitFor(() => readFileSync(log_path, "utf8").includes("trap-ready")), "SIGTERM trap was not installed");
 		const pid = await listedPid(h, job_id);
-		const inflight = h.call("write_stdin", { job_id, chars: "x", yield_time_ms: 500 });
+		const inflight = h.call("terminal_steps", { job_id, steps: "line go\nexpect never" });
+		assert.ok(await waitFor(() => readFileSync(log_path, "utf8").includes("got:go")), "the in-flight call never sent its input");
 		await h.shutdown();
 		const result = await inflight;
 		assert.equal(result.details.running, true);

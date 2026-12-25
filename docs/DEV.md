@@ -66,7 +66,7 @@ indexed by concern:
 
 | Concern | File(s) |
 |---|---|
-| Tool schemas and orchestration | `src/index.ts` (`bash`, `write_stdin`, `set_on_exit`, `monitor`, `kill_session`, `list_sessions`) |
+| Tool schemas and orchestration | `src/index.ts` (`bash`, `terminal_steps`, `set_on_exit`, `monitor`, `kill_session`, `list_sessions`) |
 | `bash` schema and the split between omp's own bash (`ctx.invokeTool`) and a terminal | `src/bash-tool.ts` (`parseBashCall`); registration and `runTerminal` in `src/index.ts` |
 | The session-shell seed, shell process, URL mounts and terminal environment | `src/terminal-host.ts` (`loadTerminalHost`) |
 | Tool-owned topics (`read help://<tool>/<topic>`), short descriptions and topic indexes for all six PTY tools | `src/tool-docs.ts`, `src/topics/*.md`; typed definitions in `src/index.ts` |
@@ -90,13 +90,16 @@ indexed by concern:
 | On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/session-log.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
 | Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
-| C-style escape decoding for `chars` | `src/unescape.ts` |
+| The operations of `terminal_steps`: line syntax, output matching and input bytes | `src/steps.ts` (`parseSteps`); reading `steps` or `file` in `readSteps` (`src/index.ts`); `tests/terminal-steps.test.ts` |
+| Key names and the bytes they send, the names and encodings of Tern's `send keys` | `src/keys.ts`; `tests/terminal-steps.test.ts` |
+| Running operations: what `expect` sees, the wait after a final input, the foreground limit, background runs, the refusal of everything but `key Ctrl+c` while they run (`steps_running`) and the reminder | `src/step-run.ts` (`StepRun`, `StepRuns`); `runSteps` in `src/index.ts` |
+| How operations ended, for results, cards and the `steps_end` / `steps_silent` notices | `src/step-report.ts`; notice bodies in `src/terminal-notice.ts` |
 | Bun.Terminal backend, runtime admission, spawn preflight, signals to a terminal's processes, Windows tree-kill | `src/pty.ts` |
 | The `backend: tern` setting: a Tern panel beside omp's pane that closes when its command ends, the runner in it, the socket between them; main agent only, else and on failure the Bun.Terminal backend | `src/tern-panel.ts`, `src/tern-runner.ts` (started with omp's own Bun, `BUN_BE_BUN=1`), `src/tern-link.ts`; `ChildPanel` in `src/pty.ts`; `tryTernPanel` in `src/index.ts`; `parseBackend` in `src/plugin-settings.ts`; `tests/tern-panel.test.ts` |
 | Shell selection & argv construction; omp's cmd.exe test loaded at factory time | `src/shell.ts`; `src/shell-host.ts` |
 | What a terminal starts: its command, with the seed script and the init file | `src/terminal-launch.ts`; `tests/terminal-launch.test.ts` |
 | `exec.initFile` plugin setting: parse, path resolution, the source-then-`eval` script for POSIX shells | `src/exec-init.ts`; omp's POSIX-shell test in `src/shell.ts` (`isPosixShell`); read per call in `runTerminal` (`src/index.ts`); `tests/exec-init.test.ts` |
-| omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/write/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |
+| omp-only host admission, top-level `loadMode`, bash delegation, argument/result display adapters, the bash/steps/kill cards (in the terminal led by a head row) | `src/omp-presentation.ts` |
 | Node construction (`element`) and external text made safe for nodes (`nodeText`) | `src/nodes.ts` |
 | Every omp-internal module and instance the plugin reaches for agents, jobs and the Console: `AgentRegistry`, `AgentLifecycleManager`, AgentSession's `asyncJobManager`, `ui/overlays/panels/pty-console.tsx` | `src/host-internals.ts`; `tests/host-internals.test.ts` |
 | The Console over one terminal (`openTerminalConsole(id, ui)`), the `/terminals` command that lists a session's terminals and opens one, one Console per UI, the terminal's size while it is open | `src/tern-terminal-hud.ts`; `resize` in `src/session.ts`, `src/terminal-screen.ts` and `src/pty.ts` (`SpawnedChild`) |
@@ -107,12 +110,12 @@ indexed by concern:
 | Questions between omp's threads over a `BroadcastChannel`: screens of terminals another thread holds open, records kept in the main thread | `src/thread-exchange.ts` |
 | Monitors: conditions, judge monitors, batching, End/match/judgment/reminder notices | `src/monitor-subscription.ts`; screen judgment through omp's judge chain in `src/screen-judge.ts`, reached per judgment through `CompletionCoordinatorOptions.judge`, set by `createRuntime` in `src/index.ts`; subscriptions owned by `src/completion.ts` (`startMonitor`) |
 | Input-wait alerts: prompt detection, quiet watcher (silent while the terminal reports a blocked status), notice | `src/input-wait.ts`; `ExecSession.watchInputWait` in `src/session.ts`; `alertNotice` in `src/completion.ts` |
-| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `write_stdin` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns and by `writeToSession` from the write until it returns; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
+| Protocol notices: per-terminal program status, progress, working directory, the wake rules (blocked/done/error statuses, notifications), the notification rate limit and the attachment gate (no wake and no rate-limit bookkeeping while the starting `bash` call or a `terminal_steps` call holds the terminal; a fold whose window closes then is sent when the call releases the terminal); the passive state in `list_sessions` and the job's progress | `src/terminal-protocol-state.ts` (`TerminalProtocolState`, `protocolSummaryLines`); the protocol wiring of `ExecSession` in `src/session.ts` (`protocolSummary`, `onProtocolAlert`, `attach`), held by `runTerminal` in `src/index.ts` from spawn until the call returns, by `runSteps` until the call returns and by `writeToSession` for a `term://` write; the `program_status` and `terminal_notification` bodies in `src/terminal-notice.ts`; status lines in `src/terminal-job.ts`; `list_sessions` in `src/index.ts`; `tests/terminal-protocol-state.test.ts`, `tests/protocol-notice.test.ts`, `scripts/manual-e2e/protocol-wake-e2e.test.ts` |
 | Host session binding: the session whose own `bash` the plugin's is built on, and the settings its schema reads | `src/session-binding.ts`; `registerBash` and `sessionSettings` in `src/index.ts` |
 | Copies of oh-my-omp/shared code and the shared Biome base, declared in `omomp-shared.json` | `src/omomp-shared/`; never edit a copy, shared main owns them and its sync workflow opens PRs that refresh them |
 | `monitor` result details type | `src/script-result.ts` |
 | Terminal yield and PTY size limits | top of `src/bash-tool.ts` |
-| `write_stdin` yield, session limits | top of `src/index.ts` |
+| `terminal_steps` time limits; its size limit, the wait of a `term://` write and session limits | top of `src/step-run.ts`; top of `src/index.ts` |
 
 ## Dev loop
 
@@ -130,7 +133,7 @@ indexed by concern:
 - **If you're driving this extension's own tools from the omp session
   you're editing,** you're working against a snapshot: your edits take
   effect *after* `/reload` (or after full omp restart). Symptom: you
-  change `src/unescape.ts`, save, call `write_stdin chars="\x03"` —
+  change `src/keys.ts`, save, call `terminal_steps` with `key Ctrl+c` —
   still see the old behavior. Run `/reload` and retry.
 - **`omp -p` (print mode) loads extensions fresh per invocation.** No
   `/reload` needed, but each run is a new process.
@@ -142,13 +145,15 @@ omp --no-extensions -e "$PWD/src/index.ts" --no-session
 ```
 
 Ask the model to start a long-running command through `bash` with
-`pty: true`, drive input with `write_stdin`, and terminate it with
-`kill_session`. Bash/write/kill must draw bash cards whose state matches the
+`pty: true`, drive it with `terminal_steps`, and terminate it with
+`kill_session`. Bash/steps/kill must draw bash cards whose state matches the
 call's exit and, once a call has returned with the terminal open, the
 terminal's job in the tray (a non-zero exit fails both); a call that returned
 the exit leaves no job in the tray or on the jobs page;
 in the ANSI TUI the card's first row is a head row with that state, `Bash` and
-the command. In Tern a `bash` call without `pty` must look exactly as without
+the command. A `terminal_steps` call with an `expect` that takes longer than 10 s
+must return with its background note and be followed by one `steps_end` notice.
+In Tern a `bash` call without `pty` must look exactly as without
 the plugin; monitor/set-on-exit/list use omp's default cards. Running
 terminals appear in the tray, the jobs page and one status-line entry, never
 as a widget above the input.
@@ -177,8 +182,10 @@ trace-invariant suite.
 ```bash
 # Pure units (fast, no subprocesses)
 bun test ./tests/notify.test.ts \
-         ./tests/unescape.test.ts \
          ./tests/session-store.test.ts
+
+# terminal_steps: key names, then its operations over real PTY terminals
+OMOMP_LANG=en bun test ./tests/terminal-steps.test.ts
 
 # Sanitizing, bounded session-log writer on real temp files
 bun test ./tests/session-log.test.ts
@@ -252,7 +259,7 @@ OMOMP_LANG=en bun test ./scripts/manual-e2e/e2e-pty.test.ts       # one suite
 model, once in a pseudo-terminal and once in a headless `tern serve`, through
 oh-my-omp/shared's `e2e.ts` (its SDK is the `src/omomp-shared/ui-e2e.ts` copy).
 It covers every UI surface the shared gate finds in `src/`: the `bash` (with and
-without `pty`), `write_stdin` and `kill_session` cards, the
+without `pty`), `terminal_steps` and `kill_session` cards, the
 `omp-actual-terminal.sessions` status entry, the `omp-actual-terminal-notice`
 rows of a terminal that exits non-zero with `on_exit: "wake"`, and `/terminals`
 with the Console it opens. It stays out of `bun run test` and CI; run it before
@@ -292,24 +299,25 @@ boundary; never use a fake host there to test generic tool behavior.
 
 ## Common tasks
 
-### Add a new escape sequence to `unescape.ts`
+### Add an operation or a key to `terminal_steps`
 
-1. If it's a one-character escape (`\X` → single char): add an entry
-   to the `SIMPLE_ESCAPES` map in `src/unescape.ts`.
-2. Add a test case under `"decodes simple one-char escapes"` in
-   `tests/unescape.test.ts`.
-3. Update the escape table in `README.md` under
-   "Control bytes and escapes in `chars`".
-
-Multi-char escapes (like `\xHH`, `\u{…}`) live in the main decode
-loop; see the existing `\x` and `\u` branches for the pattern.
+1. An operation: add its variant to `StepAction` and its name to `STEP_NAMES`
+   in `src/steps.ts`, parse it in `parseAction`, and run it in
+   `StepRun.perform` in `src/step-run.ts`. If it sends input, `isInput` there
+   must say so.
+2. A key: add its name to `src/keys.ts`, with the encoding Tern gives it.
+3. Add a case to `tests/terminal-steps.test.ts`.
+4. Update the `steps` parameter description in `src/index.ts`,
+   `src/topics/terminal-steps-operations.md` and the
+   [operations table](../README.md#operations) in both READMEs.
 
 ### Change a documented constant
 
 The constants in the README's `## Constants` section live in the module that
 owns them: `MIN_YIELD_TIME_MS`, `MAX_YIELD_TIME_MS` and
 `DEFAULT_TERMINAL_YIELD_MS` at the top of `src/bash-tool.ts`;
-`DEFAULT_WRITE_STDIN_YIELD_MS`, session limits and
+`STEP_FOREGROUND_MS` and `SETTLE_QUIET_MS` at the top of `src/step-run.ts`;
+`MAX_STEPS_BYTES`, `TERMINAL_WRITE_YIELD_MS`, session limits and
 `INPUT_WAIT_QUIET_MS` at the top of `src/index.ts`; `TERMINAL_HISTORY_CELLS`
 in `src/terminal-screen.ts`, `DEFAULT_REMIND_AFTER_MS` and
 `DEFAULT_JUDGE_INTERVAL_MS` in `src/monitor-subscription.ts`,
@@ -346,7 +354,7 @@ fallback content.
 
 ### Tune TUI rendering
 
-Tool result cards: `src/omp-presentation.ts` draws `bash`, write and kill.
+Tool result cards: `src/omp-presentation.ts` draws `bash`, `terminal_steps` and `kill_session`.
 Other tools use omp's default cards. Keep model content and persisted details unchanged by
 display adapters. Update `tests/omp-presentation.test.ts`, then exercise the
 actual omp ANSI TUI and Tern path. A missing or reshaped required omp module
@@ -410,7 +418,7 @@ oh-my-omp/shared.
 Run `bun run check` and `OMOMP_LANG=en bun run test`, then validate the actual
 installed omp runtime. Stub-host tests alone do not qualify host
 compatibility. Confirm checkout loading, `omp plugin install` loading through
-`omp.extensions`, bash/write/kill cards, and Tern terminal interactions;
+`omp.extensions`, bash/steps/kill cards, and Tern terminal interactions;
 required host modules must fail loading rather than silently degrade. Record
 observed qualification in `CHANGELOG.md` with environment and evidence.
 
@@ -592,7 +600,7 @@ must wake the agent with one `program_status` notice and no `input_wait`, and
 an OSC 9 notification with one `terminal_notification`, while `working`,
 OSC 9;4 progress and OSC 7 only change the status lines and `protocol` details
 in `list_sessions` and the job's progress text; neither wakes for a report
-printed while the `bash` call that started the terminal or a `write_stdin`
+printed while the `bash` call that started the terminal or a `terminal_steps`
 call (including a report printed in reaction to its input) holds the
 terminal, before or after that call returns.
 For the end of a terminal, an interactive shell that started a background job

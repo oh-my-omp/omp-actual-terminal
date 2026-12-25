@@ -15,6 +15,7 @@ import { loadPluginSettingsReader, type PluginSettingsReader } from "./plugin-se
 import { requireBunRuntime } from "./pty.ts";
 import type { SessionStore } from "./session-store.ts";
 import { loadShellHost, type ShellHost } from "./shell-host.ts";
+import { placeText, StepsReportSchema } from "./step-report.ts";
 import { loadStopHost, type StopHost } from "./stop-gate.ts";
 import { loadTerminalHost, type TerminalHost } from "./terminal-host.ts";
 import type { NoticeTimers } from "./terminal-notice.ts";
@@ -73,12 +74,14 @@ export type ResultView =
 			readonly kind: "open";
 			readonly output: string;
 			readonly terminalId: string;
+			readonly steps: string | null;
 			readonly wallTimeMs: number | undefined;
 			readonly marker: string | null;
 	  }
 	| {
 			readonly kind: "exited";
 			readonly output: string;
+			readonly steps: string | null;
 			readonly abnormal: boolean;
 			readonly exitCode: number | undefined;
 			readonly signal: string | undefined;
@@ -146,6 +149,23 @@ function isTruncationResult(value: unknown): value is TruncationResult {
 	);
 }
 
+function stepsNote(value: unknown): string | null {
+	const parsed = StepsReportSchema.safeParse(value);
+	if (!parsed.success) return null;
+	const report = parsed.data;
+	switch (report.state) {
+		case "done":
+			return null;
+		case "background":
+			return tr(`[steps in the background at ${placeText(report.at)}]`, `[操作在后台，执行到第 ${report.at.line} 行：${report.at.source}]`);
+		case "stopped":
+			return tr(
+				`[steps stopped at ${placeText(report.at)}; ${report.notRun.length} not run]`,
+				`[操作停在第 ${report.at.line} 行：${report.at.source}；${report.notRun.length} 个未执行]`,
+			);
+	}
+}
+
 export function parseResultView(result: ToolRenderResult, isPartial: boolean): ResultView {
 	const details = recordOf(result.details);
 	if (details === undefined || typeof details.output !== "string") return messageView(result, result.isError === true);
@@ -162,10 +182,11 @@ export function parseResultView(result: ToolRenderResult, isPartial: boolean): R
 
 	switch (details.operation) {
 		case "bash":
-		case "write_stdin": {
+		case "terminal_steps": {
 			const terminalId = optionalString(details.job_id);
+			const steps = stepsNote(details.steps);
 			if (details.status === "running" && terminalId !== undefined) {
-				return { kind: "open", output, terminalId, wallTimeMs, marker };
+				return { kind: "open", output, terminalId, steps, wallTimeMs, marker };
 			}
 			if (details.status === "exited") {
 				const exitCode = optionalNumber(details.exit_code);
@@ -173,6 +194,7 @@ export function parseResultView(result: ToolRenderResult, isPartial: boolean): R
 				return {
 					kind: "exited",
 					output,
+					steps,
 					abnormal: returnedAbnormally({ status: "exited", exit_code: exitCode, signal, failure_message: failure }),
 					exitCode,
 					signal,
@@ -211,12 +233,17 @@ export function toShellResult(view: ResultView): ShellResult {
 		case "streaming":
 			return shellResult(view.output, {}, false);
 		case "open":
-			return shellResult(withNotices(view.output, [view.marker]), { wallTimeMs: view.wallTimeMs, terminalId: view.terminalId }, false);
+			return shellResult(
+				withNotices(view.output, [view.steps, view.marker]),
+				{ wallTimeMs: view.wallTimeMs, terminalId: view.terminalId },
+				false,
+			);
 		case "exited":
 			return shellResult(
 				withNotices(view.output, [
 					view.signal && tr(`[signal: ${view.signal}]`, `[信号：${view.signal}]`),
 					view.failure && tr(`[failure: ${view.failure}]`, `[失败：${view.failure}]`),
+					view.steps,
 					view.marker,
 				]),
 				{ exitCode: view.exitCode, wallTimeMs: view.wallTimeMs },
@@ -246,37 +273,17 @@ export function toShellResult(view: ResultView): ShellResult {
 	}
 }
 
-function base64ByteLength(b64: string): number {
-	const compact = b64.replace(/\s+/g, "");
-	const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
-	return Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
-}
+const CARD_STEP_LINES = 12;
 
-function stringifyChars(chars: string): string {
-	const escaped = chars
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: shows ETX as caret notation.
-		.replace(/\x03/g, "^C")
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: shows EOT as caret notation.
-		.replace(/\x04/g, "^D")
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: shows ESC as caret notation.
-		.replace(/\x1b/g, "^[")
-		.replace(/\n/g, "\\n")
-		.replace(/\r/g, "\\r")
-		.replace(/\t/g, "\\t");
-	const safe = sanitizeOutputText(escaped);
-	return safe.length > 40 ? `${safe.slice(0, 37)}…` : safe;
-}
-
-export function writeStdinShellArgs(args: StreamedArgs<"job_id" | "chars" | "chars_b64">): ShellArgs {
+export function terminalStepsShellArgs(args: StreamedArgs<"job_id" | "steps" | "file">): ShellArgs {
 	const target = optionalString(args?.job_id) ?? "?";
-	if (typeof args?.chars === "string" && args.chars.length > 0) {
-		return { command: tr(`# stdin → ${target}: "${stringifyChars(args.chars)}"`, `# 输入 → ${target}：“${stringifyChars(args.chars)}”`) };
-	}
-	if (typeof args?.chars_b64 === "string" && args.chars_b64.length > 0) {
-		const bytes = base64ByteLength(args.chars_b64);
-		return { command: tr(`# stdin → ${target}: ${bytes} bytes`, `# 输入 → ${target}：${bytes} 字节`) };
-	}
-	return { command: tr(`# stdin → ${target}: (input required)`, `# 输入 → ${target}：（需要输入）`) };
+	const file = optionalString(args?.file);
+	const head = tr(`# steps → ${target}`, `# 操作 → ${target}`);
+	if (file !== undefined) return { command: `${head}\n${tr(`file ${file}`, `文件 ${file}`)}` };
+	const lines = (optionalString(args?.steps) ?? "…").trimEnd().split("\n");
+	const hidden = lines.length - CARD_STEP_LINES;
+	const shown = hidden > 0 ? [...lines.slice(0, CARD_STEP_LINES), tr(`… ${hidden} more lines`, `… 另有 ${hidden} 行`)] : lines;
+	return { command: [head, ...shown].join("\n") };
 }
 
 export function killShellArgs(args: StreamedArgs<"job_id" | "signal">): ShellArgs {
@@ -398,7 +405,10 @@ export function shellCard(tool: ShellTool, args: ShellArgs, result: ShellResult 
 	if (nativeRendering()) {
 		return element("col", { gap: "xs", children: [headlineNode(args.command, tool.headline), ...body] });
 	}
-	const unfolded = options.expanded && tool.headline === "command" ? [headlineNode(args.command, tool.headline)] : [];
+	const unfolded =
+		options.expanded && (tool.headline === "command" || args.command?.includes("\n") === true)
+			? [headlineNode(args.command, tool.headline)]
+			: [];
 	return element("col", { gap: "xs", children: [headRow(tool, args, outcome), ...unfolded, ...body] });
 }
 
@@ -468,7 +478,7 @@ export function bashToolHooks(label: () => string): ShellToolHooks {
 	};
 }
 
-export const SHELL_PRESENTED_TOOLS = ["write_stdin", "kill_session"] as const;
+export const SHELL_PRESENTED_TOOLS = ["terminal_steps", "kill_session"] as const;
 type ShellPresentedTool = (typeof SHELL_PRESENTED_TOOLS)[number];
 
 function isShellPresented(name: string): name is ShellPresentedTool {
@@ -477,7 +487,7 @@ function isShellPresented(name: string): name is ShellPresentedTool {
 
 export async function presentOnOmp(pi: ExtensionAPI): Promise<ExtensionAPI> {
 	const presenters: Record<ShellPresentedTool, (label: () => string) => ShellToolHooks> = {
-		write_stdin: (label) => shellToolHooks({ label, headline: "description" }, (args) => writeStdinShellArgs(streamedArgs(args))),
+		terminal_steps: (label) => shellToolHooks({ label, headline: "description" }, (args) => terminalStepsShellArgs(streamedArgs(args))),
 		kill_session: (label) => shellToolHooks({ label, headline: "description" }, (args) => killShellArgs(streamedArgs(args))),
 	};
 	const registerTool: ExtensionAPI["registerTool"] = (definition) => {

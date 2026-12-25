@@ -52,13 +52,17 @@ export function bashDocumentation(ompBash: () => string): Documentation {
 	]);
 }
 
-export const writeStdinDocumentation = documented("write_stdin", "Send input to a running terminal; returns output like a bash pty call.", [
-	{
-		name: "input",
-		when: "before sending input, or when input is rejected, cancelled or observes an exit",
-		body: file("write-stdin-input.md"),
-	},
-]);
+export const terminalStepsDocumentation = documented(
+	"terminal_steps",
+	"Type, press keys and wait in a terminal you opened, one operation per line; returns the screen.",
+	[
+		{
+			name: "operations",
+			when: "before the first call, or when operations are rejected, move to the background, stop early or never match",
+			body: file("terminal-steps-operations.md"),
+		},
+	],
+);
 
 export const setOnExitDocumentation = documented("set_on_exit", "Change a terminal's on_exit policy without stopping the process.", [
 	{

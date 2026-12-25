@@ -79,7 +79,7 @@ describe("terminals as omp jobs", () => {
 		const { h, jobs } = await started();
 		const { id, row } = await start(h, "printf 'first screen line\\n'; read line; printf 'got %s\\n' \"$line\"; sleep 30");
 		await expectProgress(jobs, row.id, "first screen line");
-		await h.call("write_stdin", { job_id: id, chars: "typed\n" });
+		await h.call("terminal_steps", { job_id: id, steps: "line typed\nexpect got typed" });
 		await expectProgress(jobs, row.id, "first screen line\ntyped\ngot typed");
 	});
 
@@ -102,9 +102,9 @@ describe("terminals as omp jobs", () => {
 			"stty -echo; printf 'screen line\\n'; read a; printf '\\033]7501;state=working:id=build:app=make\\007\\033]9;4;1;42\\007\\033]7;file:///tmp/work\\007'; read b; printf '\\033]133;A\\007'; sleep 30",
 		);
 		await expectProgress(jobs, row.id, "screen line");
-		await h.call("write_stdin", { job_id: id, chars: "a\n" });
+		await h.call("terminal_steps", { job_id: id, steps: "line a" });
 		await expectProgress(jobs, row.id, "status: make working [id=build]\nprogress: 42%\ncwd: /tmp/work\n\nscreen line");
-		await h.call("write_stdin", { job_id: id, chars: "b\n" });
+		await h.call("terminal_steps", { job_id: id, steps: "line b" });
 		await expectProgress(jobs, row.id, "cwd: /tmp/work\n\nscreen line");
 	});
 
@@ -115,9 +115,9 @@ describe("terminals as omp jobs", () => {
 			"stty -echo; printf 'screen line\\n'; read a; printf '\\033]7501;state=working:id=build:app=make\\007'; read b; printf '\\033]9;4;1;42\\007'; sleep 30",
 		);
 		await expectProgress(jobs, row.id, "screen line");
-		await h.call("write_stdin", { job_id: id, chars: "a\n" });
+		await h.call("terminal_steps", { job_id: id, steps: "line a" });
 		await expectProgress(jobs, row.id, "status: make working [id=build]\n\nscreen line");
-		await h.call("write_stdin", { job_id: id, chars: "b\n" });
+		await h.call("terminal_steps", { job_id: id, steps: "line b" });
 		await expectProgress(jobs, row.id, "status: make working [id=build]\nprogress: 42%\n\nscreen line");
 	});
 
@@ -129,14 +129,14 @@ describe("terminals as omp jobs", () => {
 		assert.equal(jobs.getJob(row.id)?.progressText, jobs.getJob(row.id)?.resultText);
 	});
 
-	it("gives the write card the same failed or done as the terminal's row for one return", async () => {
+	it("gives the terminal_steps card the same failed or done as the terminal's row for one return", async () => {
 		const { h, jobs } = await started();
 		for (const [code, status] of [
 			[4, "failed"],
 			[0, "completed"],
 		] as const) {
 			const { id, row } = await start(h, `read line; exit ${code}`);
-			const typed = await h.call("write_stdin", { job_id: id, chars: "x\n", yield_time_ms: 5000 });
+			const typed = await h.call("terminal_steps", { job_id: id, steps: "line x\nexit" });
 			assert.equal(typed.details.exit_code, code);
 			await expectStatus(jobs, row.id, status);
 			assert.equal(typed.isError === true, status === "failed");

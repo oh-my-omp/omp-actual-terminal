@@ -91,7 +91,7 @@ describe("protocol notice message", () => {
 		assert.match(message.content, /status_id: s1/);
 		assert.match(message.content, /title: Run/);
 		assert.match(message.content, /message: Allow\?/);
-		assert.match(message.content, /Answer with write_stdin or read the terminal/);
+		assert.match(message.content, /Answer with terminal_steps or read the terminal/);
 		assert.match(message.content, /read term:\/\/0f3c9a5d7b21/);
 		assert.match(message.content, /log_path: \/tmp\/0f3c9a5d7b21\.log/);
 		const [detail] = message.details.notices;

@@ -31,7 +31,7 @@ import {
 	type ProcessUpdateDetails,
 	type SetOnExitDetails,
 	type SetOnExitParams,
-	type WriteStdinParams,
+	type TerminalStepsParams,
 } from "../src/index.ts";
 import { stubExtensionContext } from "../src/omomp-shared/host-stub.ts";
 import type { ActivatedExtension } from "../src/omp-presentation.ts";
@@ -49,7 +49,7 @@ import { type SessionTools, stubBoundSession, stubShellHost, stubTerminalHost } 
 
 export interface ToolContract {
 	readonly bash: { readonly params: BashParams; readonly details: ProcessResultDetails };
-	readonly write_stdin: { readonly params: WriteStdinParams; readonly details: ProcessResultDetails };
+	readonly terminal_steps: { readonly params: TerminalStepsParams; readonly details: ProcessResultDetails };
 	readonly set_on_exit: { readonly params: SetOnExitParams; readonly details: SetOnExitDetails };
 	readonly monitor: { readonly params: MonitorParams; readonly details: MonitorScriptResult };
 	readonly kill_session: { readonly params: KillSessionParams; readonly details: KillSessionDetails };

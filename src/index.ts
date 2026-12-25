@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import { resolve } from "node:path";
 import { type Static, Type } from "@oh-my-pi/omptype/typebox";
@@ -55,13 +55,16 @@ import { bindingContext, bindSession, type HostBindingState, jobsOf, recheckBind
 import { SessionStore } from "./session-store.ts";
 import { chooseShell, IS_WINDOWS, resolveBinary, resolveWindowsShell, type TerminalShell } from "./shell.ts";
 import { noShellHost, type ShellHost } from "./shell-host.ts";
+import { outcomeReport, placeOf, type StepPlace, type StepsReport } from "./step-report.ts";
+import { STEP_FOREGROUND_MS, StepRun, StepRuns } from "./step-run.ts";
+import { parseSteps, type Step } from "./steps.ts";
 import { DEFAULT_STOP_CONFIG, loadStopConfig, type StopConfig } from "./stop-config.ts";
 import { detectStop } from "./stop-gate.ts";
 import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
 import type { SessionSeed, TerminalHost } from "./terminal-host.ts";
 import { TerminalJob } from "./terminal-job.ts";
 import { planLaunch } from "./terminal-launch.ts";
-import { TerminalEndings } from "./terminal-lifecycle.ts";
+import { identityOf, TerminalEndings } from "./terminal-lifecycle.ts";
 import { NoticeDispatcher, type NoticeGate, type NoticeMessage, type NoticeTimers, renderNoticeMessage } from "./terminal-notice.ts";
 import { type ProtocolSummary, protocolSummaryLines } from "./terminal-protocol-state.ts";
 import { type RecordCause, type RecordPlace, recordPlace } from "./terminal-record.ts";
@@ -75,7 +78,7 @@ import {
 	listSessionsDocumentation,
 	monitorDocumentation,
 	setOnExitDocumentation,
-	writeStdinDocumentation,
+	terminalStepsDocumentation,
 } from "./tool-docs.ts";
 import {
 	deliveredReturn,
@@ -90,9 +93,10 @@ import {
 	returnedAbnormally,
 	terminalViewDetails,
 } from "./tool-result.ts";
-import { unescapeChars } from "./unescape.ts";
 
-const DEFAULT_WRITE_STDIN_YIELD_MS = 250;
+const TERMINAL_WRITE_YIELD_MS = 250;
+const MAX_STEPS_BYTES = 1024 * 1024;
+const REMINDER_SCREEN_LINES = 8;
 const TERMINAL_ID_DESCRIPTION = "The random `job_id` your `bash` call with `pty: true` returned.";
 const CLOSING_LIMIT_MS = 5_000;
 const SHUTDOWN_TERM_GRACE_MS = 1000;
@@ -141,6 +145,7 @@ interface ExtensionCtx {
 	readonly coordinator: CompletionCoordinator;
 	readonly notices: NoticeDispatcher;
 	readonly endings: TerminalEndings;
+	readonly steps: StepRuns;
 	readonly anchor: RunAnchor | undefined;
 	readonly runOpen: () => boolean;
 	ui: ExtensionContext["ui"] | undefined;
@@ -153,31 +158,26 @@ interface ExtensionCtx {
 	readonly pluginSettings: PluginSettingsReader | undefined;
 }
 
-const writeStdinParameters = Type.Object(
+const terminalStepsParameters = Type.Object(
 	{
 		job_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
-		chars: verbatim(
+		steps: verbatim(
 			Type.Optional(
 				Type.String({
 					description:
-						'Text with C-style escapes: \\xHH, \\uHHHH, \\u{H\u2026}, \\n \\r \\t \\0 \\a \\e \\b \\f \\v \\\\ \\". Unknown \\X preserved literally. Mutually exclusive with chars_b64.',
+						"Operations, one per line, run in order: `line TEXT` types TEXT and presses Enter; `text TEXT` types without Enter; `key Up Ctrl+c`; `paste <<END` … `END`; `hex 1b 5b 41`; `expect TEXT` or `expect /regex/` waits for new output and must not match text you typed before it; `idle 2s` waits until the terminal is quiet that long; `exit` waits for the end. While earlier operations are in the background, only `key Ctrl+c` is accepted. Text is literal, without escapes. Mutually exclusive with file.",
 				}),
 			),
 		),
-		chars_b64: Type.Optional(
+		file: Type.Optional(
 			Type.String({
-				description: "Raw bytes (base64) to write. Mutually exclusive with chars.",
-			}),
-		),
-		yield_time_ms: Type.Optional(
-			Type.Number({
-				description: `Attachment window in ms, not a process timeout. Default ${DEFAULT_WRITE_STDIN_YIELD_MS}, clamped to [${MIN_YIELD_TIME_MS}, ${MAX_YIELD_TIME_MS}].`,
+				description: "File holding the operations: a path, or a URL such as `local://steps.txt`. Mutually exclusive with steps.",
 			}),
 		),
 	},
 	{ additionalProperties: false },
 );
-export type WriteStdinParams = Static<typeof writeStdinParameters>;
+export type TerminalStepsParams = Static<typeof terminalStepsParameters>;
 
 const setOnExitParameters = Type.Object({
 	job_id: Type.String({ description: TERMINAL_ID_DESCRIPTION }),
@@ -281,34 +281,31 @@ function watchLabel(watch: MonitorWatchStatus): string {
 	}
 }
 
-export class EmptyPollRemovedError extends Error {
-	readonly code = "empty_poll_removed";
+export class InvalidStepsError extends Error {
+	readonly code = "invalid_steps";
 
-	constructor(terminalId: string) {
-		super(
-			`empty_poll_removed: write_stdin requires input bytes. Read state and content with read term://${terminalId}; wait for output events or completion with monitor.`,
-		);
-		this.name = "EmptyPollRemovedError";
+	constructor(reasons: readonly string[]) {
+		super(["invalid_steps: nothing was sent.", ...reasons].join("\n"));
+		this.name = "InvalidStepsError";
 	}
 }
 
-function resolveWriteInput(args: WriteStdinParams): Uint8Array | undefined {
-	const hasChars = args.chars !== undefined;
-	const hasB64 = args.chars_b64 !== undefined;
-	if (hasChars && hasB64) {
-		throw new Error("write_stdin: pass either `chars` or `chars_b64`, not both.");
+async function readSteps(
+	{ steps, file }: TerminalStepsParams,
+	host: TerminalHost,
+	context: ResolveContext & { readonly cwd: string },
+): Promise<readonly Step[]> {
+	if ((steps === undefined) === (file === undefined)) {
+		throw new InvalidStepsError([`pass exactly one of \`steps\` and \`file\`; ${steps === undefined ? "neither" : "both"} given.`]);
 	}
-	if (hasB64) {
-		const b64 = args.chars_b64!.replace(/\s+/g, "");
-		if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) {
-			throw new Error("write_stdin: `chars_b64` is not valid base64.");
-		}
-		return new Uint8Array(Buffer.from(b64, "base64"));
-	}
-	if (hasChars) {
-		return encode(unescapeChars(args.chars!));
-	}
-	return undefined;
+	const url = file === undefined ? undefined : host.urlPath(file);
+	const source =
+		steps ??
+		(url === undefined ? await readFile(resolve(context.cwd, file!), "utf8") : await host.urlText(url, context, MAX_STEPS_BYTES + 1));
+	if (Buffer.byteLength(source) > MAX_STEPS_BYTES) throw new InvalidStepsError([`the operations exceed ${MAX_STEPS_BYTES} bytes.`]);
+	const parsed = parseSteps(source);
+	if (parsed.kind === "invalid") throw new InvalidStepsError(parsed.problems.map(({ line, reason }) => `line ${line}: ${reason}`));
+	return parsed.steps;
 }
 
 function workdirProblem(dir: string): string | undefined {
@@ -740,23 +737,136 @@ async function startNotifyMonitor(
 	}
 }
 
-interface SessionInput {
-	readonly bytes: Uint8Array;
-	readonly yieldTimeMs: number;
+interface InputResult {
+	readonly start: number;
+	readonly collected: CollectResult;
+	readonly failure: string | null;
+	readonly extra: Partial<ResponseShape>;
 }
 
-function parseSessionInput(args: WriteStdinParams): SessionInput {
-	const bytes = resolveWriteInput(args);
-	if (!bytes?.length) throw new EmptyPollRemovedError(args.job_id);
-	return { bytes, yieldTimeMs: clampYield(args.yield_time_ms, DEFAULT_WRITE_STDIN_YIELD_MS) };
+function inputResult(ctx: ExtensionCtx, session: ExecSession, toolCallId: string, result: InputResult): ResponseShape {
+	const running = !session.hasExited;
+	const armed = ctx.coordinator.isArmed(session.id);
+	if (running) ctx.coordinator.releaseObservation(session.id, toolCallId);
+	else ctx.coordinator.markPendingTerminal(session.id, toolCallId);
+	return finalizeProcessResult({
+		operation: "terminal_steps",
+		wallTimeSec: (Date.now() - result.start) / 1000,
+		collected: result.collected,
+		totalBytes: session.totalBytesSeen,
+		terminalId: session.id,
+		running,
+		exitCode: running ? undefined : session.exitCode,
+		signal: session.signal,
+		failure: running ? result.failure : session.failureMessage,
+		logPath: session.logPath,
+		cwd: session.cwd,
+		shell: session.shell,
+		command: session.displayCommand,
+		extra: {
+			...result.extra,
+			...(running
+				? { tool_time_utc: nowUtcIso(), ...(armed ? { on_exit: "wake" as const, completion_notification: "armed" as const } : {}) }
+				: terminalWriteExtra(armed)),
+		},
+	});
+}
+
+function screenTail(text: string, limit: number): readonly string[] {
+	return sanitizeOutputText(text)
+		.split("\n")
+		.map((line) => line.trimEnd())
+		.filter((line) => line !== "")
+		.slice(-limit);
+}
+
+async function reportStepsEnd(ctx: ExtensionCtx, session: ExecSession, report: StepsReport): Promise<void> {
+	const final = session.hasExited ? await session.collect({ deadlineMs: Date.now() }) : undefined;
+	const text = final?.kind === "final-screen" ? final.projection.screenLines.join("\n") : (session.liveSnapshot()?.text ?? "");
+	ctx.coordinator.alertNotice({
+		notice: { identity: identityOf(session), body: { kind: "steps_end", report, screenLines: screenTail(text, Number.POSITIVE_INFINITY) } },
+		current: () => true,
+	});
+}
+
+function reportStepsSilent(ctx: ExtensionCtx, session: ExecSession, at: StepPlace, silentMs: number, current: () => boolean): void {
+	ctx.coordinator.alertNotice({
+		notice: {
+			identity: identityOf(session),
+			body: {
+				kind: "steps_silent",
+				at,
+				silentMs,
+				lastOutputAgoMs: Date.now() - session.lastOutputAt,
+				screenLines: screenTail(session.liveSnapshot()?.text ?? "", REMINDER_SCREEN_LINES),
+			},
+		},
+		current,
+	});
+}
+
+async function runSteps(
+	ctx: ExtensionCtx,
+	session: ExecSession,
+	steps: readonly Step[],
+	signal: AbortSignal | undefined,
+	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
+	toolCallId: string,
+): Promise<ResponseShape> {
+	const start = Date.now();
+	const run = await ctx.steps.start(session.id, steps, () => {
+		signal?.throwIfAborted();
+		ctx.coordinator.beginObservation(session.id, toolCallId);
+		return new StepRun(session, steps, (bytes) => ctx.endings.noteInput(session.id, bytes));
+	});
+	const detachCall = session.attach();
+	const deadlineMs = run.startedAt + STEP_FOREGROUND_MS;
+	const pollStream = startStreaming(session, "terminal_steps", onUpdate, deadlineMs, signal);
+	const waited = new AbortController();
+	let background = false;
+	try {
+		await Promise.race([
+			run.finished,
+			sleep(STEP_FOREGROUND_MS, signal === undefined ? waited.signal : AbortSignal.any([signal, waited.signal])),
+		]);
+		if (signal?.aborted) await run.cancel();
+		const collected = await session.collect({ deadlineMs: Date.now() });
+		if (session.hasExited) await run.finished;
+		const { outcome } = run;
+		background = outcome === undefined && !run.allExecuted;
+		const report: StepsReport =
+			outcome !== undefined
+				? outcomeReport(steps.length, outcome)
+				: background
+					? { state: "background", total: steps.length, at: placeOf(run.current) }
+					: { state: "done", total: steps.length };
+		return inputResult(ctx, session, toolCallId, {
+			start,
+			collected,
+			failure: null,
+			extra: { steps: report },
+		});
+	} catch (error) {
+		ctx.coordinator.releaseObservation(session.id, toolCallId);
+		throw error;
+	} finally {
+		waited.abort();
+		pollStream.stop();
+		detachCall();
+		if (background) {
+			ctx.steps.background(session.id, run, {
+				finished: (outcome) => void reportStepsEnd(ctx, session, outcomeReport(steps.length, outcome)),
+				silent: (at, silentMs, current) => reportStepsSilent(ctx, session, placeOf(at), silentMs, current),
+			});
+		} else ctx.steps.release(session.id, run);
+	}
 }
 
 async function writeToSession(
 	ctx: ExtensionCtx,
 	session: ExecSession,
-	{ bytes, yieldTimeMs }: SessionInput,
+	bytes: Uint8Array,
 	signal: AbortSignal | undefined,
-	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
 	toolCallId: string,
 ): Promise<ResponseShape> {
 	const start = Date.now();
@@ -770,39 +880,12 @@ async function writeToSession(
 		} else {
 			await waitForExitOrDeadline({ exited: session.exited, externalAbort: signal, durationMs: CLOSING_LIMIT_MS });
 		}
-		const deadlineMs = start + yieldTimeMs;
-		const pollStream = startStreaming(session, "write_stdin", onUpdate, deadlineMs, signal);
-		const collected = await session.collect({ deadlineMs, externalAbort: signal });
-		pollStream.stop();
-		const running = !session.hasExited;
-		const armed = ctx.coordinator.isArmed(session.id);
-		if (running) ctx.coordinator.releaseObservation(session.id, toolCallId);
-		else ctx.coordinator.markPendingTerminal(session.id, toolCallId);
-		return finalizeProcessResult({
-			operation: "write_stdin",
-			wallTimeSec: (Date.now() - start) / 1000,
+		const collected = await session.collect({ deadlineMs: start + TERMINAL_WRITE_YIELD_MS, externalAbort: signal });
+		return inputResult(ctx, session, toolCallId, {
+			start,
 			collected,
-			totalBytes: session.totalBytesSeen,
-			terminalId: session.id,
-			running,
-			exitCode: running ? undefined : session.exitCode,
-			signal: session.signal,
-			failure: running
-				? delivered
-					? null
-					: "PTY write failed: the terminal no longer accepts input; bytes were not delivered"
-				: session.failureMessage,
-			logPath: session.logPath,
-			cwd: session.cwd,
-			shell: session.shell,
-			command: session.displayCommand,
-			yieldTimeMs,
-			extra: running
-				? {
-						tool_time_utc: nowUtcIso(),
-						...(armed ? { on_exit: "wake" as const, completion_notification: "armed" as const } : {}),
-					}
-				: terminalWriteExtra(armed),
+			failure: delivered ? null : "PTY write failed: the terminal no longer accepts input; bytes were not delivered",
+			extra: { yield_time_ms: TERMINAL_WRITE_YIELD_MS },
 		});
 	} catch (err) {
 		ctx.coordinator.releaseObservation(session.id, toolCallId);
@@ -833,7 +916,10 @@ async function terminateSession(
 	origin: "model" | "human",
 ): Promise<TerminateOutcome> {
 	const { id } = session;
-	if (origin === "model") ctx.coordinator.cancelMonitor(id);
+	if (origin === "model") {
+		ctx.coordinator.cancelMonitor(id);
+		void ctx.steps.drop(id);
+	}
 	const job = ctx.jobs.get(id);
 	job?.cancel();
 	// Explicit kill: suppress the wake BEFORE signaling so the induced exit can
@@ -992,6 +1078,7 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 		coordinator: new CompletionCoordinator({ ...opts.timers, notices, judge: () => opts.judge }),
 		notices,
 		endings: new TerminalEndings(notices),
+		steps: new StepRuns(),
 		anchor: opts.anchor(() => opts.onRunEnd(ctx)),
 		runOpen: opts.runOpen,
 		ui: undefined,
@@ -1017,6 +1104,7 @@ async function endRuntime(ctx: ExtensionCtx, cause: RuntimeEnd, report: "announc
 	// Stop wake timers and listeners and pending notices
 	// first: these kills create no notices, and no stale prompt may ever be
 	// injected into a new or closed session.
+	ctx.steps.shutdown();
 	ctx.endings.stop();
 	ctx.coordinator.shutdown();
 	ctx.notices.stop();
@@ -1132,14 +1220,7 @@ function terminalOperations(runtime: ExtensionCtx, target: ExecSession): Termina
 			requireOpen();
 			const data = content.endsWith("\n") || content.endsWith("\r") ? content : `${content}\r`;
 			const callId = toolCallId ?? `write-term-${id}-${Date.now()}`;
-			const shape = await writeToSession(
-				runtime,
-				target,
-				{ bytes: encode(data), yieldTimeMs: DEFAULT_WRITE_STDIN_YIELD_MS },
-				signal,
-				undefined,
-				callId,
-			);
+			const shape = await writeToSession(runtime, target, encode(data), signal, callId);
 			const isError = returnedAbnormally(shape);
 			if (toolCallId === undefined) runtime.coordinator.handleToolExecutionEnd(callId, isError);
 			return { text: renderProcessResultText(shape), isError };
@@ -1428,21 +1509,29 @@ export function activate(
 
 	pi.registerTool(
 		omompTool({
-			name: "write_stdin",
-			...writeStdinDocumentation,
-			label: tr("Send input", "发送输入"),
-			parameters: writeStdinParameters,
+			name: "terminal_steps",
+			...terminalStepsDocumentation,
+			label: tr("Terminal steps", "终端操作"),
+			parameters: terminalStepsParameters,
 			async execute(toolCallId, params, signal, onUpdate, eventCtx) {
 				ctx.ui ??= eventCtx.ui;
-				const input = parseSessionInput(params);
-				const shape = await writeToSession(ctx, await ownTerminal(eventCtx, params.job_id), input, signal, onUpdate, toolCallId);
+				const steps = await readSteps(params, terminalHost, {
+					cwd: eventCtx.cwd,
+					settings: sessionSettings(),
+					signal,
+					sessionId: eventCtx.sessionManager.getSessionId(),
+					sessionFile: eventCtx.sessionManager.getSessionFile(),
+					localProtocolOptions: eventCtx.localProtocolOptions,
+					skills: binding.kind === "bound" ? binding.session.skills : undefined,
+				});
+				const shape = await runSteps(ctx, await ownTerminal(eventCtx, params.job_id), steps, signal, onUpdate, toolCallId);
 				return {
 					content: [{ type: "text", text: renderProcessResultText(shape) }],
 					details: shape,
 					...(returnedAbnormally(shape) ? { isError: true } : {}),
 				};
 			},
-		} satisfies ToolDefinition<typeof writeStdinParameters> & { docTopics(): Readonly<Record<string, string>> }),
+		} satisfies ToolDefinition<typeof terminalStepsParameters> & { docTopics(): Readonly<Record<string, string>> }),
 	);
 
 	pi.registerTool(

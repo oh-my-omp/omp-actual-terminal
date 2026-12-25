@@ -4,12 +4,16 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Added
+
+- Added `terminal_steps` to type text and keys and wait for output in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result; until then the terminal takes only `key Ctrl+c`, which reaches the program and leaves the rest waiting. An `expect` that would match the text typed before it is refused before anything is sent
+
 ### Changed
 
 - **Breaking:** a terminal ends with the run of the agent that opened it: when a subagent hands in its result, fails or is stopped, and when the main agent's conversation is switched, forked or branched or omp quits. An open terminal no longer outlives its subagent
 - **Breaking:** the `job_id` a `bash` call with `pty: true` returns is random and never reused, and it is the only address of a terminal in the tools, notices, `list_sessions`, `/terminals` and `term://`; the ids on omp's jobs page and titles no longer address one
 - Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
-- `write_stdin`, `monitor`, `set_on_exit` and `kill_session` say that the agent's own open terminal of another plugin, such as a container session, is open, and name its `term://` address
+- `terminal_steps`, `monitor`, `set_on_exit` and `kill_session` say that the agent's own open terminal of another plugin, such as a container session, is open, and name its `term://` address
 - A terminal closes as soon as its main process exits, and the processes it left in the background end with it
 - The end of an agent's run sends SIGHUP as well as SIGTERM, so interactive shells end at once instead of after 1 second; a program that handles only SIGTERM ends before its cleanup is done
 - `title` is optional for terminals; without it the command is the label
@@ -27,6 +31,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Removed
 
+- **Breaking:** `write_stdin` with its `chars` and `chars_b64` parameters; `terminal_steps` replaces it
 - The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting
 - Terminals of an idle subagent surviving until it is woken again
 - The compression, 7-day retention and 256 MiB quota for terminal logs in the system temp directory; new logs are deleted with their conversation

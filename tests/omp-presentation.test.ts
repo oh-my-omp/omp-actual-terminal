@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Type } from "@oh-my-pi/omptype/typebox";
-import type { AgentToolResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import type { AgentToolResult, ExtensionTheme, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { DEFAULT_MAX_LINES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
 import type { JSXNode, UiNode } from "@oh-my-pi/pi-tui";
@@ -15,9 +15,9 @@ import {
 	killShellArgs,
 	parseResultView,
 	presentOnOmp,
+	terminalStepsShellArgs,
 	toShellResult,
 	withHostPresentation,
-	writeStdinShellArgs,
 } from "../src/omp-presentation.ts";
 import { SessionStore } from "../src/session-store.ts";
 import { TerminalGrid } from "../src/terminal-screen.ts";
@@ -103,6 +103,17 @@ function processView(details: ProcessResultDetails) {
 	);
 }
 
+function stepsView(details: ProcessResultDetails) {
+	return parseResultView(
+		{
+			details,
+			content: [{ type: "text", text: renderProcessResultText(details) }],
+			isError: false,
+		},
+		false,
+	);
+}
+
 const noisyOutput = Array.from({ length: DEFAULT_MAX_LINES + 1000 }, (_, index) => `line-${index + 1}`).join("\n");
 
 describe("omp shell result presentation", () => {
@@ -127,7 +138,7 @@ describe("omp shell result presentation", () => {
 		});
 	});
 
-	for (const operation of ["bash", "write_stdin"] as const) {
+	for (const operation of ["bash", "terminal_steps"] as const) {
 		it(`presents a yielded live ${operation} result as open`, () => {
 			const details: ProcessResultDetails = {
 				chunk_id: "6cba2f",
@@ -321,17 +332,23 @@ describe("omp shell result presentation", () => {
 });
 
 describe("omp shell argument presentation", () => {
-	it("describes required input, escaped stdin, and base64 byte counts as shell comments", () => {
-		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# stdin → 0f3c9a5d7b21: (input required)" });
-		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars: "" }), {
-			command: "# stdin → 0f3c9a5d7b21: (input required)",
+	it("describes streamed partial args, steps text, a file and more than twelve lines", () => {
+		assert.deepEqual(terminalStepsShellArgs(undefined), { command: "# steps → ?\n…" });
+		assert.deepEqual(terminalStepsShellArgs({}), { command: "# steps → ?\n…" });
+		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# steps → 0f3c9a5d7b21\n…" });
+		assert.deepEqual(terminalStepsShellArgs({ steps: "line ping\nexpect got:ping\n" }), {
+			command: "# steps → ?\nline ping\nexpect got:ping",
 		});
-		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars: "q\n" }), { command: '# stdin → 0f3c9a5d7b21: "q\\n"' });
-		assert.deepEqual(writeStdinShellArgs({ job_id: "0f3c9a5d7b21", chars_b64: "aGk=" }), {
-			command: "# stdin → 0f3c9a5d7b21: 2 bytes",
+		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21", steps: "line ping\nexpect got:ping" }), {
+			command: "# steps → 0f3c9a5d7b21\nline ping\nexpect got:ping",
 		});
-		assert.deepEqual(writeStdinShellArgs({}), { command: "# stdin → ?: (input required)" });
-		assert.deepEqual(writeStdinShellArgs(undefined), { command: "# stdin → ?: (input required)" });
+		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21", file: "local://steps.txt" }), {
+			command: "# steps → 0f3c9a5d7b21\nfile local://steps.txt",
+		});
+		const lines = Array.from({ length: 14 }, (_, index) => `line ${index + 1}`);
+		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21", steps: lines.join("\n") }), {
+			command: ["# steps → 0f3c9a5d7b21", ...lines.slice(0, 12), "… 2 more lines"].join("\n"),
+		});
 	});
 
 	it("describes default and custom kill signals, including streamed missing args", () => {
@@ -396,6 +413,48 @@ function exitedPty(exitCode: number, output: string): AgentToolResult {
 		details: { operation: "bash", status: "exited", running: false, output, exit_code: exitCode, wall_time_seconds: 0.033 },
 		content: [],
 	};
+}
+
+const stepsParameters = Type.Object({
+	job_id: Type.Optional(Type.String()),
+	steps: Type.Optional(Type.String()),
+	file: Type.Optional(Type.String()),
+});
+
+async function terminalStepsTool(): Promise<ToolDefinition<typeof stepsParameters, ProcessResultDetails>> {
+	const registered: ToolDefinition<typeof stepsParameters, ProcessResultDetails>[] = [];
+	const presented = await presentOnOmp(
+		stubExtensionApi({
+			registerTool: (tool) => {
+				registered.push(tool as unknown as ToolDefinition<typeof stepsParameters, ProcessResultDetails>);
+			},
+		}),
+	);
+	presented.registerTool({
+		name: "terminal_steps",
+		label: "Terminal steps",
+		description: "Test registration",
+		parameters: stepsParameters,
+		execute: async () => {
+			throw new Error("This presentation test must not execute a tool");
+		},
+	});
+	const tool = registered[0];
+	if (tool === undefined) assert.fail("presentOnOmp registered no terminal_steps tool");
+	return tool;
+}
+
+function terminalStepsCard(
+	tool: ToolDefinition<typeof stepsParameters, ProcessResultDetails>,
+	result: AgentToolResult,
+	options: { readonly expanded: boolean; readonly isPartial: boolean },
+	args: Readonly<Record<string, unknown>>,
+): UiNode {
+	const render = tool.renderResult;
+	if (render === undefined) assert.fail("terminal_steps has no renderResult");
+	const rendered = render(result, options, undefined as unknown as ExtensionTheme, args);
+	if (rendered === undefined) assert.fail("terminal_steps rendered no card");
+	return cardNode(rendered as JSXNode);
 }
 
 describe("omp shell card hooks", () => {
@@ -515,6 +574,98 @@ describe("omp shell card hooks", () => {
 		);
 		assert.equal(spanTokens(lastText(job))[0]?.t, "background · job 3d9e1f7a2c64");
 	});
+
+	it("draws terminal steps operations, the background note and the stopped note on its cards", async () => {
+		const tool = await terminalStepsTool();
+		const details: ProcessResultDetails = {
+			chunk_id: "6cba2f",
+			wall_time_seconds: 0.5,
+			output: "got:ping\n",
+			original_token_count: 1,
+			log_path: "/tmp/omp-presentation-steps.log",
+			output_bytes_total: 9,
+			operation: "terminal_steps",
+			status: "running",
+			running: true,
+			job_id: "0f3c9a5d7b21",
+			cwd: "/repo",
+			command: "printf 'pty-%s\\n' ready; while read -r line; do echo \"got:$line\"; done",
+			steps: { state: "background", total: 2, at: { line: 2, source: "expect got:ping" } },
+		};
+		const backgroundArgs = { job_id: "0f3c9a5d7b21", steps: "line ping\nexpect got:ping" };
+		const backgroundView = stepsView(details);
+		assert.equal(backgroundView.kind, "open");
+		if (backgroundView.kind !== "open") assert.fail("terminal_steps background result is not open");
+		assert.equal(backgroundView.steps, "[steps in the background at line 2: expect got:ping]");
+		assert.deepEqual(toShellResult(backgroundView), {
+			content: [{ type: "text", text: "got:ping\n\n[steps in the background at line 2: expect got:ping]" }],
+			details: { wallTimeMs: 500, terminalId: "0f3c9a5d7b21" },
+			isError: false,
+		});
+		const backgroundResult: AgentToolResult = {
+			details,
+			content: [{ type: "text", text: renderProcessResultText(details) }],
+			isError: false,
+		};
+		const backgroundCard = terminalStepsCard(tool, backgroundResult, collapsed, backgroundArgs);
+		assert.deepEqual(kinds(backgroundCard), ["row", "ansi", "text"]);
+		const backgroundHead = headOf(backgroundCard);
+		assert.equal(glyphOf(backgroundHead), undefined);
+		const backgroundParts = backgroundHead.children();
+		assert.deepEqual(spanTokens(backgroundParts[backgroundParts.length - 2]!), [{ t: "Terminal steps", s: "strong" }]);
+		assert.deepEqual(spanTokens(backgroundParts[backgroundParts.length - 1]!), [
+			{ t: "# steps → 0f3c9a5d7b21 line ping expect got:ping", s: "muted" },
+		]);
+		const backgroundOutput = String(propsOf(childOf(backgroundCard, "ansi")).text);
+		assert.match(backgroundOutput, /got:ping/);
+		assert.match(backgroundOutput, /\[steps in the background at line 2: expect got:ping\]/);
+		assert.deepEqual(spanTokens(lastText(backgroundCard))[0], { t: "background · terminal 0f3c9a5d7b21", s: "warning" });
+		const expandedCard = terminalStepsCard(tool, backgroundResult, expanded, backgroundArgs);
+		assert.deepEqual(kinds(expandedCard), ["row", "text", "ansi", "text"]);
+		assert.deepEqual(spanTokens(expandedCard.children()[1]!), [{ t: "# steps → 0f3c9a5d7b21\nline ping\nexpect got:ping", s: "muted" }]);
+
+		const stoppedDetails: ProcessResultDetails = {
+			...details,
+			status: "exited",
+			running: false,
+			exit_code: 0,
+			steps: {
+				state: "stopped",
+				total: 3,
+				at: { line: 2, source: "expect never" },
+				cause: "terminal_ended",
+				notRun: [{ line: 3, source: "line after" }],
+			},
+		};
+		const stoppedArgs = { job_id: "0f3c9a5d7b21", steps: "line ping\nexpect never\nline after" };
+		const stoppedView = stepsView(stoppedDetails);
+		assert.equal(stoppedView.kind, "exited");
+		if (stoppedView.kind !== "exited") assert.fail("terminal_steps stopped result is not exited");
+		assert.equal(stoppedView.steps, "[steps stopped at line 2: expect never; 1 not run]");
+		assert.equal(stoppedView.abnormal, false);
+		assert.deepEqual(toShellResult(stoppedView), {
+			content: [{ type: "text", text: "got:ping\n\n[steps stopped at line 2: expect never; 1 not run]" }],
+			details: { exitCode: 0, wallTimeMs: 500 },
+			isError: false,
+		});
+		const stoppedResult: AgentToolResult = {
+			details: stoppedDetails,
+			content: [{ type: "text", text: renderProcessResultText(stoppedDetails) }],
+			isError: false,
+		};
+		const stoppedCard = terminalStepsCard(tool, stoppedResult, collapsed, stoppedArgs);
+		assert.deepEqual(kinds(stoppedCard), ["row", "ansi", "text"]);
+		const stoppedHead = headOf(stoppedCard);
+		assert.deepEqual(glyphOf(stoppedHead), { kind: "icon", name: "status.success", tone: "success" });
+		const stoppedParts = stoppedHead.children();
+		assert.deepEqual(spanTokens(stoppedParts[stoppedParts.length - 2]!), [{ t: "Terminal steps", s: "strong" }]);
+		assert.deepEqual(spanTokens(stoppedParts[stoppedParts.length - 1]!), [
+			{ t: "# steps → 0f3c9a5d7b21 line ping expect never line after", s: "muted" },
+		]);
+		const stoppedOutput = String(propsOf(childOf(stoppedCard, "ansi")).text);
+		assert.match(stoppedOutput, /\[steps stopped at line 2: expect never; 1 not run\]/);
+		assert.deepEqual(spanTokens(lastText(stoppedCard))[0], { t: "exit 0", s: "success" });
+	});
 });
 
 describe("host presentation activation", () => {
@@ -558,7 +709,7 @@ describe("host presentation activation", () => {
 		let descriptionGets = 0;
 		let parameterGets = 0;
 		const lazyDefinition: ToolDefinition<typeof parameters, ProcessResultDetails> = {
-			name: "write_stdin",
+			name: "terminal_steps",
 			label: "Exec",
 			get description() {
 				descriptionGets++;
@@ -589,6 +740,6 @@ describe("host presentation activation", () => {
 		const loaded = await loadExtensions([entry], process.cwd());
 		assert.deepEqual(loaded.errors, []);
 		assert.equal(loaded.extensions[0]?.tools.has("bash"), false);
-		assert.ok(loaded.extensions[0]?.tools.has("write_stdin"));
+		assert.ok(loaded.extensions[0]?.tools.has("terminal_steps"));
 	});
 });

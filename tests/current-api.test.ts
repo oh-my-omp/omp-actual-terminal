@@ -13,7 +13,7 @@ test("session startup preserves builtin bash without a keep-builtin-bash flag", 
 	const cwd = process.cwd();
 	const sessionManager = SessionManager.inMemory(cwd);
 	const host = stubTerminalHost({}, stubBoundSession(sessionManager));
-	let active = ["bash", "read", "write_stdin"];
+	let active = ["bash", "read", "terminal_steps"];
 	const runtime: RuntimeActions = new ExtensionRuntime();
 	runtime.getActiveTools = () => active;
 	runtime.setActiveTools = async (names) => {
@@ -47,7 +47,7 @@ test("session startup preserves builtin bash without a keep-builtin-bash flag", 
 		for (const handler of start) await handler({ type: "session_start" }, ctx);
 		assert.equal(flags.has("keep-builtin-bash"), false);
 		assert.equal(widgetReads, 0, "no widget work or legacy capability probes with no sessions");
-		assert.deepEqual(active, ["bash", "read", "write_stdin"]);
+		assert.deepEqual(active, ["bash", "read", "terminal_steps"]);
 		assert.ok(handlers.has("agent_start"));
 		assert.ok(handlers.has("agent_end"));
 		assert.ok(handlers.has("session_stop"));

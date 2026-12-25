@@ -49,7 +49,7 @@ test("every tool's description indexes exactly its topics, and packaged topics s
 	const tools = await registeredTools();
 	const definitions = [
 		["bash", { terminal: "terminal", lifecycle: "lifecycle", waiting: "waiting" }, ["shell", "terminal", "lifecycle", "waiting"]],
-		["write_stdin", { input: "write-stdin-input" }, ["input"]],
+		["terminal_steps", { operations: "terminal-steps-operations" }, ["operations"]],
 		["set_on_exit", { wake: "set-on-exit-wake" }, ["wake"]],
 		["monitor", { subscription: "monitor-subscription" }, ["subscription"]],
 		["kill_session", { termination: "kill-session-termination" }, ["termination"]],
