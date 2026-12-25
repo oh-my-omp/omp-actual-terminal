@@ -146,7 +146,7 @@ describe("terminal shell choice", () => {
 		const writeUpdates: Array<string | undefined> = [];
 		const written = await h.call(
 			"terminal_steps",
-			{ job_id: sid, steps: "line still-original\nexpect reply:still-original\nidle 500ms" },
+			{ job_id: sid, steps: "line still-original\nidle 1s" },
 			{
 				onUpdate: (partial) => {
 					writeUpdates.push(partial.details?.shell);

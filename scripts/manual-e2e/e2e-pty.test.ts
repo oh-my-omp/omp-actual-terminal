@@ -52,7 +52,7 @@ describe("omp-actual-terminal PTY mode", () => {
 		const repl = await h.call("bash", { pty: true, title: "Python REPL", command: "python3 -q", yield_time_ms: 800 });
 		const id = repl.details.job_id;
 		assert.ok(typeof id === "string", `REPL did not stay alive: ${JSON.stringify(repl.details)}`);
-		const result = await h.call("terminal_steps", { job_id: id, steps: "line print(2 + 40)\nexpect 42" });
+		const result = await h.call("terminal_steps", { job_id: id, steps: "line print(2 + 40)" });
 		await assertOutput(result.details.output, repl.details.terminal_url, /^42$/m);
 		await h.call("terminal_steps", { job_id: id, steps: "line exit()\nexit" });
 	});
@@ -63,7 +63,7 @@ describe("omp-actual-terminal PTY mode", () => {
 		const echo = await h.call("bash", { pty: true, title: "Line echo", command: fixture, yield_time_ms: 1500 });
 		const id = echo.details.job_id;
 		assert.ok(typeof id === "string", `fixture did not stay alive: ${JSON.stringify(echo.details)}`);
-		const result = await h.call("terminal_steps", { job_id: id, steps: "line hello\nexpect GOT:hello|" });
+		const result = await h.call("terminal_steps", { job_id: id, steps: "line hello" });
 		await assertOutput(result.details.output, echo.details.terminal_url, /GOT:hello\|/);
 		const quit = await h.call("terminal_steps", { job_id: id, steps: "line quit\nexit" });
 		assert.deepEqual([quit.details.running, quit.details.exit_code], [false, 7], JSON.stringify(quit.details));

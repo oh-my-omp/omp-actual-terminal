@@ -90,9 +90,9 @@ indexed by concern:
 | On-disk session log: sanitizing, alternate-screen markers, 8 MiB bounded writer, raw-log switch | `src/session-log.ts` (`SessionLog`); wired in `ExecSession.spawn` in `src/session.ts`; `tests/session-log.test.ts` |
 | Terminal-inert result/partial text; the one-line clamp (`oneLine`, whitespace only) and its terminal-inert form (`outputLine`) for titles, commands and metadata; each caller adds the sanitizer its model text has always used | `src/output-safety.ts`; `safeMeta` in `src/tool-result.ts` |
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
-| The operations of `terminal_steps`: line syntax, output matching and input bytes | `src/steps.ts` (`parseSteps`); reading `steps` or `file` in `readSteps` (`src/index.ts`); `tests/terminal-steps.test.ts` |
+| The operations of `terminal_steps`: line syntax and input bytes | `src/steps.ts` (`parseSteps`); reading `steps` or `file` in `readSteps` (`src/index.ts`); `tests/terminal-steps.test.ts` |
 | Key names and the bytes they send, the names and encodings of Tern's `send keys` | `src/keys.ts`; `tests/terminal-steps.test.ts` |
-| Running operations: what `expect` sees, the wait after a final input, the foreground limit, background runs, the refusal of everything but `key Ctrl+c` while they run (`steps_running`) and the reminder | `src/step-run.ts` (`StepRun`, `StepRuns`); `runSteps` in `src/index.ts` |
+| Running operations: the wait after a final input, the foreground limit, background runs, the refusal of everything but `key Ctrl+c` while they run (`steps_running`) and the reminder | `src/step-run.ts` (`StepRun`, `StepRuns`); `runSteps` in `src/index.ts` |
 | How operations ended, for results, cards and the `steps_end` / `steps_silent` notices | `src/step-report.ts`; notice bodies in `src/terminal-notice.ts` |
 | Bun.Terminal backend, runtime admission, spawn preflight, signals to a terminal's processes, Windows tree-kill | `src/pty.ts` |
 | The `backend: tern` setting: a Tern panel beside omp's pane that closes when its command ends, the runner in it, the socket between them; main agent only, else and on failure the Bun.Terminal backend | `src/tern-panel.ts`, `src/tern-runner.ts` (started with omp's own Bun, `BUN_BE_BUN=1`), `src/tern-link.ts`; `ChildPanel` in `src/pty.ts`; `tryTernPanel` in `src/index.ts`; `parseBackend` in `src/plugin-settings.ts`; `tests/tern-panel.test.ts` |
@@ -151,7 +151,7 @@ call's exit and, once a call has returned with the terminal open, the
 terminal's job in the tray (a non-zero exit fails both); a call that returned
 the exit leaves no job in the tray or on the jobs page;
 in the ANSI TUI the card's first row is a head row with that state, `Bash` and
-the command. A `terminal_steps` call with an `expect` that takes longer than 10 s
+the command. A `terminal_steps` call with an `idle` that takes longer than 10 s
 must return with its background note and be followed by one `steps_end` notice.
 In Tern a `bash` call without `pty` must look exactly as without
 the plugin; monitor/set-on-exit/list use omp's default cards. Running

@@ -42,7 +42,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 - **输出就是终端上看到的内容。** 每个会话都经过无头终端模拟器。运行中的结果返回当前屏幕、自上次调用以来滚出的未见历史与光标位置，而不是叠加每次重绘；退出结果只返回最终活动屏，其余保留行通过 `terminal_url` 读取。模拟器会像真实终端一样回应光标位置、设备属性与默认颜色查询，因此等待回应或选择配色的程序表现与真实终端一致。
 - **输出有上限，上限内可完整找回。** 模型看到的每个结果都从尾部截取，最多 50 KiB / 3000 行，并去掉终端控制序列；每个会话的可读输出（最多 8 MiB）都写入 `log_path`。
 - **记录跟着对话走。** 每个终端都在对话的产物目录里留下一份记录：历史、最终画面、命令、工作目录、起止时间和结束方式。同一对话的任何 agent 都用 `term://<job_id>` 读取它，omp 退出并恢复对话之后也一样。见[在 omp 中读取终端](#在-omp-中读取终端)。
-- **一次调用里输入并等待。** `terminal_steps` 按顺序执行 `line npm test`、`expect passed`、`key Ctrl+c` 这样的行。10 秒后仍未完成的操作转到后台继续，由一条通知报告它们如何结束。
+- **一次调用里连续输入。** `terminal_steps` 按顺序执行 `line npm test`、`idle 2s`、`key Ctrl+c` 这样的行。10 秒后仍未完成的操作转到后台继续，由一条通知报告它们如何结束。
 - **统一的通知通道。** 完成唤醒、monitor 的返回与提醒、后台操作的结束、等待输入提醒、程序自己上报的状态与通知和异常返回都是终端通知：每条用 `job_id` 和标签（传给其 `bash` 调用的 `title`，没有则为命令）指明终端，并附一句简短原因。运行中的 agent 在下一个步骤边界读到通知，与 omp-todo-ng 投递提醒的方式相同；空闲的 agent 被唤醒、开始一轮，而不是等到用户下一次发言才看到。
 - **工作完成后保持安静。** 主 agent 停下时，任何通知发出之前先判定它的最终回复（OMP 的 judge，否则 `@smol`，否则 Todo 列表）；工作已完成时，直到下一次运行开始，只有终端出问题（`abnormal_return`，或 `program_status` 的 error）才触发新的轮次。见[完成的工作](#finished-work)。
 - **可选的完成唤醒。** `on_exit: "wake"` 让后台进程在无人观察时退出后唤醒一次 agent；`set_on_exit` 可以取消。
@@ -100,7 +100,7 @@ schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`comman
 - `help://bash/terminal`：何时打开终端、终端的 id 与 shell、调用的返回、发送输入、输出监控与远程脚本引用。
 - `help://bash/lifecycle`：终端归谁所有、其他情况的报错、何时结束、通知与退出唤醒。
 - `help://bash/waiting`：等到调用之后、仅等待完成的 monitor 与不消费输出的读取。
-- `help://terminal_steps/operations`：全部操作、`expect` 接受什么、调用的返回，以及在后台的操作。
+- `help://terminal_steps/operations`：全部操作、怎样等待某段输出、调用的返回，以及在后台的操作。
 - `help://set_on_exit/wake`：启用、解除与已排队的退出唤醒。
 - `help://monitor/subscription`：后续输出匹配、judge monitor、取消、提醒与等待输入通知。
 - `help://kill_session/termination`：信号、唤醒/monitor 取消与 kill 失败。
@@ -285,30 +285,22 @@ alias omp='omp --hide-thinking'
 | `key NAME…` | 按顺序按键，键名之间用空格分开。 |
 | `paste <<END` | 粘贴后面的各行，直到只有 `END` 的一行；标记可以是任何单词。支持 bracketed paste 的程序会把它们作为一次粘贴收到。 |
 | `hex 1b 5b 41` | 发送这些字节。 |
-| `expect TEXT` | 等到新输出中有一行包含 TEXT。`expect /REGEX/` 等待 JavaScript 正则匹配，后面可以带标志，例如 `/REGEX/i`。 |
 | `idle 2s` | 等到终端连续 2 秒没有输出。时长单位为 `ms`、`s`、`m`、`h`。 |
 | `exit` | 等到终端结束。 |
 
 ```
-# 启动服务，等它开始监听，再停掉它
-line npm run dev
-expect ready on
-key Ctrl+c
+# 在 Python REPL 里输入，等答案输出完，再退出
+line print(7*6)
+idle 2s
+key Ctrl+d
+exit
 ```
 
 **键名**有 `Enter`、`Escape`、`Tab`、`Backspace`、`Insert`、`Delete`、`Up`、`Down`、`Left`、`Right`、`Home`、`End`、`PageUp`、`PageDown`、`Space`、`Menu`、`F1` 到 `F35`，或直接写它键入的字符，例如 `q`。修饰键用 `+` 写在前面：`Ctrl+c`、`Shift+Tab`、`Alt+b`。名称不区分大小写；单个大写字母表示按住 Shift 的该键。
 
 `key Ctrl+c` 就是任何终端里的 Ctrl+c：随时都送到程序，不做别的事。它中断前台程序；行首的 `key Ctrl+d` 对按行读取的程序是文件结束；raw 模式的程序把两者都当作按键读取。
 
-`expect`、`idle` 和 `exit` 让本次调用的下一行等着。[`monitor`](#monitor) 是另一种等待：agent 去做别的事时，由它唤醒 agent。
-
-**`expect` 只接受新输出：**
-
-- 它查看在它之前最近一次输入之后的输出。已经在屏幕上的文字从不匹配。
-- 终端也会显示键入的内容，所以会匹配前面所键入文字的 `expect` 以 `invalid_steps` 拒绝，不发送任何输入。请等待只有程序才会打印的内容：在 `line sleep 3; echo token` 之后用 `expect /^token$/`，不用 `expect token`。跨越提示符和其后键入文字的匹配不会被拒绝，文字一键入就算满足。
-- 行尾的空格只在光标所在行计入匹配，例如提示符。
-- 前面没有输入的 `expect` 还接受自本 agent 上一次从该终端得到结果以来出现的内容。
-- 连续的几行 `expect` 查看同一段输出，先后顺序不限。
+`idle` 和 `exit` 让本次调用的下一行等着。要等某段输出，用 [`monitor`](#monitor)：匹配的输出出现时，由它唤醒 agent。它只看启动之后的输出，所以要在引起该输出的输入之前启动；终端显示的键入内容它也看得到。
 
 #### 调用的返回
 
@@ -319,7 +311,7 @@ key Ctrl+c
 ```
 [still running]
 job_id: 9f2c1a7e4b0d6c35
-steps: in the background at line 3: expect ready on
+steps: in the background at line 2: idle 30s
 steps_notice: one notice reports how they end; do not poll
 ```
 
@@ -331,8 +323,8 @@ steps_notice: one notice reports how they end; do not poll
 [exited]
 job_id: 9f2c1a7e4b0d6c35
 exit_code: 1
-steps: stopped at line 3: expect ready on (the terminal ended before it was done)
-not_run: line 4: key Ctrl+c
+steps: stopped at line 2: idle 30s (the terminal ended before it was done)
+not_run: line 3: key Ctrl+c
 ```
 
 `kill_session` 和 agent 的运行结束会停止后台操作，不发通知。取消调用会停止它的操作，终端继续运行。
@@ -347,7 +339,7 @@ id 没有指向本 agent 打开着的终端时，按[终端生命周期](#termin
 #### 等待长时间运行的命令
 
 1. 用 `read terminal_url` 或其 `/screen` 读取状态与内容，不消费普通观察。
-2. 只等一次时，例如等自己的输入产生的结果，用 `terminal_steps` 里的 `expect` 或 `exit`。用带条件的 `monitor` 等待反复出现的输出事件；不带条件则等待输出关闭与进程完成。
+2. 用带条件的 `monitor` 等待输出，只等一次时加 `max_returns: 1`；不带条件则等待输出关闭与进程完成。`terminal_steps` 里的 `exit` 在调用内等到终端结束。
 3. `on_exit` 默认 `"none"`。只有人明确希望自动恢复时才用 `"wake"`；`set_on_exit(job_id, on_exit: "none")` 可在不杀进程的情况下取消。
 4. 被 `terminal_steps` 结果直接观察到的退出会消耗掉唤醒；返回时终端仍打开的调用，或被取消的调用，保留唤醒。Monitor End 会把已启用的普通唤醒合并进同一条通知。
 
@@ -675,13 +667,14 @@ job_id: 41d0be7753a8f29c
 > bash(command="bash -i", pty=true, title="build shell", yield_time_ms=1000)
 [still running]
 job_id: c83e5f0a92b7d614
+> monitor(job_id="c83e5f0a92b7d614", condition="\\d+ fail", max_returns=1)
+{"job_id":"c83e5f0a92b7d614","status":"started",…}
 > terminal_steps(job_id="c83e5f0a92b7d614", steps="""
 line cd packages/api && export NODE_ENV=test
 line bun test
-expect /\d+ fail/
 """)
-# bun test 在 packages/api 里运行，NODE_ENV=test。超过 10 秒时调用先返回，
-# 由一条 steps_end 通知报告结束。
+# bun test 在 packages/api 里运行，NODE_ENV=test。汇总行出现时，
+# 由一条 monitor_match 通知唤醒 agent。
 > terminal_steps(job_id="c83e5f0a92b7d614", steps="line exit")   # 结束终端
 ```
 
@@ -754,7 +747,7 @@ src/
 ├── terminal-protocol-state.ts # per-terminal protocol state: program status, progress, working directory; which reports wake the agent
 ├── tool-result.ts        # bounded envelopes + model-visible text
 ├── script-result.ts      # monitor result details
-├── steps.ts              # the operations of `terminal_steps`: parsing, output matching, input bytes
+├── steps.ts              # the operations of `terminal_steps`: parsing, input bytes
 ├── keys.ts               # key names and the bytes they send
 ├── step-run.ts           # runs operations on a terminal, in the call and in the background; one run per terminal
 ├── step-report.ts        # how operations ended, as result and notice lines

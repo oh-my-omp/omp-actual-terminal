@@ -121,7 +121,7 @@ it("an in-flight terminal_steps released by shutdown before the child dies retur
 		assert.ok(job_id && log_path);
 		assert.ok(await waitFor(() => readFileSync(log_path, "utf8").includes("trap-ready")), "SIGTERM trap was not installed");
 		const pid = await listedPid(h, job_id);
-		const inflight = h.call("terminal_steps", { job_id, steps: "line go\nexpect never" });
+		const inflight = h.call("terminal_steps", { job_id, steps: "line go\nidle 1m" });
 		assert.ok(await waitFor(() => readFileSync(log_path, "utf8").includes("got:go")), "the in-flight call never sent its input");
 		await h.shutdown();
 		const result = await inflight;

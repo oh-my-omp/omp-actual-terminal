@@ -58,7 +58,7 @@ export const terminalStepsDocumentation = documented(
 	[
 		{
 			name: "operations",
-			when: "before the first call, or when operations are rejected, move to the background, stop early or never match",
+			when: "before the first call, or when operations are rejected, move to the background or stop early",
 			body: file("terminal-steps-operations.md"),
 		},
 	],

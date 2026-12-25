@@ -411,7 +411,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const h = await started({ timers });
 		const terminalId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
 		await readThroughTerm(h, terminalId);
-		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nexpect line=ok" });
+		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nidle 300ms" });
 		assert.match(answered.details.output, /line=ok/);
 		assert.equal(answered.details.status, "running", JSON.stringify(answered.details));
 		assertObservationKept(answered.details.output);
@@ -427,7 +427,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const session = h.activated.store().get(terminalId);
 		assert.ok(session !== undefined);
 		await session.collect({ deadlineMs: Date.now() });
-		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nexpect line=ok" });
+		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nidle 300ms" });
 		assert.match(answered.details.output, /line=ok/);
 		assert.throws(() => assertObservationKept(answered.details.output), /lost output/);
 	});

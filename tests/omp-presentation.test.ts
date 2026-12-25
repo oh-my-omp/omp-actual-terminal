@@ -336,11 +336,11 @@ describe("omp shell argument presentation", () => {
 		assert.deepEqual(terminalStepsShellArgs(undefined), { command: "# steps → ?\n…" });
 		assert.deepEqual(terminalStepsShellArgs({}), { command: "# steps → ?\n…" });
 		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21" }), { command: "# steps → 0f3c9a5d7b21\n…" });
-		assert.deepEqual(terminalStepsShellArgs({ steps: "line ping\nexpect got:ping\n" }), {
-			command: "# steps → ?\nline ping\nexpect got:ping",
+		assert.deepEqual(terminalStepsShellArgs({ steps: "line ping\nidle 2s\n" }), {
+			command: "# steps → ?\nline ping\nidle 2s",
 		});
-		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21", steps: "line ping\nexpect got:ping" }), {
-			command: "# steps → 0f3c9a5d7b21\nline ping\nexpect got:ping",
+		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21", steps: "line ping\nidle 2s" }), {
+			command: "# steps → 0f3c9a5d7b21\nline ping\nidle 2s",
 		});
 		assert.deepEqual(terminalStepsShellArgs({ job_id: "0f3c9a5d7b21", file: "local://steps.txt" }), {
 			command: "# steps → 0f3c9a5d7b21\nfile local://steps.txt",
@@ -590,15 +590,15 @@ describe("omp shell card hooks", () => {
 			job_id: "0f3c9a5d7b21",
 			cwd: "/repo",
 			command: "printf 'pty-%s\\n' ready; while read -r line; do echo \"got:$line\"; done",
-			steps: { state: "background", total: 2, at: { line: 2, source: "expect got:ping" } },
+			steps: { state: "background", total: 2, at: { line: 2, source: "idle 2s" } },
 		};
-		const backgroundArgs = { job_id: "0f3c9a5d7b21", steps: "line ping\nexpect got:ping" };
+		const backgroundArgs = { job_id: "0f3c9a5d7b21", steps: "line ping\nidle 2s" };
 		const backgroundView = stepsView(details);
 		assert.equal(backgroundView.kind, "open");
 		if (backgroundView.kind !== "open") assert.fail("terminal_steps background result is not open");
-		assert.equal(backgroundView.steps, "[steps in the background at line 2: expect got:ping]");
+		assert.equal(backgroundView.steps, "[steps in the background at line 2: idle 2s]");
 		assert.deepEqual(toShellResult(backgroundView), {
-			content: [{ type: "text", text: "got:ping\n\n[steps in the background at line 2: expect got:ping]" }],
+			content: [{ type: "text", text: "got:ping\n\n[steps in the background at line 2: idle 2s]" }],
 			details: { wallTimeMs: 500, terminalId: "0f3c9a5d7b21" },
 			isError: false,
 		});
@@ -614,15 +614,15 @@ describe("omp shell card hooks", () => {
 		const backgroundParts = backgroundHead.children();
 		assert.deepEqual(spanTokens(backgroundParts[backgroundParts.length - 2]!), [{ t: "Terminal steps", s: "strong" }]);
 		assert.deepEqual(spanTokens(backgroundParts[backgroundParts.length - 1]!), [
-			{ t: "# steps → 0f3c9a5d7b21 line ping expect got:ping", s: "muted" },
+			{ t: "# steps → 0f3c9a5d7b21 line ping idle 2s", s: "muted" },
 		]);
 		const backgroundOutput = String(propsOf(childOf(backgroundCard, "ansi")).text);
 		assert.match(backgroundOutput, /got:ping/);
-		assert.match(backgroundOutput, /\[steps in the background at line 2: expect got:ping\]/);
+		assert.match(backgroundOutput, /\[steps in the background at line 2: idle 2s\]/);
 		assert.deepEqual(spanTokens(lastText(backgroundCard))[0], { t: "background · terminal 0f3c9a5d7b21", s: "warning" });
 		const expandedCard = terminalStepsCard(tool, backgroundResult, expanded, backgroundArgs);
 		assert.deepEqual(kinds(expandedCard), ["row", "text", "ansi", "text"]);
-		assert.deepEqual(spanTokens(expandedCard.children()[1]!), [{ t: "# steps → 0f3c9a5d7b21\nline ping\nexpect got:ping", s: "muted" }]);
+		assert.deepEqual(spanTokens(expandedCard.children()[1]!), [{ t: "# steps → 0f3c9a5d7b21\nline ping\nidle 2s", s: "muted" }]);
 
 		const stoppedDetails: ProcessResultDetails = {
 			...details,
@@ -632,19 +632,19 @@ describe("omp shell card hooks", () => {
 			steps: {
 				state: "stopped",
 				total: 3,
-				at: { line: 2, source: "expect never" },
+				at: { line: 2, source: "idle 1m" },
 				cause: "terminal_ended",
 				notRun: [{ line: 3, source: "line after" }],
 			},
 		};
-		const stoppedArgs = { job_id: "0f3c9a5d7b21", steps: "line ping\nexpect never\nline after" };
+		const stoppedArgs = { job_id: "0f3c9a5d7b21", steps: "line ping\nidle 1m\nline after" };
 		const stoppedView = stepsView(stoppedDetails);
 		assert.equal(stoppedView.kind, "exited");
 		if (stoppedView.kind !== "exited") assert.fail("terminal_steps stopped result is not exited");
-		assert.equal(stoppedView.steps, "[steps stopped at line 2: expect never; 1 not run]");
+		assert.equal(stoppedView.steps, "[steps stopped at line 2: idle 1m; 1 not run]");
 		assert.equal(stoppedView.abnormal, false);
 		assert.deepEqual(toShellResult(stoppedView), {
-			content: [{ type: "text", text: "got:ping\n\n[steps stopped at line 2: expect never; 1 not run]" }],
+			content: [{ type: "text", text: "got:ping\n\n[steps stopped at line 2: idle 1m; 1 not run]" }],
 			details: { exitCode: 0, wallTimeMs: 500 },
 			isError: false,
 		});
@@ -660,10 +660,10 @@ describe("omp shell card hooks", () => {
 		const stoppedParts = stoppedHead.children();
 		assert.deepEqual(spanTokens(stoppedParts[stoppedParts.length - 2]!), [{ t: "Terminal steps", s: "strong" }]);
 		assert.deepEqual(spanTokens(stoppedParts[stoppedParts.length - 1]!), [
-			{ t: "# steps → 0f3c9a5d7b21 line ping expect never line after", s: "muted" },
+			{ t: "# steps → 0f3c9a5d7b21 line ping idle 1m line after", s: "muted" },
 		]);
 		const stoppedOutput = String(propsOf(childOf(stoppedCard, "ansi")).text);
-		assert.match(stoppedOutput, /\[steps stopped at line 2: expect never; 1 not run\]/);
+		assert.match(stoppedOutput, /\[steps stopped at line 2: idle 1m; 1 not run\]/);
 		assert.deepEqual(spanTokens(lastText(stoppedCard))[0], { t: "exit 0", s: "success" });
 	});
 });
