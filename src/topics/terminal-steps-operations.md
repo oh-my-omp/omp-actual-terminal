@@ -36,6 +36,7 @@ All lines are checked first. If one is wrong, nothing is sent and the error list
 ## What `expect` accepts
 
 - Only new output counts: output after the latest input before the `expect`, without the echo of what you typed. Text that was already on the screen never matches.
+- Spaces at the end of a line count only on the line the cursor is on, so `expect >>> ` finds a prompt.
 - An `expect` with no input before it also accepts what appeared since your last result from this terminal, so you can start with the thing you are waiting for.
 - Two `expect` lines in a row look at the same output, in any order.
 

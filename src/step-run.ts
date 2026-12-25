@@ -10,8 +10,39 @@ const MAX_WATCHED_LINES = 5000;
 
 const encoder = new TextEncoder();
 
+const MAX_REMEMBERED = 32;
+const SHELL_PROMPT = /[$#%>❯➜] $/;
+
+export class TypingMemory {
+	private readonly prompts: string[] = [];
+	private readonly texts: string[] = [];
+
+	remember({ before, typed }: Echo): void {
+		if (before !== "") this.keep(this.prompts, before);
+		this.keep(this.texts, typed);
+	}
+
+	private keep(list: string[], value: string): void {
+		const at = list.indexOf(value);
+		if (at >= 0) list.splice(at, 1);
+		list.push(value);
+		if (list.length > MAX_REMEMBERED) list.shift();
+	}
+
+	redisplayLength(line: string): number {
+		let longest = 0;
+		for (const typed of this.texts) {
+			for (const before of this.prompts) longest = Math.max(longest, echoLength({ before, typed }, line));
+			const at = line.lastIndexOf(typed);
+			if (at > 0 && SHELL_PROMPT.test(line.slice(0, at))) longest = Math.max(longest, at + typed.length);
+		}
+		return longest;
+	}
+}
+
 export interface StepTerminal {
 	readonly id: string;
+	readonly typing: TypingMemory;
 	readonly hasExited: boolean;
 	readonly exited: AbortSignal;
 	readonly outputClosed: { closed(): Promise<void> };
@@ -84,7 +115,11 @@ class OutputWatch {
 	private wake: (() => void) | undefined;
 	private ended = false;
 
-	constructor(terminal: StepTerminal, initial: readonly string[], echoes: readonly Echo[]) {
+	constructor(
+		private readonly terminal: StepTerminal,
+		initial: readonly string[],
+		echoes: readonly Echo[],
+	) {
 		this.echoes = [...echoes];
 		this.add(initial);
 		void terminal
@@ -98,15 +133,25 @@ class OutputWatch {
 	}
 
 	private add(lines: readonly string[]): void {
+		const atCursor = this.terminal.lineBeforeCursor();
 		for (const line of lines) {
-			const at = this.echoes.findIndex((echo) => echoLength(echo, line) > 0);
-			const echo = this.echoes[at];
-			const length = echo === undefined ? 0 : echoLength(echo, line);
-			this.seen.push({ text: line, echoLength: length });
-			if (echo !== undefined && length >= `${echo.before}${echo.typed}`.trimEnd().length) this.echoes.splice(at, 1);
+			const text = atCursor.trimEnd() === line ? atCursor : line;
+			this.seen.push({ text, echoLength: Math.max(this.takeEcho(text), this.terminal.typing.redisplayLength(text)) });
 		}
 		if (this.seen.length > MAX_WATCHED_LINES) this.seen.splice(0, this.seen.length - MAX_WATCHED_LINES);
 		this.wake?.();
+	}
+
+	private takeEcho(line: string): number {
+		for (const [index, { before, typed }] of this.echoes.entries()) {
+			for (const prefix of [before, ""]) {
+				const length = echoLength({ before: prefix, typed }, line);
+				if (length === 0) continue;
+				if (length >= `${prefix}${typed}`.trimEnd().length) this.echoes.splice(index, 1);
+				return length;
+			}
+		}
+		return 0;
 	}
 
 	private end(): void {
@@ -231,6 +276,7 @@ export class StepRun {
 	private async type(typed: string, writes: ReadonlyArray<string | Uint8Array>): Promise<boolean> {
 		const late = await this.lateEchoes();
 		const echoes = echoesOf(this.terminal.lineBeforeCursor(), typed);
+		for (const echo of echoes) this.terminal.typing.remember(echo);
 		this.watchFrom([...late, ...echoes]);
 		const bytes = this.terminal.totalBytesSeen;
 		for (const write of writes) if (!(await this.send(write))) return false;

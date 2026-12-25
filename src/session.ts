@@ -5,6 +5,7 @@ import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monit
 import { Gate, Notify } from "./notify.ts";
 import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type SpawnedChild, spawnChild } from "./pty.ts";
 import { SessionLog } from "./session-log.ts";
+import { TypingMemory } from "./step-run.ts";
 import type { InputModes } from "./steps.ts";
 import type { NoticeAlert } from "./terminal-notice.ts";
 import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
@@ -109,6 +110,7 @@ export class ExecSession {
 		failureMessage: null,
 		exitedAt: null,
 	};
+	readonly typing = new TypingMemory();
 	private readonly exitListeners = new Set<(session: ExecSession) => void>();
 	private readonly protocol: TerminalProtocolState;
 	private child!: SpawnedChild;

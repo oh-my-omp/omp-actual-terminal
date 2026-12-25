@@ -611,6 +611,8 @@ both as keys.
 - It looks at output after the latest input before it, without the echo of what
   was typed. Output of the program that contains the typed text still counts.
   Text already on the screen never matches.
+- Spaces at the end of a line count only on the line the cursor is on, as in a
+  prompt.
 - An `expect` with no input before it also accepts what appeared since the
   agent's last result from this terminal.
 - `expect` lines in a row look at the same output, in any order.

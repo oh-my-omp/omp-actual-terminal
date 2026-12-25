@@ -178,6 +178,26 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		);
 	});
 
+	it("ignores lines typed ahead of a busy shell, also when the shell shows them again", { timeout: 30_000 }, async (t) => {
+		const h = await harness(t);
+		const shell = await open(h, "PS1='ready$ ' bash --norc --noprofile -i");
+		const started = Date.now();
+		const { details } = await h.call("terminal_steps", {
+			job_id: shell,
+			steps: "line sleep 1\nline sleep 3; echo token\nexpect token",
+		});
+		assert.ok(Date.now() - started >= 3800, "the typed command must not satisfy expect");
+		assert.deepEqual(details.steps, { state: "done", total: 3 });
+		assert.match(details.output, /^token$/m);
+	});
+
+	it("finds a prompt by the space it ends with", { timeout: 20_000 }, async (t) => {
+		const h = await harness(t);
+		const id = await open(h, `echo ready; read -r x; printf 'next> '; sleep 100`);
+		const { details } = await h.call("terminal_steps", { job_id: id, steps: "line go\nexpect next> \nexpect /> $/" });
+		assert.deepEqual(details.steps, { state: "done", total: 3 });
+	});
+
 	it("keeps output that merely contains the typed text, with and without echo", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
 		const silent = await open(h, `stty raw -echo; printf 'ready\\r\\n'; head -c 1 >/dev/null; printf 'yes, really\\r\\n'; sleep 100`);
