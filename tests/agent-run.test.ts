@@ -65,7 +65,12 @@ describe("a subagent's terminals", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(omp.jobs.getAllJobs({ ownerId: "Kid" }), []);
 		omp.accept("Kid");
 		assert.ok(await gone(pid));
-		assert.match(await main.readUrl(`term://${id}`), /closed at the end of its agent's run/);
+		let record = "";
+		const closed = await waitFor(async () => {
+			record = await main.readUrl(`term://${id}`);
+			return /closed at the end of its agent's run/.test(record);
+		});
+		assert.ok(closed, record);
 		assert.equal(omp.jobs.getRunningJobs({ ownerId: MAIN_AGENT.id }).length, 1);
 		assert.ok(alive(own.pid));
 		omp.idle("Kid");

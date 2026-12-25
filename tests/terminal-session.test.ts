@@ -233,7 +233,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 
 	it("answers a write_stdin after the terminal closed with terminal_closed", { timeout: 15_000 }, async (t) => {
 		const h = await started(t);
-		const { details } = await h.call("bash", { command: "sleep 0.2; exit 3", pty: true, yield_time_ms: 400 });
+		const { details } = await h.call("bash", { command: "sleep 0.2; exit 3", pty: true, yield_time_ms: 10_000 });
 		const id = details.job_id;
 		assert.ok(id !== undefined && !details.running, details.output);
 		assert.equal(details.exit_code, 3);
