@@ -31,7 +31,6 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Removed
 
-- **Breaking:** the `interrupt` operation of `terminal_steps`, which stopped background operations without sending anything to the program
 - **Breaking:** `write_stdin` with its `chars` and `chars_b64` parameters; `terminal_steps` replaces it
 - The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting
 - Terminals of an idle subagent surviving until it is woken again

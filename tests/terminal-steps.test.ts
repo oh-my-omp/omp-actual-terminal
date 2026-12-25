@@ -127,6 +127,7 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 			assert.doesNotMatch(error.message, /^line [16]: /m);
 			return true;
 		});
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "interrupt\nline sent" }), /line 1: unknown operation "interrupt"/);
 		const { details } = await h.call("terminal_steps", { job_id: id, steps: "line after\nexpect got:after" });
 		assert.doesNotMatch(details.output, /got:sent/);
 	});
