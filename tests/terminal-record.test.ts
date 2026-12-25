@@ -6,12 +6,14 @@ import { after, before, describe, it, type TestContext } from "node:test";
 import { BUILTIN_TOOLS, Settings, type ToolSession } from "@oh-my-pi/pi-coding-agent";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { rasterizeSvg } from "@oh-my-pi/pi-natives";
 
 import { IS_WINDOWS } from "../src/shell.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
 import { createHarness, type Harness, subagent, waitFor } from "./harness.ts";
 import type { HolderRequest } from "./terminal-holder.worker.ts";
 
+if (!IS_WINDOWS) await rasterizeSvg(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="16"/>'), 8, 16);
 const root = mkdtempSync(join(tmpdir(), "terminal-record-"));
 
 function persisted(name: string): SessionManager {
