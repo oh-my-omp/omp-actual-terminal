@@ -14,8 +14,7 @@ export type RecordCause =
 	| { readonly kind: "exit" }
 	| { readonly kind: "killed" }
 	| { readonly kind: "timeout"; readonly seconds: number }
-	| { readonly kind: "conversation_ended" }
-	| { readonly kind: "run_ended" };
+	| { readonly kind: "conversation_ended" };
 
 export interface RecordEnding {
 	readonly endedAt: number;
@@ -68,9 +67,6 @@ function heldRecordsOf(conversation: string): readonly TerminalRecord[] {
 if (isMainThread) {
 	answerThreads("records", (question) => {
 		switch (question.kind) {
-			case "hold":
-				putHeld(question.conversation, question.held);
-				return { kind: "hold" };
 			case "record":
 				return { kind: "record", held: heldRecord(question.conversation, question.id) };
 			case "records":
@@ -80,14 +76,6 @@ if (isMainThread) {
 				return undefined;
 		}
 	});
-}
-
-async function holdRecord(conversation: string, held: HeldRecord): Promise<void> {
-	if (isMainThread) {
-		putHeld(conversation, held);
-		return;
-	}
-	if ((await askThreads({ kind: "hold", conversation, held })) === undefined) throw new Error("omp's main thread did not keep the record");
 }
 
 async function findHeld(conversation: string, id: string): Promise<HeldRecord | undefined> {
@@ -136,7 +124,7 @@ export async function openRecord(place: RecordPlace, record: TerminalRecord): Pr
 			writeFileSync(metaPath(place.dir, record.id), JSON.stringify(record), { mode: 0o600, flag: "wx" });
 			return;
 		case "memory":
-			await holdRecord(place.conversation, { record, screen: undefined });
+			putHeld(place.conversation, { record, screen: undefined });
 			return;
 	}
 }
@@ -161,7 +149,7 @@ export async function closeRecord(
 			await replaceFile(metaPath(place.dir, record.id), JSON.stringify(closed));
 			return;
 		case "memory":
-			await holdRecord(place.conversation, { record: closed, screen });
+			putHeld(place.conversation, { record: closed, screen });
 			return;
 	}
 }
@@ -176,7 +164,6 @@ function parseCause(value: unknown): RecordCause | undefined {
 		case "exit":
 		case "killed":
 		case "conversation_ended":
-		case "run_ended":
 			return { kind: value.kind };
 		case "timeout":
 			return typeof value.seconds === "number" ? { kind: "timeout", seconds: value.seconds } : undefined;

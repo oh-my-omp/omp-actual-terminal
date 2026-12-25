@@ -561,21 +561,21 @@ describe("terminals command", () => {
 
 	it("lists another activation's terminals after its own and opens one in the calling UI", async (t) => {
 		const main = mountHud(t);
-		const subagent = mountHud(t, false);
+		const second = mountHud(t, false);
 		const own = main.spawn();
-		const child = subagent.spawn();
-		main.choose((options) => options.find((option) => option.startsWith(`${child.id} `)));
+		const listedLater = second.spawn();
+		main.choose((options) => options.find((option) => option.startsWith(`${listedLater.id} `)));
 
 		await main.run("");
 		const [selection] = main.selects;
 		assert.ok(selection);
 		const listed = selection.options.map((option) => option.split(" ")[0]);
 		assert.ok(
-			listed.indexOf(own.id) >= 0 && listed.indexOf(own.id) < listed.indexOf(child.id),
+			listed.indexOf(own.id) >= 0 && listed.indexOf(own.id) < listed.indexOf(listedLater.id),
 			"the calling session's terminals come before another activation's",
 		);
-		assert.equal(main.calls.length, 1, "the picked subagent terminal opens in the calling UI");
-		assert.equal(subagent.calls.length, 0);
+		assert.equal(main.calls.length, 1, "the picked terminal opens in the calling UI");
+		assert.equal(second.calls.length, 0);
 
 		const other = mountHud(t);
 		await other.run(own.id);

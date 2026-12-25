@@ -348,7 +348,6 @@ export class ExecSession {
 		this.endCause = cause;
 		switch (cause.kind) {
 			case "conversation_ended":
-			case "run_ended":
 				this.finalProjection = this.screen?.project();
 				return;
 			case "exit":

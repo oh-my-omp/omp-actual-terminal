@@ -5,7 +5,6 @@ import type * as GhCache from "@oh-my-pi/pi-coding-agent/tools/gh-cache-invalida
 import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { nativeRendering } from "@oh-my-pi/pi-tui";
 import type * as ThemeRuntime from "@oh-my-pi/pi-tui/theme/runtime";
-import { type AgentHost, loadAgentHost } from "./agent-run.ts";
 import { formatWallTime } from "./format-time.ts";
 import { element, nodeText } from "./nodes.ts";
 import { tr } from "./omomp-shared/i18n.ts";
@@ -541,7 +540,6 @@ export function withHostPresentation(
 		pi: ExtensionAPI,
 		appearance: () => TerminalAppearance,
 		terminalHost: TerminalHost,
-		agentHost: AgentHost,
 		options: ActivateOptions,
 	) => ActivatedExtension,
 ): (host: ExtensionAPI) => void | Promise<void> {
@@ -557,9 +555,8 @@ export function withHostPresentation(
 			loadGithubCacheInvalidation(),
 			loadStopHost(),
 			loadPluginSettingsReader(),
-			loadAgentHost(),
 			loadShellHost(),
-		]).then(async ([pi, appearance, terminalHost, invalidateGithubCache, stopHost, pluginSettings, agentHost, shellHost]) => {
+		]).then(async ([pi, appearance, terminalHost, invalidateGithubCache, stopHost, pluginSettings, shellHost]) => {
 			// The specifier
 			// is non-literal so bundlers leave it deferred: inlining it would hoist
 			// those imports into the bundle and fail module loading before the
@@ -569,7 +566,7 @@ export function withHostPresentation(
 			const install: typeof TernPluginInstall = await import(TERN_PLUGIN_INSTALL_MODULE);
 			await install.ensureTernPlugin();
 			await initializeTerminalUrls();
-			const activated = activate(pi, appearance, terminalHost, agentHost, {
+			const activated = activate(pi, appearance, terminalHost, {
 				invalidateGithubCache,
 				stopHost,
 				pluginSettings,

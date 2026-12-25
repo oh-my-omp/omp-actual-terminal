@@ -47,4 +47,4 @@ All lines are checked first. If one is wrong, nothing is sent and the error list
 - If the terminal ends first, the operations stop there. The result or notice names the line and the lines not run. An exit seen in a result consumes an armed wake.
 - `idle` and `exit` hold back the next line of this call. A `monitor` on the terminal keeps working meanwhile.
 
-Only the agent that opened the terminal can operate it, and only while it is open; `help://bash/lifecycle` explains the errors.
+A terminal takes operations only while it is open; `help://bash/lifecycle` explains the errors.

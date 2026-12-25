@@ -104,7 +104,7 @@ describe("bash refusals that spawn nothing", () => {
 		await h.shutdown();
 		await assert.rejects(
 			() => h.call("bash", { pty: true, title: "Test command", command: "echo nope" }),
-			/this agent's run has ended; no terminal opened/,
+			/this conversation has ended; no terminal opened/,
 		);
 	});
 

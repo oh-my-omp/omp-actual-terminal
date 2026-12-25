@@ -25,16 +25,6 @@ const DYNAMIC_IMPORTS: readonly (readonly [string, () => Promise<string[]>])[] =
 		},
 	],
 	[
-		"@oh-my-pi/pi-coding-agent/registry/agent-lifecycle",
-		async () => {
-			const module = await import("@oh-my-pi/pi-coding-agent/registry/agent-lifecycle");
-			return [
-				...gaps("registry/agent-lifecycle", module, { AgentLifecycleManager: "function" }),
-				...gaps("AgentLifecycleManager", module.AgentLifecycleManager, { global: "function" }),
-			];
-		},
-	],
-	[
 		"@oh-my-pi/pi-coding-agent/session/agent-session",
 		async () =>
 			gaps("session/agent-session", await import("@oh-my-pi/pi-coding-agent/session/agent-session"), { AgentSession: "function" }),

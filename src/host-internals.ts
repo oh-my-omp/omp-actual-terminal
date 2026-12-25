@@ -1,13 +1,11 @@
 import type { AsyncJobManagerApi } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import type * as AgentLifecycleModule from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import type { AgentLifecycleApi } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
 import type * as AgentRegistryModule from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentRef, AgentRegistryApi } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import type { AgentRef } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type * as AgentSessionModule from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 
-export type { AgentLifecycleApi, AgentRef, AgentRegistryApi, AgentRegistryModule, AsyncJobManagerApi };
+export type { AgentRef, AgentRegistryModule, AsyncJobManagerApi };
 
 export type BoundSession = Pick<
 	AgentSession,
@@ -41,10 +39,6 @@ export function jobManagerOf(session: BoundSession): AsyncJobManagerApi | undefi
 
 export function importAgentRegistry(): Promise<typeof AgentRegistryModule> {
 	return import("@oh-my-pi/pi-coding-agent/registry/agent-registry");
-}
-
-export function importAgentLifecycle(): Promise<typeof AgentLifecycleModule> {
-	return import("@oh-my-pi/pi-coding-agent/registry/agent-lifecycle");
 }
 
 function importAgentSession(): Promise<typeof AgentSessionModule> {
@@ -88,20 +82,16 @@ function missingMembers(where: string, value: unknown, members: readonly string[
 }
 
 export async function missingHostInternals(): Promise<readonly string[]> {
-	const [registryModule, lifecycleModule, sessionModule, hostConsole] = await Promise.all([
+	const [registryModule, sessionModule, hostConsole] = await Promise.all([
 		importAgentRegistry(),
-		importAgentLifecycle(),
 		importAgentSession(),
 		importHostConsole(),
 	]);
 	const registry = globalOf(registryModule.AgentRegistry);
-	const lifecycle = globalOf(lifecycleModule.AgentLifecycleManager);
 	const prototype: unknown = sessionModule.AgentSession.prototype;
 	const missing: string[] = [];
 	if (registry === undefined) missing.push("registry/agent-registry lacks AgentRegistry.global()");
-	else missing.push(...missingMembers("AgentRegistry.global()", registry, ["get", "onChange"]));
-	if (lifecycle === undefined) missing.push("registry/agent-lifecycle lacks AgentLifecycleManager.global()");
-	else missing.push(...missingMembers("AgentLifecycleManager.global()", lifecycle, ["has"]));
+	else missing.push(...missingMembers("AgentRegistry.global()", registry, ["get"]));
 	for (const accessor of BOUND_SESSION_ACCESSORS) {
 		if (typeof prototype !== "object" || prototype === null || !(accessor in prototype)) missing.push(`AgentSession lacks ${accessor}`);
 	}

@@ -739,7 +739,6 @@ describe("host presentation activation", () => {
 		const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 		const loaded = await loadExtensions([entry], process.cwd());
 		assert.deepEqual(loaded.errors, []);
-		assert.equal(loaded.extensions[0]?.tools.has("bash"), false);
-		assert.ok(loaded.extensions[0]?.tools.has("terminal_steps"));
+		assert.equal(loaded.extensions[0]?.tools.size, 0);
 	});
 });

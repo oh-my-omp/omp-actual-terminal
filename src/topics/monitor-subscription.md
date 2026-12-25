@@ -1,8 +1,8 @@
 # Monitoring future output
 
 - Each batch matching `condition` wakes you; with `judge`, each new screen the judge finds meets your intent wakes you; with neither, the terminal's end wakes you once. A monitor observes without consuming output, and only output after the call counts: start it before the input that causes the output. Text you type is shown by the terminal and can match too.
-- You can monitor a terminal you opened, by its `job_id`, while it is open.
-- Matches coalesce for about 250 ms. `kill_session` or the end of your run also ends a monitor silently; delivered follow-ups cannot be recalled.
+- You can monitor a terminal by its `job_id` while it is open.
+- Matches coalesce for about 250 ms. `kill_session` or the end of the conversation also ends a monitor silently; delivered follow-ups cannot be recalled.
 - Starting establishes or replaces the subscription; cancelling removes it silently. Reaching `max_returns` ends the monitor, not the process. End does not count toward the limit.
 - A no-return reminder quotes the current screen. Read the terminal, then answer a prompt with `terminal_steps`, call `monitor` again, or cancel. A return restarts the reminder clock; a reminder neither counts toward `max_returns` nor ends the monitor.
 - A terminal settling on an unseen input prompt raises an input-wait alert with or without a monitor.
