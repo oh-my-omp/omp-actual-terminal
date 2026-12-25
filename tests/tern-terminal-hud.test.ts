@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type KeyEvent, setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
 import { type HostConsole, importHostConsole } from "../src/host-internals.ts";
+import { SessionStore } from "../src/session-store.ts";
 import { consoleGrid, consoleHead, consoleKeyBytes, openTerminalConsole } from "../src/tern-terminal-hud.ts";
 import { uiContext } from "./harness.ts";
 
@@ -17,9 +18,11 @@ it("heads the Console with the terminal's id and title", () => {
 	]);
 });
 
-it("opens nothing for an id no activation stores", () => {
+it("opens nothing for an id the session has no open terminal for", () => {
 	const ui = uiContext({ custom: () => assert.fail("a missing terminal must not open a Console") });
-	assert.equal(openTerminalConsole("0f3c9a5d7b21", ui), false);
+	const store = new SessionStore();
+	const terminals = { store: () => store, kill: () => assert.fail("nothing to end") };
+	assert.equal(openTerminalConsole(terminals, "0f3c9a5d7b21", ui), false);
 });
 
 async function ompConsole(): Promise<HostConsole> {

@@ -11,6 +11,7 @@ import { stubExtensionApi, stubExtensionContext } from "../../src/omomp-shared/h
 import { ExecSession } from "../../src/session.ts";
 import { SessionStore } from "../../src/session-store.ts";
 import {
+	type ConsoleTerminals,
 	consoleGrid,
 	consoleHead,
 	KILL_ACTION,
@@ -179,10 +180,9 @@ function mountHud(t: TestContext, hasUI = true) {
 			commands.set(name, command);
 		},
 	});
-	mountTerminalHud(
-		pi,
-		() => store,
-		async (id) => {
+	const terminals: ConsoleTerminals = {
+		store: () => store,
+		async kill(id) {
 			killCalls.push(id);
 			const session = store.get(id);
 			assert.ok(session, "kill targets a stored real session");
@@ -195,7 +195,8 @@ function mountHud(t: TestContext, hasUI = true) {
 			await ended;
 			return true;
 		},
-	);
+	};
+	mountTerminalHud(pi, terminals.store, terminals.kill);
 	const command = commands.get(TERMINALS_COMMAND);
 	assert.ok(command, "the extension registers its terminals command");
 
@@ -216,6 +217,7 @@ function mountHud(t: TestContext, hasUI = true) {
 
 	return {
 		store,
+		terminals,
 		calls,
 		killCalls,
 		notices,
@@ -232,7 +234,7 @@ function mountHud(t: TestContext, hasUI = true) {
 			terminal.set({ columns, rows });
 		},
 		open(id: string): CustomCall {
-			assert.equal(openTerminalConsole(id, ui), true, "the terminal's Console opens");
+			assert.equal(openTerminalConsole(terminals, id, ui), true, "the terminal's Console opens");
 			const call = calls.at(-1);
 			assert.ok(call, "the Console asked the UI to show its view");
 			assert.deepEqual(call.options, { overlay: true });
@@ -484,8 +486,12 @@ describe("Console with real terminals", () => {
 		const shown = h.spawn();
 		const call = h.open(shown.id);
 		const later = h.spawn();
-		assert.equal(openTerminalConsole(later.id, h.ui), false);
+		assert.equal(openTerminalConsole(h.terminals, later.id, h.ui), false);
 		assert.equal(h.calls.length, 1);
+
+		const other = mountHud(t);
+		other.open(other.spawn().id);
+		assert.equal(other.calls.length, 1, "a second UI opens its own Console while the first shows one");
 
 		call.root.handlers.onAction?.(LEAVE_ACTION, actionEvent(LEAVE_ACTION));
 		await call.promise;
@@ -557,29 +563,6 @@ describe("terminals command", () => {
 		assert.match(missing.message, /no terminal 0123456789abcdef/);
 		assert.match(empty.message, /no terminals to open/);
 		assert.match(showing.message, /already showing/);
-	});
-
-	it("lists another activation's terminals after its own and opens one in the calling UI", async (t) => {
-		const main = mountHud(t);
-		const second = mountHud(t, false);
-		const own = main.spawn();
-		const listedLater = second.spawn();
-		main.choose((options) => options.find((option) => option.startsWith(`${listedLater.id} `)));
-
-		await main.run("");
-		const [selection] = main.selects;
-		assert.ok(selection);
-		const listed = selection.options.map((option) => option.split(" ")[0]);
-		assert.ok(
-			listed.indexOf(own.id) >= 0 && listed.indexOf(own.id) < listed.indexOf(listedLater.id),
-			"the calling session's terminals come before another activation's",
-		);
-		assert.equal(main.calls.length, 1, "the picked terminal opens in the calling UI");
-		assert.equal(second.calls.length, 0);
-
-		const other = mountHud(t);
-		await other.run(own.id);
-		assert.equal(other.calls.length, 1, "a second UI opens its own Console while the first shows one");
 	});
 
 	it("opens nothing in a session without a UI", async (t) => {
