@@ -38,13 +38,13 @@ const baseFields = {
 	async: Type.Optional(
 		Type.Boolean({
 			description:
-				"Without `pty: true`: run as a background job whose result arrives as a follow-up (needs `async.enabled`). With `pty: true`: return the terminal's `job_id` at once, without waiting for output.",
+				"With `pty: true`: return the terminal's `job_id` at once, without waiting for output. It has no effect on other calls; omp's own bash moves a command that keeps running to the background by itself.",
 		}),
 	),
 	notify: Type.Optional(
 		Type.String({
 			description:
-				"Regex. Without `pty: true`, or with `name` (Rust syntax): each matching output line arrives as a follow-up while the command or service runs; a command without `name` becomes a background job like `async`. With `pty: true` and no `name` (JavaScript regex source, no `/` delimiters): starts a `monitor` on the terminal with it as `condition`; a line matching it within `yield_time_ms` returns the call at once, and only later matches arrive as notices.",
+				"Regex. Without `pty: true`, or with `name` (Rust syntax): each matching output line arrives as a follow-up once the command is in the background, or while the service runs; it does not move a command to the background. With `pty: true` and no `name` (JavaScript regex source, no `/` delimiters): starts a `monitor` on the terminal with it as `condition`; a line matching it within `yield_time_ms` returns the call at once, and only later matches arrive as notices.",
 		}),
 	),
 	title: Type.Optional(
@@ -84,7 +84,7 @@ const serviceFields = {
 		Type.String({
 			pattern: "^(?:\\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$",
 			description:
-				"Starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-], starting with a letter or digit.",
+				"Starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-], starting with a letter or digit.",
 		}),
 	),
 	ready: Type.Optional(

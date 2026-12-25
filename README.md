@@ -269,8 +269,8 @@ Nothing restarts a process that exits. Observe a session with `monitor` and
 terminal screen (see [Terminal output](#terminal-output)).
 
 The plugin declares its own schema: the fields omp's own `bash` takes
-(`command`, `pty`, `timeout`, `async`, `notify`, and `name` / `ready` while
-services are enabled) plus the terminal-only fields below, `cwd` among them. It
+(`command`, `pty`, `timeout`, `notify`, and `name` / `ready` while services are
+enabled) plus the terminal fields below, `async` and `cwd` among them. It
 is the same in every session: main agents, subagents and `omp -p`, with or
 without a UI. Its description is one sentence followed by its topic index; omp's
 own `bash` description, read when the topic is read, is the `help://bash/shell`
@@ -302,7 +302,7 @@ configuration extension. An unknown topic returns a missing-topic error.
 | `cwd` | string | session cwd | Only with `pty: true`: the terminal's working directory: a host path, relative paths resolving against the session cwd, or a URL directory such as `local://…`, which only the session's shell can enter. The default is read for each call; a `cd` inside a session never changes it. A missing path or a non-directory fails with `Working directory does not exist: <path>` / `Working directory is not a directory: <path>` (omp's bash wording) and starts nothing. |
 | `shell` | string | the session's shell | Shell executable instead of the session's shell; see [Shell selection](#shell-selection). `cmd` is refused; `powershell` / `pwsh` get `-Command`; every other shell gets `-c`. |
 | `timeout` | number | none | Seconds. Omitted or `0`: the terminal has no deadline. A positive value ends the terminal at that time (SIGTERM, SIGKILL after 2 s) and its return is abnormal (`timeout=Ns`). omp's 300-second default applies only to calls without `pty`. |
-| `async` | boolean | `false` | `true`: return the terminal's `job_id` at once, without waiting for output. |
+| `async` | boolean | `false` | `true`: return the terminal's `job_id` at once, without waiting for output. No effect on calls without `pty: true`: omp's own `bash` has no such field. |
 | `notify` | string | omitted | JavaScript regex source (no `/` delimiters): starts a [`monitor`](#monitor) on the terminal with it as `condition`. The result's `monitor` line reports `started …` or why the monitor did not start. A line that matches while the call is still waiting returns the call at once, with that line on its screen; that match sends no notice and uses no return. Matches after the call returned arrive as notices. |
 | `cols` | number | `120` | PTY width. Clamped to [20, 500]. Ignored in a [Tern panel](#tern-panels). |
 | `rows` | number | `80` | PTY height. Clamped to [5, 300]. Ignored in a [Tern panel](#tern-panels). |
@@ -314,8 +314,8 @@ to a terminal: a call carrying any of them without `pty: true`, or together with
 `name`, fails before anything runs. omp's own `bash` has no `cwd`, so a finite
 command or a service that must run elsewhere starts with `cd <path> && …`, which
 the refusal names. `ready` applies only to a named service, so a
-terminal call carrying it fails the same way. `async`, `notify` and `timeout` keep
-omp's meaning on calls without `pty: true` and on named services.
+terminal call carrying it fails the same way. `notify` and `timeout` keep omp's
+meaning on calls without `pty: true` and on named services.
 
 On every tool this plugin registers, an empty value is the same as omitting the
 field: `""` or whitespace-only strings, `[]`, `{}` and `null` all count as not
@@ -993,7 +993,7 @@ that run. Subagents, aborted runs and runs awaiting background work
 have no final response and are never decided; a subagent's terminals and their
 notices end with its run.
 
-`stop` in the `omp-actual-terminal` section of omomp picks the detector:
+The plugin setting `stop` picks the detector:
 
 | `stop` | Decision |
 |---|---|
@@ -1007,21 +1007,16 @@ An explicitly chosen detector that is unavailable gives no decision; one that
 fails, or runs past 30 seconds, also shows a warning. A done decision shows an
 info notification naming the detector.
 
-```yaml
-omp-actual-terminal:
-  stop: auto
-  judgePrompt: |
-    A coding agent stopped. Its final response, its todo list and the terminal notices that arrived for it follow.
-
-    Final response:
-    {last_response}
-
-    Todo list:
-    {todo}
-
-    Pending terminal notices:
-    {notices}
-  noticeTemplate: "{summary}\n{items}\n{instruction}"
+```json
+{
+  "settings": {
+    "omp-actual-terminal": {
+      "stop": "auto",
+      "judgePrompt": "A coding agent stopped. Its final response, its todo list and the terminal notices that arrived for it follow.\n\nFinal response:\n{last_response}\n\nTodo list:\n{todo}\n\nPending terminal notices:\n{notices}",
+      "noticeTemplate": "{summary}\n{items}\n{instruction}"
+    }
+  }
+}
 ```
 
 The values above are the defaults. `judgePrompt` is the material the judge or
@@ -1035,11 +1030,12 @@ lines), `{instruction}` (the last line), `{terminal_count}` and
 `{ "done": true }`) stays literal. Substitution is a single pass, so inserted text is never
 expanded again. The human-facing transcript keeps the default layout.
 
-The section is read from `<cwd>/.omp/omomp.{yml,yaml,json,toml}`, then from the
-agent directory's `omomp.*`; the first valid copy wins, and it is read again at
-every stop, so edits apply without a restart. An unknown key, mode or
-placeholder makes a copy invalid: a warning names it once and the next
-location, or the defaults, apply. Owned configuration and detector failure explanations
+Write that to a project's `.omp/plugin-overrides.json`, or set the user values in
+omp's `/settings` → Plugins or with `omp plugin config`; a project value replaces
+the user value of the same key. The settings are read again at every stop, so
+edits apply without a restart. An unknown mode or placeholder, or a blank
+template, is warned about once, and all three settings then take their
+defaults. Owned configuration and detector failure explanations
 use the current UI language; field names, model identifiers and external error
 payloads remain unchanged.
 
