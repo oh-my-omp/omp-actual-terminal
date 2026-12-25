@@ -117,6 +117,20 @@ describe("an opener", { skip: IS_WINDOWS }, () => {
 		assert.ok((await openerOf(h).open(launch("sleep 100"), undefined)).id);
 	});
 
+	it("opens nothing for a cancelled call, and a later cancel leaves the terminal running", { timeout: 20_000 }, async (t) => {
+		const h = await harness(t);
+		const call = new AbortController();
+		const terminal = await openerOf(h).open(launch(ECHO), call.signal);
+		await observe(terminal);
+		call.abort();
+		await assert.rejects(openerOf(h).open(launch("sleep 100"), call.signal), /the call was cancelled; no terminal opened/);
+		assert.deepEqual(
+			(await h.call("list_sessions", {})).details.sessions.map(({ job_id }) => job_id),
+			[terminal.id],
+		);
+		assert.match((await h.call("terminal_steps", { job_id: terminal.id, steps: "line still" })).details.output, /got:still/);
+	});
+
 	it("is withdrawn when the plugin shuts down", async () => {
 		const h = await createHarness();
 		assert.equal(terminalOpener(h.context), undefined);

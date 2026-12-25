@@ -786,6 +786,7 @@ function openTerminalSession(
 function openerFor(ctx: ExtensionCtx, jobs: AsyncJobManagerApi | undefined, agent: OpeningAgent): TerminalOpener {
 	return {
 		open: async (launch, openSignal) => {
+			if (openSignal?.aborted) throw new Error("omp-actual-terminal: the call was cancelled; no terminal opened.");
 			if (jobs === undefined) {
 				throw new Error("omp-actual-terminal: this session has no omp job manager, and every terminal is an omp job; no terminal opened.");
 			}
