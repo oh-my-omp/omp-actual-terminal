@@ -96,8 +96,8 @@ const DEFAULT_WRITE_STDIN_YIELD_MS = 250;
 const TERMINAL_ID_DESCRIPTION = "The random `job_id` your `bash` call with `pty: true` returned.";
 const CLOSING_LIMIT_MS = 5_000;
 const SHUTDOWN_TERM_GRACE_MS = 1000;
-const SHUTDOWN_KILL_GRACE_MS = 500;
-const SHUTDOWN_LOG_CLOSE_GRACE_MS = 500;
+const SHUTDOWN_KILL_GRACE_MS = 250;
+const SHUTDOWN_LOG_CLOSE_GRACE_MS = 250;
 const MAX_SESSIONS = 64;
 const WARNING_SESSIONS = 60;
 const OUTPUT_POLL_INTERVAL_MS = 250; // exec/input streaming updates
@@ -1026,6 +1026,7 @@ async function endRuntime(ctx: ExtensionCtx, cause: RuntimeEnd, report: "announc
 		s.noteEnd(cause);
 		ctx.jobs.get(s.id)?.cancel();
 		s.kill("SIGTERM");
+		if (!IS_WINDOWS) s.kill("SIGHUP");
 	}
 	await Promise.all(drained.map((s) => waitForExitOrDeadline({ exited: s.exited, durationMs: SHUTDOWN_TERM_GRACE_MS })));
 	if (!IS_WINDOWS) {

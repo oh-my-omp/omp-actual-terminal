@@ -35,6 +35,7 @@ async function started(t: TestContext, options: HarnessOptions = {}): Promise<Ha
 }
 
 const SHELL = "bash --norc -i";
+const RUN_END_GRACE_MS = 1000;
 
 async function openId(harness: Harness, params: { command: string; title?: string; yield_time_ms?: number }): Promise<string> {
 	const { details } = await harness.call("bash", { pty: true, yield_time_ms: 300, ...params });
@@ -189,6 +190,24 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		assert.ok(await waitFor(() => !alive(main) && !alive(bg), 3000));
 		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
 		await assert.rejects(h.call("write_stdin", { job_id: id, chars: "x" }), /terminal_closed/);
+	});
+
+	it("ends interactive shells with the run before the SIGKILL grace is over, and keeps their screens", { timeout: 20_000 }, async (t) => {
+		const h = await started(t);
+		const ids = [await openId(h, { command: SHELL }), await openId(h, { command: SHELL })];
+		for (const [index, id] of ids.entries()) {
+			await h.call("write_stdin", { job_id: id, chars: `echo kept-$((40 + ${index}))\r` });
+			await screenOf(h, id, new RegExp(`kept-4${index}`));
+		}
+		const start = performance.now();
+		await h.shutdown();
+		const elapsed = performance.now() - start;
+		assert.ok(elapsed < RUN_END_GRACE_MS, `the run's end took ${Math.round(elapsed)} ms`);
+		for (const [index, id] of ids.entries()) {
+			const record = await h.readUrl(`term://${id}`);
+			assert.match(record, new RegExp(`kept-4${index}`));
+			assert.match(record, /closed with the conversation/);
+		}
 	});
 
 	it("answers a write_stdin while the terminal is closing with the final result", { timeout: 20_000 }, async (t) => {
