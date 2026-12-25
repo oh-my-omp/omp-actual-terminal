@@ -28,7 +28,6 @@ import {
 	type ListSessionsDetails,
 	type ListSessionsParams,
 	type MonitorParams,
-	type ProcessUpdateDetails,
 	type SetOnExitDetails,
 	type SetOnExitParams,
 	type TerminalStepsParams,
@@ -44,7 +43,7 @@ import { type NoticeTimers, parseNotices, type RenderedNotice } from "../src/ter
 import { type RecordPlace, recordPlace } from "../src/terminal-record.ts";
 import { readTerminal } from "../src/terminal-resource.ts";
 import type { TerminalProjection } from "../src/terminal-screen.ts";
-import type { ProcessResultDetails } from "../src/tool-result.ts";
+import type { ProcessResultDetails, ProcessUpdateDetails } from "../src/tool-result.ts";
 import { type SessionTools, stubBoundSession, stubShellHost, stubTerminalHost } from "./stub-shell.ts";
 
 export interface ToolContract {

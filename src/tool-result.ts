@@ -76,6 +76,8 @@ export interface ProcessResultDetails extends OutputResultDetails {
 	steps?: StepsReport;
 }
 
+export type ProcessUpdateDetails = Partial<ProcessResultDetails> & { pid?: number; total_bytes?: number };
+
 export interface KillResultDetails extends OutputResultDetails {
 	operation: "kill_session";
 	status: KillStatus;
