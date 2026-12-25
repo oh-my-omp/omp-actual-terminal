@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.ts";
 
 const live = new Set<Harness>();
+const UNKNOWN_TERMINAL = "0123456789abcdef";
 
 async function started(options: HarnessOptions = {}): Promise<Harness> {
 	const h = await createHarness(options);
@@ -20,7 +21,13 @@ afterEach(async () => {
 });
 
 async function runningCount(h: Harness): Promise<number> {
-	return (await h.call("list_sessions", {})).details.running_count;
+	return (await h.call("list_sessions", {})).details.sessions.length;
+}
+
+async function openTerminal(h: Harness, params: { command: string; title?: string }): Promise<string> {
+	const { details } = await h.call("bash", { pty: true, yield_time_ms: 300, ...params });
+	assert.ok(details.running && details.job_id !== undefined, details.output);
+	return details.job_id;
 }
 
 describe("bash refusals that spawn nothing", () => {
@@ -95,14 +102,10 @@ describe("bash refusals that spawn nothing", () => {
 	it("a terminal is refused after session_shutdown", async () => {
 		const h = await started();
 		await h.shutdown();
-		await assert.rejects(() => h.call("bash", { pty: true, title: "Test command", command: "echo nope" }), /shutting down/);
-	});
-
-	it("a terminal title is required and must not be blank", async () => {
-		const h = await started();
-		await assert.rejects(h.call("bash", { pty: true, command: "echo no-title" }), /`title` is required with `pty: true`/);
-		await assert.rejects(h.call("bash", { pty: true, command: "echo blank", title: " \n\t" }), /`title` is required with `pty: true`/);
-		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
+		await assert.rejects(
+			() => h.call("bash", { pty: true, title: "Test command", command: "echo nope" }),
+			/this agent's run has ended; no terminal opened/,
+		);
 	});
 
 	it("requires notify to be a valid JavaScript regex", async () => {
@@ -111,6 +114,24 @@ describe("bash refusals that spawn nothing", () => {
 			h.call("bash", { command: "echo x", pty: true, title: "t", notify: "(" }),
 			/`notify` is not a valid JavaScript regex/,
 		);
+		assert.equal(await runningCount(h), 0);
+	});
+});
+
+describe("a terminal's label and command", () => {
+	it("a title that is absent or blank counts as absent, and the command is the label", async () => {
+		const h = await started();
+		const bare = await openTerminal(h, { command: "sleep 600" });
+		const blank = await openTerminal(h, { command: "sleep 601", title: " \n\t" });
+		const titles = new Map((await h.call("list_sessions", {})).details.sessions.map((s) => [s.job_id, s.title]));
+		assert.equal(titles.get(bare), "sleep 600");
+		assert.equal(titles.get(blank), "sleep 601");
+	});
+
+	it("a call without a command opens nothing and names command, with and without pty: true", async () => {
+		const h = await started({ invokeTool: async () => assert.fail("a refused call must not reach omp's bash") });
+		await assert.rejects(h.callUnchecked("bash", { pty: true }), /command/);
+		await assert.rejects(h.callUnchecked("bash", {}), /command/);
 		assert.equal(await runningCount(h), 0);
 	});
 });
@@ -147,32 +168,33 @@ describe("bash without a terminal", () => {
 });
 
 describe("calls on a terminal that does not exist", () => {
-	it("write_stdin on an unknown job_id throws", async () => {
+	it("write_stdin on an unknown job_id throws unknown_terminal", async () => {
 		const h = await started();
-		await assert.rejects(() => h.call("write_stdin", { job_id: "bg_9999", chars: "hi\n" }), /unknown job_id/);
+		await assert.rejects(() => h.call("write_stdin", { job_id: UNKNOWN_TERMINAL, chars: "hi\n" }), /unknown_terminal/);
 	});
 
 	it("write_stdin refuses both chars and chars_b64 before looking the terminal up", async () => {
 		const h = await started();
 		await assert.rejects(
-			() => h.call("write_stdin", { job_id: "bg_9999", chars: "hi", chars_b64: "aGk=" }),
+			() => h.call("write_stdin", { job_id: UNKNOWN_TERMINAL, chars: "hi", chars_b64: "aGk=" }),
 			/either `chars` or `chars_b64`/,
 		);
 	});
 
 	it("write_stdin refuses malformed base64 before looking the terminal up", async () => {
 		const h = await started();
-		await assert.rejects(() => h.call("write_stdin", { job_id: "bg_9999", chars_b64: "not@valid!" }), /not valid base64/);
+		await assert.rejects(() => h.call("write_stdin", { job_id: UNKNOWN_TERMINAL, chars_b64: "not@valid!" }), /not valid base64/);
 	});
 
-	it("kill_session on an unknown id returns found: false", async () => {
+	it("kill_session on an unknown job_id throws unknown_terminal", async () => {
 		const h = await started();
-		const r = await h.call("kill_session", { job_id: "bg_9999" });
-		assert.equal(r.details.found, false);
+		await assert.rejects(() => h.call("kill_session", { job_id: UNKNOWN_TERMINAL }), /unknown_terminal/);
 	});
 
 	it("kill_session rejects unknown signal names instead of silently no-opping", async () => {
 		const h = await started();
-		await assert.rejects(() => h.call("kill_session", { job_id: "bg_1", signal: "BOGUS" }), /unknown signal/);
+		const id = await openTerminal(h, { command: "sleep 600" });
+		await assert.rejects(() => h.call("kill_session", { job_id: id, signal: "BOGUS" }), /unknown signal/);
+		assert.equal(await runningCount(h), 1);
 	});
 });

@@ -1,18 +1,24 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
 import { IS_WINDOWS } from "../../src/shell.ts";
 import { createHarness, type Harness, textOf, waitFor } from "../../tests/harness.ts";
 
 describe("kill_session", () => {
 	let h: Harness;
+	let sessions: string;
 	beforeEach(async () => {
-		h = await createHarness();
+		sessions = mkdtempSync(join(tmpdir(), "oat-kill-"));
+		h = await createHarness({ sessionManager: SessionManager.create(process.cwd(), sessions) });
 		await h.start();
 	});
 	afterEach(async () => {
 		await h.shutdown();
+		rmSync(sessions, { recursive: true, force: true });
 	});
 
 	it("kill_session bounds delayed noisy output while the log retains the complete stream", async () => {
@@ -33,7 +39,7 @@ describe("kill_session", () => {
 		const killed = await h.call("kill_session", { job_id });
 		const { details } = killed;
 		assert.equal(details.operation, "kill_session");
-		assert.ok(details.found);
+		assert.equal(details.job_id, job_id);
 		assert.equal(details.status, "killed");
 		assert.equal(details.running, false);
 		assert.equal(details.killed, true);
@@ -65,46 +71,13 @@ describe("kill_session", () => {
 		const { job_id } = started.details;
 		assert.ok(job_id);
 		const { details } = await h.call("kill_session", { job_id });
-		assert.ok(details.found);
+		assert.equal(details.job_id, job_id);
 		assert.equal(details.escalated, !IS_WINDOWS);
 		if (IS_WINDOWS) {
 			const listed = await h.call("list_sessions", {});
-			assert.ok(!listed.details.sessions.some((session) => session.job_id === job_id && session.running));
+			assert.ok(!listed.details.sessions.some((session) => session.job_id === job_id));
 		} else {
 			assert.equal(details.status, "killed");
-		}
-	});
-
-	it("kill_session ends a session whose shell exited while a group member holds the terminal", {
-		skip: process.platform !== "linux",
-	}, async () => {
-		let bg = 0;
-		try {
-			const started = await h.call("bash", {
-				pty: true,
-				title: "Test command",
-				command: "(trap '' HUP; exec sleep 300) & echo bg=$!; sleep 0.5",
-				shell: "/bin/sh",
-				yield_time_ms: 1500,
-			});
-			bg = Number(/bg=(\d+)/.exec(started.details.output)?.[1]);
-			assert.ok(bg > 0, started.details.output);
-			assert.match(started.details.note ?? "", /shell has exited/);
-			const { job_id } = started.details;
-			assert.ok(job_id);
-			const { details } = await h.call("kill_session", { job_id });
-			assert.ok(details.found);
-			assert.equal(details.killed, true);
-			assert.throws(() => process.kill(bg, 0), { code: "ESRCH" });
-			bg = 0;
-		} finally {
-			if (bg > 0) {
-				try {
-					process.kill(bg, "SIGKILL");
-				} catch (error) {
-					assert.ok(error instanceof Error && "code" in error && error.code === "ESRCH");
-				}
-			}
 		}
 	});
 
@@ -116,7 +89,6 @@ describe("kill_session", () => {
 		const { details } = await h.call("kill_session", { job_id, signal: "term" });
 		const elapsed = Date.now() - killedAt;
 		assert.ok(elapsed < 1500, `kill_session took ${elapsed}ms for a terminal that exits on SIGTERM`);
-		assert.ok(details.found);
 		assert.equal(details.job_id, job_id);
 		assert.equal(details.requested_signal, "SIGTERM");
 		assert.ok(details.signal === "SIGTERM" || details.exit_code != null);

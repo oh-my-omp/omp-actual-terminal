@@ -5,9 +5,8 @@ import type * as GhCache from "@oh-my-pi/pi-coding-agent/tools/gh-cache-invalida
 import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { nativeRendering } from "@oh-my-pi/pi-tui";
 import type * as ThemeRuntime from "@oh-my-pi/pi-tui/theme/runtime";
-import { type AgentHost, loadAgentHost } from "./agent-park.ts";
+import { type AgentHost, loadAgentHost } from "./agent-run.ts";
 import { formatWallTime } from "./format-time.ts";
-import { scheduleLogArchive } from "./log-archive.ts";
 import { element, nodeText } from "./nodes.ts";
 import { tr } from "./omomp-shared/i18n.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
@@ -18,7 +17,7 @@ import type { SessionStore } from "./session-store.ts";
 import { loadShellHost, type ShellHost } from "./shell-host.ts";
 import { loadStopHost, type StopHost } from "./stop-gate.ts";
 import { loadTerminalHost, type TerminalHost } from "./terminal-host.ts";
-import type { LifecycleClock } from "./terminal-lifecycle.ts";
+import type { NoticeTimers } from "./terminal-notice.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import { initializeTerminalUrls } from "./terminal-url.ts";
 import type * as TernPluginInstall from "./tern-plugin-install.ts";
@@ -34,7 +33,7 @@ export interface ShellArgs {
 	readonly cwd?: string;
 }
 
-export type ShellDetails = Pick<BashToolDetails, "exitCode" | "wallTimeMs" | "async">;
+export type ShellDetails = Pick<BashToolDetails, "exitCode" | "wallTimeMs" | "async"> & { readonly terminalId?: string };
 
 export interface ShellResult {
 	readonly content: Array<{ type: "text"; text: string }>;
@@ -71,9 +70,9 @@ interface ShellToolHooks {
 export type ResultView =
 	| { readonly kind: "streaming"; readonly output: string }
 	| {
-			readonly kind: "backgrounded";
+			readonly kind: "open";
 			readonly output: string;
-			readonly jobId: string;
+			readonly terminalId: string;
 			readonly wallTimeMs: number | undefined;
 			readonly marker: string | null;
 	  }
@@ -149,7 +148,6 @@ function isTruncationResult(value: unknown): value is TruncationResult {
 
 export function parseResultView(result: ToolRenderResult, isPartial: boolean): ResultView {
 	const details = recordOf(result.details);
-	if (details?.operation === "kill_session" && details.found === false) return messageView(result, true);
 	if (details === undefined || typeof details.output !== "string") return messageView(result, result.isError === true);
 	const output = sanitizeOutputText(details.output);
 	if (isPartial) return { kind: "streaming", output };
@@ -165,9 +163,9 @@ export function parseResultView(result: ToolRenderResult, isPartial: boolean): R
 	switch (details.operation) {
 		case "bash":
 		case "write_stdin": {
-			const jobId = optionalString(details.job_id);
-			if (details.status === "running" && jobId !== undefined) {
-				return { kind: "backgrounded", output, jobId, wallTimeMs, marker };
+			const terminalId = optionalString(details.job_id);
+			if (details.status === "running" && terminalId !== undefined) {
+				return { kind: "open", output, terminalId, wallTimeMs, marker };
 			}
 			if (details.status === "exited") {
 				const exitCode = optionalNumber(details.exit_code);
@@ -212,15 +210,8 @@ export function toShellResult(view: ResultView): ShellResult {
 	switch (view.kind) {
 		case "streaming":
 			return shellResult(view.output, {}, false);
-		case "backgrounded":
-			return shellResult(
-				withNotices(view.output, [view.marker]),
-				{
-					wallTimeMs: view.wallTimeMs,
-					async: { state: "running", jobId: view.jobId, type: "bash" },
-				},
-				false,
-			);
+		case "open":
+			return shellResult(withNotices(view.output, [view.marker]), { wallTimeMs: view.wallTimeMs, terminalId: view.terminalId }, false);
 		case "exited":
 			return shellResult(
 				withNotices(view.output, [
@@ -310,12 +301,15 @@ function collapsedOutput(text: string, expanded: boolean): string {
 
 type CardOutcome =
 	| { readonly kind: "running" }
+	| { readonly kind: "terminal"; readonly terminalId: string }
 	| { readonly kind: "background"; readonly jobId: string }
 	| { readonly kind: "exited"; readonly exitCode: number; readonly failed: boolean }
 	| { readonly kind: "failed" }
 	| { readonly kind: "killed" };
 
 function cardOutcome(result: ShellResult | undefined, options: ToolRenderResultOptions): CardOutcome {
+	const terminalId = result?.details.terminalId;
+	if (terminalId !== undefined) return { kind: "terminal", terminalId };
 	const job = result?.details.async;
 	if (job?.state === "running") return { kind: "background", jobId: job.jobId };
 	if (result === undefined || options.isPartial) return { kind: "running" };
@@ -333,6 +327,8 @@ function stateWord(outcome: CardOutcome): StateWord {
 	switch (outcome.kind) {
 		case "running":
 			return { word: tr("running", "运行中"), token: "warning" };
+		case "terminal":
+			return { word: tr(`background · terminal ${outcome.terminalId}`, `后台 · 终端 ${outcome.terminalId}`), token: "warning" };
 		case "background":
 			return { word: tr(`background · job ${outcome.jobId}`, `后台 · 作业 ${outcome.jobId}`), token: "warning" };
 		case "exited":
@@ -354,6 +350,7 @@ function statusGlyph(outcome: CardOutcome): JSXNode | undefined {
 				: element("icon", { name: "status.success", tone: "success" });
 		case "failed":
 			return element("icon", { name: "status.error", tone: "error" });
+		case "terminal":
 		case "background":
 		case "killed":
 			return undefined;
@@ -497,6 +494,15 @@ export async function presentOnOmp(pi: ExtensionAPI): Promise<ExtensionAPI> {
 	return wrapped;
 }
 
+export interface ActivateOptions {
+	readonly invalidateGithubCache?: (command: string) => void;
+	readonly timers?: NoticeTimers;
+	readonly stopHost?: StopHost;
+	readonly pluginSettings?: PluginSettingsReader;
+	readonly shellHost?: ShellHost;
+	readonly nativeToolHost?: ExtensionAPI;
+}
+
 export interface ActivatedExtension {
 	readonly store: () => SessionStore;
 	readonly kill: (id: string) => Promise<boolean>;
@@ -525,13 +531,8 @@ export function withHostPresentation(
 		pi: ExtensionAPI,
 		appearance: () => TerminalAppearance,
 		terminalHost: TerminalHost,
-		invalidateGithubCache?: (command: string) => void,
-		lifecycleClock?: LifecycleClock,
-		stopHost?: StopHost,
-		pluginSettings?: PluginSettingsReader,
-		agentHost?: AgentHost,
-		shellHost?: ShellHost,
-		nativeToolHost?: ExtensionAPI,
+		agentHost: AgentHost,
+		options: ActivateOptions,
 	) => ActivatedExtension,
 ): (host: ExtensionAPI) => void | Promise<void> {
 	return (host) => {
@@ -558,20 +559,14 @@ export function withHostPresentation(
 			const install: typeof TernPluginInstall = await import(TERN_PLUGIN_INSTALL_MODULE);
 			await install.ensureTernPlugin();
 			await initializeTerminalUrls();
-			const activated = activate(
-				pi,
-				appearance,
-				terminalHost,
+			const activated = activate(pi, appearance, terminalHost, agentHost, {
 				invalidateGithubCache,
-				{},
 				stopHost,
 				pluginSettings,
-				agentHost,
 				shellHost,
-				host,
-			);
+				nativeToolHost: host,
+			});
 			mountTerminalHud(pi, activated.store, activated.kill);
-			scheduleLogArchive();
 		});
 	};
 }

@@ -1,6 +1,7 @@
+import { MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AsyncJobManagerApi } from "./host-internals.ts";
 import { sanitizeOutputText } from "./output-safety.ts";
-import { classifyReturn, NATURAL_ENDING, type ShellExit } from "./terminal-lifecycle.ts";
+import { classifyReturn, NATURAL_ENDING, type TerminalExit } from "./terminal-lifecycle.ts";
 import type { TerminalSnapshot } from "./terminal-screen.ts";
 
 /** A changed screen reaches the job's progress at most this often, so a flood of output is read once per interval. */
@@ -12,14 +13,7 @@ export type TerminalJobs = Pick<
 	"register" | "acknowledgeDeliveries" | "cancel" | "backgroundJob" | "releaseForegroundJob" | "watchJobs" | "unwatchJobs"
 >;
 
-/** Where a session's terminals become jobs: the root's manager, owned by the root agent of the session's tree. */
-export interface JobHost {
-	readonly manager: TerminalJobs;
-	readonly ownerId: string;
-}
-
 export interface TerminalJobSpec {
-	/** What the jobs page lists the terminal as: its `title`. */
 	readonly label: string;
 	readonly command: string;
 	readonly cwd: string;
@@ -58,10 +52,6 @@ type JobState =
 	| { readonly kind: "ended_by_plugin"; readonly settle: (end: JobEnd) => void }
 	| { readonly kind: "settled" };
 
-/**
- * A terminal as an omp job. The job id is the terminal's only identity; the job ends when the
- * terminal returns, and its result is never delivered: terminals report through the plugin's notices.
- */
 export class TerminalJob {
 	private state: JobState;
 	private reportTimer: ReturnType<typeof setTimeout> | undefined;
@@ -79,12 +69,12 @@ export class TerminalJob {
 	}
 
 	/** Registers the job; throws omp's own error when it refuses (for example the running-job limit). */
-	static open(host: JobHost, spec: TerminalJobSpec): TerminalJob {
+	static open(manager: TerminalJobs, spec: TerminalJobSpec): TerminalJob {
 		const ended = Promise.withResolvers<JobEnd>();
 		let job: TerminalJob | undefined;
 		let report: ReportProgress | undefined;
-		const id = host.manager.register(
-			"bash",
+		const id = manager.register(
+			"extension",
 			spec.label,
 			async ({ signal, reportProgress }) => {
 				report = (text) => reportProgress(text);
@@ -107,12 +97,13 @@ export class TerminalJob {
 				return text;
 			},
 			{
-				ownerId: host.ownerId,
+				ownerId: MAIN_AGENT_ID,
+				holdsRun: false,
 				process: { command: spec.command, cwd: spec.cwd, pids: spec.pids },
 				foreground: true,
 			},
 		);
-		job = new TerminalJob(id, host.manager, ended.resolve, report, spec.screen, spec.status);
+		job = new TerminalJob(id, manager, ended.resolve, report, spec.screen, spec.status);
 		return job;
 	}
 
@@ -163,7 +154,7 @@ export class TerminalJob {
 	 * The terminal returned: one that was ended on request shows cancelled and returned normally, as the
 	 * plugin's own lifecycle counts it; otherwise exit 0 completes the job and anything else fails it.
 	 */
-	returned(exit: ShellExit, failureMessage: string | null): void {
+	returned(exit: TerminalExit, failureMessage: string | null): void {
 		if (this.state.kind === "settled") return;
 		const endedByPlugin = this.state.kind === "ended_by_plugin";
 		const settle = this.state.settle;

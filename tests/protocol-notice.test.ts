@@ -4,7 +4,6 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import { LANGUAGE_ENV } from "../src/omomp-shared/i18n.ts";
 import {
 	buildNoticeMessage,
-	isLifecycleNotice,
 	isTerminalProblem,
 	type NoticeBody,
 	NoticeDispatcher,
@@ -16,7 +15,12 @@ import {
 	type TerminalNotificationBody,
 } from "../src/terminal-notice.ts";
 
-const identity = { jobId: "bg_7", title: "claude session", terminalUrl: "term://bg_7", logPath: "/tmp/bg_7.log" };
+const identity = {
+	terminalId: "0f3c9a5d7b21",
+	title: "claude session",
+	terminalUrl: "term://0f3c9a5d7b21",
+	logPath: "/tmp/0f3c9a5d7b21.log",
+};
 
 function programStatus(state: ProgramStatusBody["state"], overrides: Partial<ProgramStatusBody> = {}): ProgramStatusBody {
 	return {
@@ -82,14 +86,14 @@ describe("protocol notice rendering", () => {
 describe("protocol notice message", () => {
 	it("tells the agent what the program reported and how to answer", () => {
 		const message = withLanguage("en", () => buildNoticeMessage([notice(programStatus("blocked"))]));
-		assert.match(message.content, /job_id=bg_7 title="claude session"/);
+		assert.match(message.content, /job_id=0f3c9a5d7b21 title="claude session"/);
 		assert.match(message.content, /claude reports blocked \(permission\)/);
 		assert.match(message.content, /status_id: s1/);
 		assert.match(message.content, /title: Run/);
 		assert.match(message.content, /message: Allow\?/);
 		assert.match(message.content, /Answer with write_stdin or read the terminal/);
-		assert.match(message.content, /read term:\/\/bg_7/);
-		assert.match(message.content, /log_path: \/tmp\/bg_7\.log/);
+		assert.match(message.content, /read term:\/\/0f3c9a5d7b21/);
+		assert.match(message.content, /log_path: \/tmp\/0f3c9a5d7b21\.log/);
 		const [detail] = message.details.notices;
 		assert.equal(detail!.kind, "program_status");
 		assert.deepEqual(detail!.body, programStatus("blocked"));
@@ -108,11 +112,6 @@ describe("protocol notice message", () => {
 });
 
 describe("protocol notice classification", () => {
-	it("is never a lifecycle notice", () => {
-		assert.equal(isLifecycleNotice("program_status"), false);
-		assert.equal(isLifecycleNotice("terminal_notification"), false);
-	});
-
 	it("is a terminal problem only for a program error or an abnormal return", () => {
 		assert.equal(isTerminalProblem(programStatus("error")), true);
 		assert.equal(isTerminalProblem(programStatus("blocked")), false);
@@ -137,7 +136,7 @@ describe("protocol notice merging", () => {
 		return { sent, timers, dispatcher };
 	}
 
-	it("delivers only the latest state of one (job, status id) inside the debounce window", async () => {
+	it("delivers only the latest state of one (terminal, status id) inside the debounce window", async () => {
 		const { sent, timers, dispatcher } = runningDispatcher();
 		const first = dispatcher.submit(notice(programStatus("blocked")));
 		const second = dispatcher.submit(notice(programStatus("error", { title: "Crashed" })));
@@ -152,7 +151,7 @@ describe("protocol notice merging", () => {
 		assert.equal(body.title, "Crashed");
 	});
 
-	it("drops a program status identical to the last one submitted for the same (job, status id)", async () => {
+	it("drops a program status identical to the last one submitted for the same (terminal, status id)", async () => {
 		const { sent, timers, dispatcher } = runningDispatcher();
 		const first = dispatcher.submit(notice(programStatus("blocked")));
 		timers[0]!();
@@ -161,28 +160,28 @@ describe("protocol notice merging", () => {
 		assert.equal(await repeat, "dropped");
 		const done = dispatcher.submit(notice(programStatus("done")));
 		const doneAgain = dispatcher.submit(notice(programStatus("done")));
-		const otherJob = dispatcher.submit(notice(programStatus("done"), { ...identity, jobId: "bg_8" }));
+		const otherTerminal = dispatcher.submit(notice(programStatus("done"), { ...identity, terminalId: "5e8d2b1c4a90" }));
 		timers[1]!();
-		assert.deepEqual([await done, await doneAgain, await otherJob], ["delivered", "dropped", "delivered"] satisfies NoticeOutcome[]);
+		assert.deepEqual([await done, await doneAgain, await otherTerminal], ["delivered", "dropped", "delivered"] satisfies NoticeOutcome[]);
 		assert.deepEqual(
 			sent.map((message) => message.details.notices.map((n) => [n.job_id, n.body.kind === "program_status" ? n.body.state : undefined])),
 			[
-				[["bg_7", "blocked"]],
+				[["0f3c9a5d7b21", "blocked"]],
 				[
-					["bg_7", "done"],
-					["bg_8", "done"],
+					["0f3c9a5d7b21", "done"],
+					["5e8d2b1c4a90", "done"],
 				],
 			],
 		);
 	});
 
-	it("delivers a changed payload and, after the job is forgotten, the identical one again", async () => {
+	it("delivers a changed payload and, after the terminal is forgotten, the identical one again", async () => {
 		const { sent, timers, dispatcher } = runningDispatcher();
 		await Promise.all([dispatcher.submit(notice(programStatus("blocked"))), timers[0]!()]);
 		const changed = dispatcher.submit(notice(programStatus("blocked", { message: "Allow once more?" })));
 		timers[1]!();
 		assert.equal(await changed, "delivered");
-		dispatcher.forgetJob("bg_7");
+		dispatcher.forgetTerminal("0f3c9a5d7b21");
 		const again = dispatcher.submit(notice(programStatus("blocked", { message: "Allow once more?" })));
 		timers[2]!();
 		assert.equal(await again, "delivered");

@@ -42,7 +42,7 @@ describe("PTY output updates", () => {
 			updates.every((u) => typeof u.details?.job_id === "string"),
 			"partial updates should carry job_id",
 		);
-		if (result.details.job_id !== undefined) await h.call("kill_session", { job_id: result.details.job_id });
+		if (result.details.running && result.details.job_id !== undefined) await h.call("kill_session", { job_id: result.details.job_id });
 	});
 
 	it("onUpdate sends no repeat while the screen, exit state and byte count stay unchanged", async () => {

@@ -5,12 +5,15 @@ import { CompletionCoordinator } from "../../src/completion.ts";
 import type { ScreenJudge, ScreenVerdict } from "../../src/screen-judge.ts";
 import { ExecSession } from "../../src/session.ts";
 import { NoticeDispatcher, type NoticeMessage } from "../../src/terminal-notice.ts";
+import { memoryRecords } from "../../tests/harness.ts";
 
 const encoder = new TextEncoder();
 
-async function terminalSession(id: string): Promise<ExecSession> {
-	const session = ExecSession.spawn(id, {
+async function terminalSession(): Promise<ExecSession> {
+	const session = ExecSession.spawn({
 		title: "Test terminal",
+		agentId: "Main",
+		records: memoryRecords,
 		shell: "node",
 		command: [
 			process.execPath,
@@ -26,9 +29,11 @@ async function terminalSession(id: string): Promise<ExecSession> {
 	return session;
 }
 
-async function readySession(id: string): Promise<ExecSession> {
-	const session = ExecSession.spawn(id, {
+async function readySession(): Promise<ExecSession> {
+	const session = ExecSession.spawn({
 		title: "Test terminal",
+		agentId: "Main",
+		records: memoryRecords,
 		shell: "node",
 		command: [
 			process.execPath,
@@ -51,7 +56,7 @@ async function close(session: ExecSession): Promise<void> {
 
 describe("monitor source and delivery", () => {
 	it("counts successful returns only and retries a failed batch without losing process output", async (t) => {
-		const session = await terminalSession("bg_9101");
+		const session = await terminalSession();
 		const failed = Promise.withResolvers<void>();
 		const delivered = Promise.withResolvers<NoticeMessage>();
 		let attempts = 0;
@@ -99,7 +104,7 @@ describe("monitor source and delivery", () => {
 	});
 
 	it("merges final partial terminal output with End and consumes exactly the matching ordinary wake", async (t) => {
-		const session = await terminalSession("bg_9102");
+		const session = await terminalSession();
 		const delivered = Promise.withResolvers<NoticeMessage>();
 		const messages: NoticeMessage[] = [];
 		const coordinator = new CompletionCoordinator({
@@ -122,6 +127,8 @@ describe("monitor source and delivery", () => {
 		await delay(0);
 		coordinator.flushPending();
 		await delay(300);
+		assert.equal(session.hasExited, true, "terminal closed before the End notice");
+		assert.equal(messages.length, 1, "End notice delivered exactly once");
 		const notices = messages.flatMap((item) => item.details.notices);
 		assert.deepEqual(
 			notices.map((notice) => notice.kind),
@@ -139,7 +146,7 @@ describe("monitor source and delivery", () => {
 	});
 
 	it("reminds once per silent period with the current screen, and a delivered match starts a new period", async (t) => {
-		const session = await readySession("bg_9103");
+		const session = await readySession();
 		const messages: NoticeMessage[] = [];
 		const coordinator = new CompletionCoordinator({
 			notices: new NoticeDispatcher({
@@ -193,7 +200,7 @@ describe("monitor source and delivery", () => {
 	});
 
 	it("rejects an invalid remind_after_ms without replacing the existing monitor", async (t) => {
-		const session = await readySession("bg_9104");
+		const session = await readySession();
 		const coordinator = new CompletionCoordinator({ notices: new NoticeDispatcher({ send: () => {} }) });
 		t.after(async () => {
 			coordinator.shutdown();
@@ -233,7 +240,7 @@ describe("judge monitor", () => {
 	const kinds = (messages: readonly NoticeMessage[]) => messages.flatMap((m) => m.details.notices).map((n) => n.kind);
 
 	it("validates judge parameters and needs a judge model", async (t) => {
-		const session = await readySession("bg_9201");
+		const session = await readySession();
 		const { judge } = stubJudge(() => ({ kind: "not_met" }));
 		const coordinator = new CompletionCoordinator({ notices: new NoticeDispatcher({ send: () => {} }), judge: () => judge });
 		const unavailable = new CompletionCoordinator({
@@ -261,7 +268,7 @@ describe("judge monitor", () => {
 	});
 
 	it("judges only new screens, stays silent while not met and returns each met screen", async (t) => {
-		const session = await readySession("bg_9202");
+		const session = await readySession();
 		const messages: NoticeMessage[] = [];
 		const { judge, judged } = stubJudge(({ screen }) => ({ kind: screen.includes("listening") ? "met" : "not_met" }));
 		const coordinator = new CompletionCoordinator({
@@ -310,7 +317,7 @@ describe("judge monitor", () => {
 	});
 
 	it("ends the monitor with a failure notice when a judgment fails", async (t) => {
-		const session = await readySession("bg_9203");
+		const session = await readySession();
 		const messages: NoticeMessage[] = [];
 		const { judge, judged } = stubJudge(() => ({ kind: "failed", detail: "quota exhausted" }));
 		const coordinator = new CompletionCoordinator({
@@ -340,7 +347,7 @@ describe("judge monitor", () => {
 	});
 
 	it("aborts an in-flight judgment at End and delivers only End", async (t) => {
-		const session = await terminalSession("bg_9204");
+		const session = await terminalSession();
 		const messages: NoticeMessage[] = [];
 		const answer = Promise.withResolvers<ScreenVerdict>();
 		const { judge, judged } = stubJudge(() => answer.promise);
@@ -368,6 +375,8 @@ describe("judge monitor", () => {
 		assert.equal(inFlight.signal.aborted, true);
 		answer.resolve({ kind: "met" });
 		await delay(200);
+		assert.equal(session.hasExited, true, "terminal closed before the End notice");
+		assert.equal(messages.length, 1, "End notice delivered exactly once");
 		assert.deepEqual(kinds(messages), ["monitor_end"]);
 	});
 });

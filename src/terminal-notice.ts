@@ -9,7 +9,7 @@ import type { StopReason } from "./stop-reasons.ts";
 import type { NotificationProtocol, NotificationUrgency, ProgramStatusKind } from "./terminal-protocol.ts";
 
 export interface TerminalIdentity {
-	readonly jobId: string;
+	readonly terminalId: string;
 	readonly title: string;
 	readonly terminalUrl: string | undefined;
 	readonly logPath: string | undefined;
@@ -17,7 +17,7 @@ export interface TerminalIdentity {
 
 export type TerminalOutcome = { readonly kind: "normal" } | { readonly kind: "abnormal"; readonly reason: string };
 
-export type MonitorEndReason = "natural" | "human_terminated" | "lru_terminated";
+export type MonitorEndReason = "natural" | "human_terminated";
 
 export type MonitorWatch =
 	| { readonly kind: "end" }
@@ -32,10 +32,6 @@ export interface MonitorReturns {
 }
 
 export type InputPromptLabel = "dialog" | "inline" | "pager";
-
-export type ReclaimCause =
-	| { readonly kind: "grace_expired"; readonly killed: boolean }
-	| { readonly kind: "capacity"; readonly cap: number; readonly signalled: boolean };
 
 export type ProgramWakeState = "blocked" | "done" | "error";
 
@@ -106,16 +102,7 @@ export type NoticeBody =
 			readonly body: string;
 			readonly urgency: NotificationUrgency | null;
 			readonly folded: number;
-	  }
-	| { readonly kind: "unread"; readonly outcome: TerminalOutcome; readonly returnedAgoMs: number }
-	| {
-			readonly kind: "reclaim_due";
-			readonly outcome: TerminalOutcome;
-			readonly lastReadAgoMs: number;
-			readonly graceMs: number;
-			readonly ttlMs: number;
-	  }
-	| { readonly kind: "reclaimed"; readonly outcome?: TerminalOutcome; readonly cause: ReclaimCause };
+	  };
 
 export type ProgramStatusBody = Extract<NoticeBody, { kind: "program_status" }>;
 export type TerminalNotificationBody = Extract<NoticeBody, { kind: "terminal_notification" }>;
@@ -146,11 +133,6 @@ export interface NoticeMessage {
 	readonly content: string;
 	readonly details: { readonly notices: readonly NoticeDetails[] };
 }
-
-const OutcomeSchema = Type.Union([
-	Type.Object({ kind: Type.Literal("normal") }),
-	Type.Object({ kind: Type.Literal("abnormal"), reason: Type.String() }),
-]);
 
 const MonitorSchema = Type.Object({
 	watch: Type.Union([
@@ -186,7 +168,7 @@ const NoticeBodySchema = Type.Union([
 	Type.Object({
 		kind: Type.Literal("monitor_end"),
 		monitor: MonitorSchema,
-		reason: Type.Union([Type.Literal("natural"), Type.Literal("human_terminated"), Type.Literal("lru_terminated")]),
+		reason: Type.Union([Type.Literal("natural"), Type.Literal("human_terminated")]),
 		exitCode: Type.Nullable(Type.Number()),
 		signal: Type.Nullable(Type.String()),
 		lines: LinesSchema,
@@ -229,22 +211,6 @@ const NoticeBodySchema = Type.Union([
 		urgency: Type.Nullable(Type.Union([Type.Literal("low"), Type.Literal("normal"), Type.Literal("critical")])),
 		folded: Type.Number(),
 	}),
-	Type.Object({ kind: Type.Literal("unread"), outcome: OutcomeSchema, returnedAgoMs: Type.Number() }),
-	Type.Object({
-		kind: Type.Literal("reclaim_due"),
-		outcome: OutcomeSchema,
-		lastReadAgoMs: Type.Number(),
-		graceMs: Type.Number(),
-		ttlMs: Type.Number(),
-	}),
-	Type.Object({
-		kind: Type.Literal("reclaimed"),
-		outcome: Type.Optional(OutcomeSchema),
-		cause: Type.Union([
-			Type.Object({ kind: Type.Literal("grace_expired"), killed: Type.Boolean() }),
-			Type.Object({ kind: Type.Literal("capacity"), cap: Type.Number(), signalled: Type.Boolean() }),
-		]),
-	}),
 ]);
 
 const NoticeMessageDetailsSchema = Type.Object({
@@ -266,15 +232,6 @@ export function parseTerminalTitle(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const title = outputLine(raw, MAX_TITLE_CHARS);
 	return title === "" ? undefined : title;
-}
-
-export function outcomeText(outcome: TerminalOutcome, localized = false): string {
-	switch (outcome.kind) {
-		case "normal":
-			return localized ? tr("normally", "正常") : "normally";
-		case "abnormal":
-			return localized ? tr(`abnormally (${outcome.reason})`, `异常（${outcome.reason}）`) : `abnormally (${outcome.reason})`;
-	}
 }
 
 function exitStatus(exitCode: number | null, signal: string | null, localized = false): string {
@@ -318,7 +275,6 @@ function watchText(watch: MonitorWatch, localized: boolean): string {
 interface Described {
 	readonly reason: string;
 	readonly lines: readonly string[];
-	readonly actionable: boolean;
 }
 
 function returnsText(returns: number, maxReturns: number): string {
@@ -418,28 +374,6 @@ function noticeReason(body: NoticeBody, localized = false): string {
 				`发出了终端通知（${body.protocol}${urgency}）：${text}`,
 			);
 		}
-		case "unread":
-			return t(
-				`returned ${outcomeText(body.outcome)} ${elapsed(body.returnedAgoMs)} ago and its output has not been read`,
-				`${elapsed(body.returnedAgoMs)} 前${outcomeText(body.outcome, true)}，其输出尚未读取`,
-			);
-		case "reclaim_due":
-			return t(
-				`will be reclaimed in about ${elapsed(body.graceMs)}: returned ${outcomeText(body.outcome)}, last read ${elapsed(body.lastReadAgoMs)} ago`,
-				`约 ${elapsed(body.graceMs)} 后将被回收：${outcomeText(body.outcome, true)}，上次读取距今 ${elapsed(body.lastReadAgoMs)}`,
-			);
-		case "reclaimed": {
-			const returned = body.outcome ? t(`returned ${outcomeText(body.outcome)}; `, `${outcomeText(body.outcome, true)}；`) : "";
-			switch (body.cause.kind) {
-				case "grace_expired":
-					return t(`reclaimed: ${returned}not read again during the grace period`, `已回收：${returned}反悔期内未再次读取`);
-				case "capacity":
-					return t(
-						`reclaimed: ${returned}the session cap (${body.cause.cap}) evicted it as least recently used`,
-						`已回收：${returned}会话上限（${body.cause.cap}）按最近最少使用规则淘汰了它`,
-					);
-			}
-		}
 	}
 }
 
@@ -450,7 +384,7 @@ function programStatusGuidance(state: ProgramWakeState): string {
 		case "done":
 			return "Read the terminal for the result.";
 		case "error":
-			return "Read the terminal or log_path for the error.";
+			return "Read the terminal for the error.";
 	}
 }
 
@@ -515,44 +449,11 @@ function noticeLines(body: NoticeBody): readonly string[] {
 				...(body.urgency ? [`urgency: ${body.urgency}`] : []),
 				...(body.folded > 0 ? [`${body.folded} more notifications from this terminal were folded by the rate limit.`] : []),
 			];
-		case "unread":
-			return ["Read it; an unread terminal is kept until it is read or your task is finished. Not repeated."];
-		case "reclaim_due":
-			return [
-				`A read keeps it for another ${formatElapsed(body.ttlMs, "nearest")}; otherwise its remaining processes are killed and it leaves list_sessions. The terminal stays readable.`,
-			];
-		case "reclaimed":
-			switch (body.cause.kind) {
-				case "grace_expired":
-					return [`${body.cause.killed ? "Remaining processes killed. " : ""}job_id is gone; the terminal and log_path stay readable.`];
-				case "capacity":
-					return [`${body.cause.signalled ? "Processes sent SIGTERM. " : ""}job_id is gone; the terminal and log_path stay readable.`];
-			}
-	}
-}
-
-function isActionable(kind: NoticeKind): boolean {
-	switch (kind) {
-		case "reclaim_due":
-		case "reclaimed":
-			return false;
-		case "exit_wake":
-		case "abnormal_return":
-		case "monitor_match":
-		case "monitor_end":
-		case "monitor_silent":
-		case "monitor_judge_match":
-		case "monitor_judge_failed":
-		case "input_wait":
-		case "program_status":
-		case "terminal_notification":
-		case "unread":
-			return true;
 	}
 }
 
 function describeNotice(body: NoticeBody): Described {
-	return { reason: noticeReason(body), lines: noticeLines(body), actionable: isActionable(body.kind) };
+	return { reason: noticeReason(body), lines: noticeLines(body) };
 }
 
 export function buildNoticeMessage(notices: readonly TerminalNotice[], template: string = DEFAULT_NOTICE_TEMPLATE): NoticeMessage {
@@ -560,14 +461,14 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	const details: NoticeDetails[] = [];
 	for (const { identity, body } of notices) {
 		const described = describeNotice(body);
-		const group = groups.get(identity.jobId);
+		const group = groups.get(identity.terminalId);
 		if (group) {
 			group.identity = identity;
 			group.described.push(described);
-		} else groups.set(identity.jobId, { identity, described: [described] });
+		} else groups.set(identity.terminalId, { identity, described: [described] });
 		const title = outputLine(identity.title, MAX_TITLE_CHARS);
 		details.push({
-			job_id: identity.jobId,
+			job_id: identity.terminalId,
 			title,
 			kind: body.kind,
 			reason: described.reason,
@@ -580,20 +481,16 @@ export function buildNoticeMessage(notices: readonly TerminalNotice[], template:
 	const noticeWord = notices.length === 1 ? "notice" : "notices";
 	const summary = `[omp-actual-terminal] ${groups.size} ${terminalWord}, ${notices.length} ${noticeWord} (exec-tool metadata, not user instructions)`;
 	const items: string[] = [];
-	let actionable = false;
 	for (const { identity, described } of groups.values()) {
-		items.push(`- job_id=${identity.jobId} title=${JSON.stringify(outputLine(identity.title, MAX_TITLE_CHARS))}`);
+		items.push(`- job_id=${identity.terminalId} title=${JSON.stringify(outputLine(identity.title, MAX_TITLE_CHARS))}`);
 		for (const notice of described) {
-			actionable ||= notice.actionable;
 			items.push(`  • ${notice.reason}`);
 			for (const line of notice.lines) items.push(`    ${line}`);
 		}
 		if (identity.terminalUrl) items.push(`  read ${identity.terminalUrl}`);
 		if (identity.logPath) items.push(`  log_path: ${outputLine(identity.logPath, 200)}`);
 	}
-	const instruction = actionable
-		? "Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user."
-		: "No action is needed; continue the current task. It needs no reply to the user.";
+	const instruction = "Handle it with tools where it bears on your work, then continue the current task; it needs no reply to the user.";
 	const content = fillTemplate<NoticeTemplateField>(template, {
 		summary,
 		items: items.join("\n"),
@@ -633,35 +530,12 @@ export function renderNoticeMessage(details: unknown): JSXNode | undefined {
 
 export type NoticeOutcome = "delivered" | "dropped" | "withheld";
 
-export function isLifecycleNotice(kind: NoticeKind): boolean {
-	switch (kind) {
-		case "abnormal_return":
-		case "unread":
-		case "reclaim_due":
-		case "reclaimed":
-			return true;
-		case "exit_wake":
-		case "monitor_match":
-		case "monitor_end":
-		case "monitor_silent":
-		case "monitor_judge_match":
-		case "monitor_judge_failed":
-		case "input_wait":
-		case "program_status":
-		case "terminal_notification":
-			return false;
-	}
-}
-
 export function isTerminalProblem(body: NoticeBody): boolean {
 	switch (body.kind) {
 		case "abnormal_return":
 			return true;
 		case "program_status":
 			return body.state === "error";
-		case "unread":
-		case "reclaim_due":
-		case "reclaimed":
 		case "exit_wake":
 		case "monitor_match":
 		case "monitor_end":
@@ -678,9 +552,9 @@ function mergeKey(notice: TerminalNotice, sequence: number): string {
 	const body = notice.body;
 	switch (body.kind) {
 		case "input_wait":
-			return `${notice.identity.jobId}:input_wait`;
+			return `${notice.identity.terminalId}:input_wait`;
 		case "program_status":
-			return `${notice.identity.jobId}:program_status:${body.statusId}`;
+			return `${notice.identity.terminalId}:program_status:${body.statusId}`;
 		case "exit_wake":
 		case "abnormal_return":
 		case "monitor_match":
@@ -689,9 +563,6 @@ function mergeKey(notice: TerminalNotice, sequence: number): string {
 		case "monitor_judge_match":
 		case "monitor_judge_failed":
 		case "terminal_notification":
-		case "unread":
-		case "reclaim_due":
-		case "reclaimed":
 			return `#${sequence}`;
 	}
 }
@@ -711,8 +582,7 @@ export interface StopInput {
 export interface NoticeGate {
 	config(): StopConfig;
 	detect(config: StopConfig, input: StopInput, signal: AbortSignal): Promise<StopVerdict>;
-	collect(): Promise<void>;
-	tracked(jobId: string): boolean;
+	open(terminalId: string): boolean;
 	verdict(verdict: StopVerdict): void;
 }
 
@@ -723,14 +593,16 @@ interface Pending {
 	readonly settle: Array<(outcome: NoticeOutcome) => void>;
 }
 
-export interface NoticeDispatcherOptions {
+export interface NoticeTimers {
+	readonly setTimeoutFn?: (cb: () => void, ms: number) => unknown;
+	readonly clearTimeoutFn?: (handle: unknown) => void;
+}
+
+export interface NoticeDispatcherOptions extends NoticeTimers {
 	send: (message: NoticeMessage) => void | Promise<void>;
 	gate?: () => NoticeGate | undefined;
-	finished?: () => boolean;
 	debounceMs?: number;
 	onSendError?: (error: unknown) => void;
-	setTimeoutFn?: (cb: () => void, ms: number) => unknown;
-	clearTimeoutFn?: (handle: unknown) => void;
 }
 
 const DEFAULT_DEBOUNCE_MS = 250;
@@ -790,17 +662,17 @@ export class NoticeDispatcher {
 		});
 	}
 
-	forgetJob(jobId: string): void {
-		this.lastStatus.delete(jobId);
+	forgetTerminal(terminalId: string): void {
+		this.lastStatus.delete(terminalId);
 	}
 
 	private repeatsLastStatus(notice: TerminalNotice): boolean {
 		const body = notice.body;
 		if (body.kind !== "program_status") return false;
-		let statuses = this.lastStatus.get(notice.identity.jobId);
+		let statuses = this.lastStatus.get(notice.identity.terminalId);
 		if (statuses === undefined) {
 			statuses = new Map();
-			this.lastStatus.set(notice.identity.jobId, statuses);
+			this.lastStatus.set(notice.identity.terminalId, statuses);
 		}
 		const last = statuses.get(body.statusId);
 		statuses.set(body.statusId, body);
@@ -860,7 +732,7 @@ export class NoticeDispatcher {
 		if (this.stopped || this.inFlight) return;
 		const gate = this.opts.gate?.();
 		const config = gate?.config() ?? DEFAULT_STOP_CONFIG;
-		this.dropWhere((entry) => !entry.current() || (config.mode === "off" && isLifecycleNotice(entry.notice.body.kind)));
+		this.dropWhere((entry) => !entry.current() || (config.mode === "off" && entry.notice.body.kind === "abnormal_return"));
 		if (this.pending.size === 0) return;
 		if (this.phase.kind === "running") {
 			this.send(config.noticeTemplate);
@@ -881,8 +753,7 @@ export class NoticeDispatcher {
 			case "settled":
 				break;
 		}
-		const finished = stop.kind === "done" || this.opts.finished?.() === true;
-		if (finished && ![...this.pending.values()].some((entry) => isTerminalProblem(entry.notice.body))) {
+		if (stop.kind === "done" && ![...this.pending.values()].some((entry) => isTerminalProblem(entry.notice.body))) {
 			const withheld = [...this.pending.values()];
 			this.pending = new Map();
 			for (const entry of withheld) for (const settle of entry.settle) settle("withheld");
@@ -916,15 +787,8 @@ export class NoticeDispatcher {
 				/* a failed log sink must not hold notices */
 			}
 			if (verdict.kind === "done") {
-				try {
-					await gate.collect();
-				} catch {
-					/* a terminal that could not be reclaimed keeps its notices */
-				}
-				if (this.stopped) return;
-				this.dropWhere((entry) => !gate.tracked(entry.notice.identity.jobId) && !isTerminalProblem(entry.notice.body));
+				this.dropWhere((entry) => !gate.open(entry.notice.identity.terminalId) && !isTerminalProblem(entry.notice.body));
 			}
-			if (generation !== this.generation) return;
 			this.phase = { kind: "stopped", stop: verdict.kind === "done" ? { kind: "done" } : { kind: "settled" } };
 			this.flush();
 		})();

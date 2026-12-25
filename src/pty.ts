@@ -2,10 +2,17 @@ import { spawn as cpSpawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { resolve as resolvePath, win32 } from "node:path";
 
+import { sessionGroups } from "./session-processes.ts";
 import { findOnPath, IS_WINDOWS, isFile, resolveBinary } from "./shell.ts";
 
 export const DEFAULT_PTY_COLS = 120;
 export const DEFAULT_PTY_ROWS = 80;
+
+export const LEFTOVER_TERM_GRACE_MS = 500;
+const LEFTOVER_KILL_GRACE_MS = 500;
+const EXIT_POLL_MS = 20;
+const DRAINED_AFTER_QUIET_POLLS = 10;
+const DRAIN_LIMIT_MS = 2000;
 
 export interface SpawnOptions {
 	command: readonly string[];
@@ -21,22 +28,17 @@ export interface ChildPanel {
 	readonly size: { readonly cols: number; readonly rows: number };
 	onResize(handler: (size: { readonly cols: number; readonly rows: number }) => void): void;
 	onClosed(handler: () => void): void;
-	release(): void;
 }
 
 export interface SpawnedChild {
 	readonly panel?: ChildPanel;
 	readonly pid: number | undefined;
-	readonly processExited: boolean;
-	readonly processExit: ProcessExit | undefined;
 	write(data: Uint8Array): boolean;
 	/** Changes the terminal's size the child sees; false once the terminal is gone. */
 	resize(cols: number, rows: number): boolean;
 	onData(handler: (chunk: Uint8Array) => void): () => void;
 	onExit(handler: ExitCallback): void;
-	onProcessExit(handler: (exit: ProcessExit) => void): () => void;
 	kill(signal?: NodeJS.Signals): void;
-	signalGroup(signal: NodeJS.Signals | 0): boolean;
 }
 
 type BunPtyProcess = Pick<Bun.Subprocess, "pid" | "terminal">;
@@ -96,13 +98,29 @@ function killWindowsTree(pid: number): void {
 	}
 }
 
-function sendSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
-	try {
-		process.kill(pid, signal);
-		return true;
-	} catch {
-		return false;
+function signalSession(leader: number, signal: NodeJS.Signals): void {
+	for (const group of sessionGroups(leader)) {
+		try {
+			process.kill(-group, signal);
+		} catch {}
 	}
+}
+
+async function sessionGone(leader: number, withinMs: number, beforeWait: () => void): Promise<boolean> {
+	const deadline = performance.now() + withinMs;
+	while (sessionGroups(leader).size > 0) {
+		if (performance.now() >= deadline) return false;
+		beforeWait();
+		await Bun.sleep(EXIT_POLL_MS);
+	}
+	return true;
+}
+
+async function endLeftovers(leader: number): Promise<void> {
+	signalSession(leader, "SIGTERM");
+	signalSession(leader, "SIGCONT");
+	if (await sessionGone(leader, LEFTOVER_TERM_GRACE_MS, () => {})) return;
+	await sessionGone(leader, LEFTOVER_KILL_GRACE_MS, () => signalSession(leader, "SIGKILL"));
 }
 
 function notifyEach<A extends unknown[]>(handlers: Iterable<(...args: A) => void>, ...args: A): void {
@@ -113,33 +131,25 @@ function notifyEach<A extends unknown[]>(handlers: Iterable<(...args: A) => void
 	}
 }
 
-export function killChild(pid: number, processExited: boolean, signal: NodeJS.Signals): void {
-	if (IS_WINDOWS) {
-		if (!processExited) killWindowsTree(pid);
-		return;
-	}
-	if (!sendSignal(-pid, signal) && !processExited) sendSignal(pid, signal);
+export interface ProcessExit {
+	readonly exitCode: number | null;
+	readonly signal: NodeJS.Signals | null;
+	readonly failureMessage?: string;
 }
 
-export function signalChildGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
-	return !IS_WINDOWS && sendSignal(-pid, signal);
+export function signalTerminal(leader: number, leaderExited: boolean, signal: NodeJS.Signals): void {
+	if (!IS_WINDOWS) signalSession(leader, signal);
+	else if (!leaderExited) killWindowsTree(leader);
 }
 
 export class ChildEvents {
 	private readonly dataHandlers = new Set<(chunk: Uint8Array) => void>();
 	private readonly exitHandlers = new Set<ExitCallback>();
-	private readonly processExitHandlers = new Set<(exit: ProcessExit) => void>();
 	private pendingData: Uint8Array[] | undefined = [];
-	private terminalClosed = false;
 	private exit: ProcessExit | undefined;
-	private ended = false;
 
-	get finalized(): boolean {
-		return this.ended;
-	}
-
-	get processExit(): ProcessExit | undefined {
-		return this.exit;
+	get ended(): boolean {
+		return this.exit !== undefined;
 	}
 
 	data(chunk: Uint8Array): void {
@@ -148,22 +158,10 @@ export class ChildEvents {
 		else notifyEach(this.dataHandlers, chunk);
 	}
 
-	exited(exit: ProcessExit): void {
+	end(exit: ProcessExit): void {
+		if (this.ended) return;
 		this.exit = exit;
-		notifyEach(this.processExitHandlers, exit);
-		this.processExitHandlers.clear();
-		this.finalize();
-	}
-
-	closeTerminal(): void {
-		this.terminalClosed = true;
-		this.finalize();
-	}
-
-	private finalize(): void {
-		if (this.ended || !this.terminalClosed || !this.exit) return;
-		this.ended = true;
-		notifyEach(this.exitHandlers, this.exit.exitCode, this.exit.signal, this.exit.failureMessage);
+		notifyEach(this.exitHandlers, exit.exitCode, exit.signal, exit.failureMessage);
 		this.exitHandlers.clear();
 		this.dataHandlers.clear();
 	}
@@ -178,23 +176,9 @@ export class ChildEvents {
 	}
 
 	onExit(handler: ExitCallback): void {
-		if (this.ended && this.exit) notifyEach([handler], this.exit.exitCode, this.exit.signal, this.exit.failureMessage);
-		else this.exitHandlers.add(handler);
-	}
-
-	onProcessExit(handler: (exit: ProcessExit) => void): () => void {
-		const exit = this.exit;
-		if (exit) {
-			let active = true;
-			queueMicrotask(() => {
-				if (active) handler(exit);
-			});
-			return () => {
-				active = false;
-			};
-		}
-		this.processExitHandlers.add(handler);
-		return () => this.processExitHandlers.delete(handler);
+		const { exit } = this;
+		if (exit === undefined) this.exitHandlers.add(handler);
+		else notifyEach([handler], exit.exitCode, exit.signal, exit.failureMessage);
 	}
 }
 
@@ -222,12 +206,6 @@ export function endsWithStartupTitle(chunk: Uint8Array, program: string): boolea
 	return name(program) === "powershell" && title.endsWith("Windows PowerShell");
 }
 
-export type ProcessExit = {
-	exitCode: number | null;
-	signal: NodeJS.Signals | null;
-	failureMessage?: string;
-};
-
 function bunSignalName(signalCode: number | string | null): NodeJS.Signals | null {
 	if (typeof signalCode === "number") return signalCode === 0 ? null : signalNameFromNumber(signalCode);
 	if (typeof signalCode === "string" && Object.hasOwn(osConstants.signals, signalCode)) {
@@ -242,7 +220,39 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 	if (IS_WINDOWS) file = resolveBinary(file);
 
 	const events = new ChildEvents();
+	let leftoversEnded = false;
+	let terminalClosed = false;
+	let chunksSeen = 0;
+	let processExit: ProcessExit | undefined;
 	let terminal: Bun.Terminal | undefined;
+
+	const finalize = () => {
+		if (terminalClosed && leftoversEnded && processExit) events.end(processExit);
+	};
+
+	const drained = async (): Promise<void> => {
+		const deadline = performance.now() + DRAIN_LIMIT_MS;
+		let seen = chunksSeen;
+		let quietPolls = 0;
+		while (!terminalClosed && quietPolls < DRAINED_AFTER_QUIET_POLLS && performance.now() < deadline) {
+			await Bun.sleep(EXIT_POLL_MS);
+			quietPolls = chunksSeen === seen ? quietPolls + 1 : 0;
+			seen = chunksSeen;
+		}
+	};
+
+	const closeAfterExit = async (leader: number): Promise<void> => {
+		if (sessionGroups(leader).size > 0) await endLeftovers(leader);
+		leftoversEnded = true;
+		terminalClosed ||= terminal?.closed === true;
+		finalize();
+		if (events.ended) return;
+		await drained();
+		if (terminalClosed) return;
+		terminal?.close();
+		terminalClosed = true;
+		finalize();
+	};
 
 	const child = runtime.spawn([file, ...args], {
 		cwd: opts.cwd,
@@ -253,22 +263,24 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 			rows: opts.rows ?? DEFAULT_PTY_ROWS,
 			data(activeTerminal, chunk) {
 				terminal = activeTerminal;
+				chunksSeen++;
 				events.data(chunk);
 			},
 			exit(activeTerminal) {
 				terminal = activeTerminal;
-				events.closeTerminal();
+				terminalClosed = true;
+				finalize();
 			},
 		},
 		onExit(subprocess, exitCode, signalCode, error) {
 			terminal = subprocess.terminal ?? terminal;
 			const signal = bunSignalName(signalCode);
-			events.exited({
+			processExit = {
 				exitCode: signal ? null : exitCode,
 				signal,
 				...(error ? { failureMessage: `process error: ${error.message}` } : {}),
-			});
-			if (terminal?.closed) events.closeTerminal();
+			};
+			void closeAfterExit(subprocess.pid);
 		},
 	});
 	terminal = child.terminal;
@@ -276,15 +288,9 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 
 	return {
 		pid: child.pid,
-		get processExited() {
-			return events.processExit !== undefined;
-		},
-		get processExit() {
-			return events.processExit;
-		},
 		write(data) {
 			const activeTerminal = terminal;
-			if (events.processExit || !activeTerminal || activeTerminal.closed) return false;
+			if (processExit || !activeTerminal || activeTerminal.closed) return false;
 			try {
 				activeTerminal.write(data);
 				return true;
@@ -294,7 +300,7 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 		},
 		resize(cols, rows) {
 			const activeTerminal = terminal;
-			if (events.processExit || !activeTerminal || activeTerminal.closed) return false;
+			if (processExit || !activeTerminal || activeTerminal.closed) return false;
 			try {
 				activeTerminal.resize(cols, rows);
 				return true;
@@ -304,10 +310,8 @@ export function spawnBunPty(runtime: BunPtyRuntime, opts: SpawnOptions): Spawned
 		},
 		onData: (handler) => events.onData(handler),
 		onExit: (handler) => events.onExit(handler),
-		onProcessExit: (handler) => events.onProcessExit(handler),
 		kill(signal = "SIGTERM") {
-			if (!events.finalized) killChild(child.pid, events.processExit !== undefined, signal);
+			if (!events.ended) signalTerminal(child.pid, processExit !== undefined, signal);
 		},
-		signalGroup: (signal) => signalChildGroup(child.pid, signal),
 	};
 }

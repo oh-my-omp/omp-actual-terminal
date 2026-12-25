@@ -3,13 +3,11 @@ import type { TerminalObservation, TerminalProjection } from "./terminal-screen.
 export interface ScreenOutput {
 	readonly kind: "screen";
 	readonly observation: TerminalObservation;
-	readonly terminalUrl?: string;
 }
 
 export interface FinalScreenOutput {
 	readonly kind: "final-screen";
 	readonly projection: TerminalProjection;
-	readonly terminalUrl: string;
 }
 
 export interface NoOutput {

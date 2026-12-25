@@ -25,7 +25,7 @@ describe("running-session status", () => {
 		await h.shutdown();
 	});
 
-	it("session_tree reports running sessions through the status line and a notice, never a widget", async () => {
+	it("session_tree reports open terminals through the status line and a notice, never a widget", async () => {
 		const sid = await startSleep(h, 10, 300);
 		await switchLeaf(h);
 		assert.equal(h.statuses.get(statusKey), oneRunning);
@@ -41,16 +41,16 @@ describe("running-session status", () => {
 		assert.deepEqual(h.widgets, []);
 	});
 
-	it("running-session footer clears automatically when a background process exits", async () => {
+	it("running-session footer clears automatically when a terminal exits", async () => {
 		const sid = await startSleep(h, 0.4);
 		assert.equal(h.statuses.get(statusKey), oneRunning);
 		assert.ok(await waitFor(() => h.statuses.get(statusKey) === undefined), `status did not clear: ${h.statuses.get(statusKey)}`);
 
 		const { details } = await h.call("list_sessions", {});
-		assert.equal(details.sessions.find((session) => session.job_id === sid)?.exit_code, 0);
+		assert.ok(!details.sessions.some((session) => session.job_id === sid));
 	});
 
-	it("running-session UI decrements when one of multiple sessions exits", async () => {
+	it("running-session UI decrements when one of multiple terminals exits", async () => {
 		const short = await startSleep(h, 1.2);
 		const long = await startSleep(h, 10);
 		await switchLeaf(h);
@@ -59,8 +59,9 @@ describe("running-session status", () => {
 		assert.deepEqual(h.widgets, []);
 
 		const { details } = await h.call("list_sessions", {});
-		assert.equal(details.sessions.find((session) => session.job_id === short)?.exit_code, 0);
-		assert.equal(details.sessions.find((session) => session.job_id === long)?.running, true);
+		assert.ok(!details.sessions.some((session) => session.job_id === short));
+		assert.ok(details.sessions.some((session) => session.job_id === long));
 		await h.call("kill_session", { job_id: long });
+		assert.deepEqual(h.widgets, []);
 	});
 });

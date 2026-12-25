@@ -3,9 +3,8 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-
-import { MAX_SESSION_LOG_BYTES, SESSION_LOG_TAIL_BYTES, SessionLog, type SessionLogOptions } from "../src/log-archive.ts";
 import { ExecSession } from "../src/session.ts";
+import { MAX_SESSION_LOG_BYTES, SESSION_LOG_TAIL_BYTES, SessionLog, type SessionLogOptions } from "../src/session-log.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 
 const NOTICE_LINE = /^\[log truncated: earlier (\d+) bytes omitted\]$/;
@@ -466,16 +465,16 @@ const SAMPLE_CHILD_SCRIPT = [
 	"process.stdout.write(text);",
 ].join("\n");
 
-let nextSessionId = 9000;
-
 async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Promise<Buffer> {
 	const previous = process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 	if (rawLog) process.env.OMP_ACTUAL_TERMINAL_RAW_LOG = "1";
 	else delete process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 	let session: ExecSession;
 	try {
-		session = ExecSession.spawn(`log_${nextSessionId++}`, {
+		session = ExecSession.spawn({
 			title: "Sample log child",
+			agentId: "Main",
+			records: () => ({ kind: "directory", dir }),
 			shell: "bash",
 			command: [process.execPath, "-e", script],
 			cwd: dir,
@@ -485,6 +484,8 @@ async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Pr
 		if (previous === undefined) delete process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 		else process.env.OMP_ACTUAL_TERMINAL_RAW_LOG = previous;
 	}
+	const { logPath } = session;
+	assert.ok(logPath !== undefined);
 	try {
 		assert.equal(session.failureMessage, null, "spawn must succeed");
 		const timeout = Promise.withResolvers<"timeout">();
@@ -492,10 +493,10 @@ async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Pr
 		const outcome = await Promise.race([session.outputClosed.closed().then(() => "closed" as const), timeout.promise]);
 		clearTimeout(timer);
 		assert.equal(outcome, "closed");
-		return await readFile(session.logPath);
+		return await readFile(logPath);
 	} finally {
 		session.kill("SIGKILL");
-		await rm(session.logPath, { force: true });
+		await session.release();
 	}
 }
 

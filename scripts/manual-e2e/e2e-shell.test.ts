@@ -164,7 +164,7 @@ describe("terminal shell choice", () => {
 		assert.ok(textOf(listed).includes("shell: /bin/sh"));
 
 		const killed = await h.call("kill_session", { job_id: sid });
-		assert.ok(killed.details.found);
+		assert.equal(killed.details.job_id, sid);
 		assert.equal(killed.details.killed, true, JSON.stringify(killed.details));
 		assertReportedShell({ ...killed, details: killed.details }, "/bin/sh");
 	});
@@ -176,12 +176,12 @@ describe("terminal shell choice", () => {
 		const args = { pty: true, title: "Unavailable shell", command: "echo fallback-must-not-run", shell: missingShell };
 
 		const result = await h.call("bash", args);
-		assert.equal(result.details.job_id, undefined, JSON.stringify(result.details));
+		assert.equal(result.details.running, false, JSON.stringify(result.details));
 		assert.match(String(result.details.failure_message), /ENOENT/);
 		assert.notEqual(result.details.exit_code, 0);
 		assert.doesNotMatch(result.details.output, /fallback-must-not-run/);
 		assertReportedShell(result, missingShell);
 		const listed = await h.call("list_sessions", {});
-		assert.equal(listed.details.running_count, 0);
+		assert.equal(listed.details.sessions.length, 0);
 	});
 });

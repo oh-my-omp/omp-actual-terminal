@@ -16,6 +16,7 @@ import type * as TaskSettings from "@oh-my-pi/pi-coding-agent/task/settings";
 import type * as ToolSettings from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { type AgentRegistryModule, importAgentRegistry, isBoundSession } from "./host-internals.ts";
 import type { SessionRegistry } from "./session-binding.ts";
+import { posixQuote } from "./shell.ts";
 
 /** Where the session's persistent shell stands: what it exports, and its functions and aliases as a script. */
 export interface SessionSeed {
@@ -55,10 +56,6 @@ export interface TerminalHost extends SessionRegistry {
 }
 
 const SHELL_BOOKKEEPING: Readonly<Record<string, true>> = { PWD: true, OLDPWD: true, SHLVL: true, _: true };
-
-function posixQuote(text: string): string {
-	return `'${text.replaceAll("'", `'\\''`)}'`;
-}
 
 /** Parses `env -0` output, keeping what a process started from the shell would inherit. */
 export function parseEnvDump(dumped: string): Record<string, string> {
@@ -181,8 +178,8 @@ export async function loadTerminalHost(): Promise<TerminalHost> {
 
 	return {
 		lookup: (agentId) => {
-			const ref = registry.get(agentId);
-			return ref && { parentId: ref.parentId, session: isBoundSession(ref.session) ? ref.session : undefined };
+			const session = registry.get(agentId)?.session ?? null;
+			return isBoundSession(session) ? session : undefined;
 		},
 		settings,
 		servicesEnabled: (sessionSettings) => cfgLaunchEnabled.get(sessionSettings) === true,

@@ -18,7 +18,7 @@ function collect(child, name, action) {
 	child.onExit((exitCode, signal, failureMessage) => {
 		clearTimeout(timer);
 		output += decoder.decode();
-		resolve({ output, exitCode, signal, failureMessage, processExited: child.processExited });
+		resolve({ output, exitCode, signal, failureMessage });
 	});
 	return promise;
 }
@@ -52,7 +52,6 @@ async function runInteractiveCase() {
 	assert.equal(result.exitCode, 0, result.output);
 	assert.equal(result.signal, null, result.output);
 	assert.equal(result.failureMessage, undefined, result.output);
-	assert.equal(result.processExited, true);
 	assert.match(result.output, /PTY_START\r?\n/);
 	assert.match(result.output, /GEOMETRY=100x40\r?\n/);
 	assert.ok(result.output.includes(`ARG=${JSON.stringify(argument)}`), result.output);
@@ -73,7 +72,6 @@ async function runShellCase() {
 	assert.equal(result.exitCode, 0, result.output);
 	assert.equal(result.signal, null, result.output);
 	assert.equal(result.failureMessage, undefined, result.output);
-	assert.equal(result.processExited, true);
 	assert.match(result.output, /SHELL_OK/);
 }
 
@@ -89,7 +87,6 @@ async function runRapidExitCase() {
 	assert.equal(result.exitCode, 0, result.output);
 	assert.equal(result.signal, null, result.output);
 	assert.equal(result.failureMessage, undefined, result.output);
-	assert.equal(result.processExited, true);
 }
 
 async function runKillCase() {
@@ -107,7 +104,6 @@ async function runKillCase() {
 		killed = true;
 		activeChild.kill("SIGTERM");
 	});
-	assert.equal(result.processExited, true);
 	assert.equal(result.failureMessage, undefined, result.output);
 	assert.match(result.output, /KILL_READY\r?\n/);
 	assert.ok(result.signal !== null || result.exitCode !== 0, JSON.stringify(result));
@@ -131,7 +127,6 @@ async function runProcessGroupKillCase() {
 		descendantPid = Number(match[1]);
 		activeChild.kill("SIGTERM");
 	});
-	assert.equal(result.processExited, true);
 	assert.equal(result.failureMessage, undefined, result.output);
 	assert.ok(descendantPid, result.output);
 

@@ -1,8 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, describe, it } from "node:test";
 import { EmptyPollRemovedError } from "../../src/index.ts";
-import { readTerminal } from "../../src/terminal-resource.ts";
-import { createHarness, type Harness, type HarnessOptions, textOf, waitFor } from "../../tests/harness.ts";
+import { createHarness, type Harness, type HarnessOptions, projectionAt, textOf, waitFor } from "../../tests/harness.ts";
 
 const live = new Set<Harness>();
 
@@ -35,7 +34,8 @@ describe("bash pty on_exit", () => {
 		const h = await started();
 		const r = await h.call("bash", { pty: true, title: "Test command", command: "echo quick", yield_time_ms: 5000, on_exit: "wake" });
 		assert.equal(r.details.exit_code, 0);
-		assert.equal(r.details.job_id, undefined);
+		assert.equal(r.details.running, false);
+		assert.equal(r.details.completion_delivery, "direct");
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 0);
 	});
@@ -56,6 +56,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(textOf(r1).includes("completion_notification: armed"));
 
 		assert.ok(await waitFor(() => h.sent.length === 1), "expected one wake");
+		assert.equal(h.activated.store().size, 0, "terminal is closed when the wake arrives");
 		const first = h.sent[0];
 		assert.ok(first);
 		const { message, options } = first;
@@ -74,7 +75,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(message.content.includes(`read ${r1.details.terminal_url}`));
 		assert.doesNotMatch(message.content, /write_stdin/);
 
-		const projection = readTerminal(r1.details.terminal_url.slice(7));
+		const projection = await projectionAt(r1.details.terminal_url);
 		assert.ok(projection.screenLines.some((line) => line.includes("BYE")));
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 1);
@@ -107,7 +108,10 @@ describe("bash pty on_exit", () => {
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 1, "exactly one");
 		const r3 = await h.call("list_sessions", {});
-		assert.equal(r3.details.sessions.find((s) => s.job_id === sid)?.exit_code, 0);
+		assert.equal(
+			r3.details.sessions.some((s) => s.job_id === sid),
+			false,
+		);
 	});
 
 	it("rejected zero-byte input keeps the wake armed; later exit sends exactly one wake", async () => {
@@ -119,6 +123,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(await waitFor(() => h.sent.length === 1), "wake after later exit");
 		await Bun.sleep(600);
 		assert.equal(h.sent.length, 1);
+		assert.equal(h.activated.store().size, 0, "terminal closed before the wake");
 		await h.call("list_sessions", {});
 	});
 
@@ -137,6 +142,9 @@ describe("bash pty on_exit", () => {
 			isError: true,
 		});
 		assert.ok(await waitFor(() => h.sent.length === 1), "wake despite constructed result");
+		assert.equal(h.activated.store().size, 0, "terminal is closed when the wake arrives");
+		await Bun.sleep(400);
+		assert.equal(h.sent.length, 1, "wake delivered exactly once");
 	});
 
 	it("set_on_exit none disarms the wake but an abnormal return still resumes the agent", async () => {
@@ -151,17 +159,13 @@ describe("bash pty on_exit", () => {
 		const sid = r1.details.job_id;
 		assert.ok(typeof sid === "string");
 		const r2 = await h.call("set_on_exit", { job_id: sid, on_exit: "none" });
-		assert.ok(r2.details.found);
+		assert.equal(r2.details.job_id, sid);
 		assert.equal(r2.details.status, "disarmed");
 		assert.equal(r2.details.wake_armed, false);
-		assert.ok(
-			await waitFor(async () => {
-				const l = await h.call("list_sessions", {});
-				return l.details.running_count === 0;
-			}),
-			"process should exit",
-		);
 		assert.ok(await waitFor(() => h.sent.length === 1), "abnormal return must notify independently of the wake policy");
+		assert.equal(h.activated.store().size, 0, "terminal is closed when the abnormal-return notice arrives");
+		await Bun.sleep(300);
+		assert.equal(h.sent.length, 1, "abnormal return delivered exactly once");
 		assert.deepEqual(
 			h.notices().map((notice) => notice.body.kind),
 			["abnormal_return"],
@@ -180,7 +184,7 @@ describe("bash pty on_exit", () => {
 		const sid = r1.details.job_id;
 		assert.ok(typeof sid === "string");
 		const r2 = await h.call("set_on_exit", { job_id: sid, on_exit: "wake" });
-		assert.ok(r2.details.found);
+		assert.equal(r2.details.job_id, sid);
 		assert.equal(r2.details.status, "armed");
 		assert.equal(r2.details.wake_armed, true);
 		assert.ok(await waitFor(() => h.sent.length === 1), "armed session should wake");
@@ -220,23 +224,6 @@ describe("bash pty on_exit", () => {
 		assert.equal(h.sent.length, 0);
 	});
 
-	it("list_sessions observing the exit before notification suppresses the wake", async () => {
-		const h = await started();
-		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.3", yield_time_ms: 250, on_exit: "wake" });
-		const sid = r1.details.job_id;
-		assert.ok(typeof sid === "string");
-		assert.ok(
-			await waitFor(async () => {
-				const l = await h.call("list_sessions", {});
-				const entry = l.details.sessions.find((s) => s.job_id === sid);
-				return entry?.running === false;
-			}),
-			"expected list_sessions to observe exit",
-		);
-		await Bun.sleep(400);
-		assert.equal(h.sent.length, 0);
-	});
-
 	it("session_shutdown cancels pending wakes (no stale prompt)", async () => {
 		const h = await started();
 		const r1 = await h.call("bash", { pty: true, title: "Test command", command: "sleep 0.3", yield_time_ms: 250, on_exit: "wake" });
@@ -260,6 +247,7 @@ describe("bash pty on_exit", () => {
 		assert.ok(await waitFor(() => h.sent.length >= 1), "batch wake expected");
 		await Bun.sleep(800);
 		assert.equal(h.sent.length, 1, "one prompt for both completions");
+		assert.equal(h.activated.store().size, 0, "both terminals closed before the batch wake");
 		const content = h.sent[0]?.message.content;
 		assert.ok(typeof content === "string");
 		assert.match(content, new RegExp(`job_id=${a.details.job_id}`));
