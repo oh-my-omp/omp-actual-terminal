@@ -3,46 +3,42 @@ import { type InputModes, keyBytes, type Matcher, matches, pasteBytes, type Step
 
 export const STEP_FOREGROUND_MS = 10_000;
 const SETTLE_QUIET_MS = 1000;
-const ECHO_START_MS = 200;
-const ECHO_LIMIT_MS = 400;
+const ECHO_START_MS = 500;
+const ECHO_LIMIT_MS = 1000;
 const ESCAPE_GAP_MS = 50;
 const MAX_WATCHED_LINES = 5000;
 
 const encoder = new TextEncoder();
 
 const MAX_REMEMBERED = 32;
-const SHELL_PROMPT = /[$#%>❯➜] $/;
 
-export class TypingMemory {
-	private readonly prompts: string[] = [];
-	private readonly texts: string[] = [];
+export class TypeAhead {
+	private readonly prompts = new Set<string>();
+	private readonly waiting: string[] = [];
 
-	remember({ before, typed }: Echo): void {
-		if (before !== "") this.keep(this.prompts, before);
-		this.keep(this.texts, typed);
-	}
-
-	private keep(list: string[], value: string): void {
-		const at = list.indexOf(value);
-		if (at >= 0) list.splice(at, 1);
-		list.push(value);
-		if (list.length > MAX_REMEMBERED) list.shift();
-	}
-
-	redisplayLength(line: string): number {
-		let longest = 0;
-		for (const typed of this.texts) {
-			for (const before of this.prompts) longest = Math.max(longest, echoLength({ before, typed }, line));
-			const at = line.lastIndexOf(typed);
-			if (at > 0 && SHELL_PROMPT.test(line.slice(0, at))) longest = Math.max(longest, at + typed.length);
+	typed({ before, typed }: Echo): void {
+		if (before === "") {
+			this.waiting.push(typed);
+			if (this.waiting.length > MAX_REMEMBERED) this.waiting.shift();
+			return;
 		}
-		return longest;
+		this.prompts.delete(before);
+		this.prompts.add(before);
+		if (this.prompts.size > MAX_REMEMBERED) this.prompts.delete(this.prompts.values().next().value!);
+	}
+
+	takeRedisplay(line: string): boolean {
+		const prompts = [...this.prompts];
+		const at = this.waiting.findIndex((typed) => prompts.some((prompt) => line.trimEnd() === `${prompt}${typed}`.trimEnd()));
+		if (at < 0) return false;
+		this.waiting.splice(at, 1);
+		return true;
 	}
 }
 
 export interface StepTerminal {
 	readonly id: string;
-	readonly typing: TypingMemory;
+	readonly typeAhead: TypeAhead;
 	readonly hasExited: boolean;
 	readonly exited: AbortSignal;
 	readonly outputClosed: { closed(): Promise<void> };
@@ -100,7 +96,8 @@ function echoLength({ before, typed }: Echo, line: string): number {
 	if (!line.startsWith(before)) return 0;
 	let length = 0;
 	while (length < typed.length && line[before.length + length] === typed[length]) length++;
-	return length === 0 ? 0 : before.length + length;
+	const end = before.length + length;
+	return length === 0 || /[\p{L}\p{N}]/u.test(line.slice(end)) ? 0 : end;
 }
 
 function answers(matcher: Matcher, { text, echoLength }: SeenLine): boolean {
@@ -136,20 +133,18 @@ class OutputWatch {
 		const atCursor = this.terminal.lineBeforeCursor();
 		for (const line of lines) {
 			const text = atCursor.trimEnd() === line ? atCursor : line;
-			this.seen.push({ text, echoLength: Math.max(this.takeEcho(text), this.terminal.typing.redisplayLength(text)) });
+			this.seen.push({ text, echoLength: this.terminal.typeAhead.takeRedisplay(text) ? text.length : this.takeEcho(text) });
 		}
 		if (this.seen.length > MAX_WATCHED_LINES) this.seen.splice(0, this.seen.length - MAX_WATCHED_LINES);
 		this.wake?.();
 	}
 
 	private takeEcho(line: string): number {
-		for (const [index, { before, typed }] of this.echoes.entries()) {
-			for (const prefix of [before, ""]) {
-				const length = echoLength({ before: prefix, typed }, line);
-				if (length === 0) continue;
-				if (length >= `${prefix}${typed}`.trimEnd().length) this.echoes.splice(index, 1);
-				return length;
-			}
+		for (const [index, echo] of this.echoes.entries()) {
+			const length = echoLength(echo, line);
+			if (length === 0) continue;
+			if (length >= `${echo.before}${echo.typed}`.trimEnd().length) this.echoes.splice(index, 1);
+			return length;
 		}
 		return 0;
 	}
@@ -188,7 +183,7 @@ export class StepRun {
 	private watch: OutputWatch | undefined;
 	private escapedAt = 0;
 	private inputAt = 0;
-	private unechoed: { readonly echoes: readonly Echo[]; readonly bytes: number } | undefined;
+	private unsettled: { readonly echoes: readonly Echo[]; readonly bytes: number; shown(line: string): boolean } | undefined;
 
 	constructor(
 		private readonly terminal: StepTerminal,
@@ -275,12 +270,15 @@ export class StepRun {
 
 	private async type(typed: string, writes: ReadonlyArray<string | Uint8Array>): Promise<boolean> {
 		const late = await this.lateEchoes();
-		const echoes = echoesOf(this.terminal.lineBeforeCursor(), typed);
-		for (const echo of echoes) this.terminal.typing.remember(echo);
+		const before = this.terminal.lineBeforeCursor();
+		const echoes = echoesOf(before, typed);
+		for (const echo of echoes) this.terminal.typeAhead.typed(echo);
 		this.watchFrom([...late, ...echoes]);
 		const bytes = this.terminal.totalBytesSeen;
 		for (const write of writes) if (!(await this.send(write))) return false;
-		this.unechoed = echoes.length === 0 || /[\r\n]$/.test(typed) ? undefined : { echoes, bytes };
+		if (/[\r\n]$/.test(typed)) this.unsettled = { echoes, bytes, shown: (line) => before === "" || line !== before };
+		else if (echoes.length > 0) this.unsettled = { echoes, bytes, shown: (line) => line.endsWith(echoes.at(-1)!.typed) };
+		else this.unsettled = undefined;
 		return true;
 	}
 
@@ -307,16 +305,15 @@ export class StepRun {
 	}
 
 	private async lateEchoes(): Promise<readonly Echo[]> {
-		const { terminal, unechoed } = this;
-		if (unechoed === undefined) return [];
-		this.unechoed = undefined;
-		const typed = unechoed.echoes.at(-1)!.typed;
-		while (!terminal.lineBeforeCursor().endsWith(typed)) {
+		const { terminal, unsettled } = this;
+		if (unsettled === undefined) return [];
+		this.unsettled = undefined;
+		for (;;) {
+			const answered = terminal.totalBytesSeen !== unsettled.bytes;
+			if (answered && unsettled.shown(terminal.lineBeforeCursor())) return [];
 			const waited = Date.now() - this.inputAt;
-			const limit = terminal.totalBytesSeen === unechoed.bytes ? ECHO_START_MS : ECHO_LIMIT_MS;
-			if (waited >= limit || !(await this.pause(10))) return unechoed.echoes;
+			if (waited >= (answered ? ECHO_LIMIT_MS : ECHO_START_MS) || !(await this.pause(10))) return unsettled.echoes;
 		}
-		return [];
 	}
 
 	private async expect(matcher: Matcher): Promise<boolean> {

@@ -191,6 +191,24 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.match(details.output, /^token$/m);
 	});
 
+	it("accepts program output that repeats the typed text", { timeout: 30_000 }, async (t) => {
+		const h = await harness(t);
+		const cases: ReadonlyArray<readonly [string, string]> = [
+			[`echo ready; printf 'Name: '; read -r x; sleep 1; echo "Name: $x"; sleep 100`, "line bob\nexpect Name: bob"],
+			["PS1='ready$ ' bash --norc --noprofile -i", "line echo hi\nexpect /^hi$/\nidle 500ms\nkey Up\nexpect echo hi"],
+			[`stty -echo; echo ready; printf 'Name: '; read -r x; sleep 1; echo; echo "$x accepted"; sleep 100`, "line bob\nexpect bob"],
+			[`stty -echo; echo ready; read -r x; sleep 1; echo "$x accepted"; sleep 100`, "line bob\nexpect bob"],
+			[`echo ready; printf 'Branch: '; read -r x; sleep 1; echo "push main -> $x"; sleep 100`, "line main\nexpect -> main"],
+		];
+		await Promise.all(
+			cases.map(async ([command, steps]) => {
+				const id = await open(h, command);
+				const { details } = await h.call("terminal_steps", { job_id: id, steps });
+				assert.equal(details.steps?.state, "done", `${steps}\n${details.output}`);
+			}),
+		);
+	});
+
 	it("finds a prompt by the space it ends with", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
 		const id = await open(h, `echo ready; read -r x; printf 'next> '; sleep 100`);
