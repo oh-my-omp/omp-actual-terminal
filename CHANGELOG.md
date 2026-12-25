@@ -6,7 +6,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Added
 
-- Added `terminal_steps` to type text and keys and wait for output in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result; until then the terminal takes only `key Ctrl+c`, which reaches the program and leaves the rest waiting. An `expect` that would match the text typed before it is refused before anything is sent
+- Added `terminal_steps` to type text, press keys and wait until the terminal is quiet or ends in one call, one operation per line, from text or from a file. After 10 seconds the rest goes on in the background and a notice brings the result; until then the terminal takes only `key Ctrl+c`, which reaches the program and leaves the rest waiting. `monitor` waits for particular output
 
 ### Changed
 

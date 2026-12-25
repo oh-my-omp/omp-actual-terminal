@@ -446,14 +446,6 @@ export class ExecSession {
 		return this.screen?.inputModes() ?? { applicationCursorKeys: false, bracketedPaste: false };
 	}
 
-	lineBeforeCursor(): string {
-		return this.screen?.lineBeforeCursor() ?? "";
-	}
-
-	unseenLines(): readonly string[] {
-		return this.screen?.unseenLines() ?? [];
-	}
-
 	screenRevision(): number | undefined {
 		return this.screen?.parsedRevision();
 	}

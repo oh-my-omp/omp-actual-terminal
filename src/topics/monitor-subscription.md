@@ -1,6 +1,6 @@
 # Monitoring future output
 
-- Each batch matching `condition` wakes you; with `judge`, each new screen the judge finds meets your intent wakes you; with neither, the terminal's end wakes you once. A monitor observes without consuming output, and only output after the call counts.
+- Each batch matching `condition` wakes you; with `judge`, each new screen the judge finds meets your intent wakes you; with neither, the terminal's end wakes you once. A monitor observes without consuming output, and only output after the call counts: start it before the input that causes the output. Text you type is shown by the terminal and can match too.
 - You can monitor a terminal you opened, by its `job_id`, while it is open.
 - Matches coalesce for about 250 ms. `kill_session` or the end of your run also ends a monitor silently; delivered follow-ups cannot be recalled.
 - Starting establishes or replaces the subscription; cancelling removes it silently. Reaching `max_returns` ends the monitor, not the process. End does not count toward the limit.
@@ -16,4 +16,4 @@
 - A failed judgment (no judge model, an error, no answer within 30 s) sends a failure notice and ends the monitor; the process keeps running. Starting fails with `judge_unavailable` when no judge model resolves.
 - Each judgment of a changed screen costs one judge call, billed to the session; a screen that changes every interval is judged every interval.
 
-See `help://bash/waiting` for completion-only waits and `help://terminal_steps/operations` before answering a prompt, or to wait once and then type in the same call.
+See `help://bash/waiting` for completion-only waits and `help://terminal_steps/operations` before answering a prompt.

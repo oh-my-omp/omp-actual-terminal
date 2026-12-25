@@ -79,7 +79,7 @@ describe("terminals as omp jobs", () => {
 		const { h, jobs } = await started();
 		const { id, row } = await start(h, "printf 'first screen line\\n'; read line; printf 'got %s\\n' \"$line\"; sleep 30");
 		await expectProgress(jobs, row.id, "first screen line");
-		await h.call("terminal_steps", { job_id: id, steps: "line typed\nexpect got typed" });
+		await h.call("terminal_steps", { job_id: id, steps: "line typed" });
 		await expectProgress(jobs, row.id, "first screen line\ntyped\ngot typed");
 	});
 
