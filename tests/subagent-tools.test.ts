@@ -44,7 +44,8 @@ interface Request {
 
 function toolAnswer(message: Message | undefined): string | undefined {
 	if (message?.role !== "toolResult") return undefined;
-	return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+	const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+	return text.replace(/^\[took [\d.]+s\]\n/m, "");
 }
 
 interface Host {
