@@ -25,7 +25,7 @@ Each line is one operation: its name, one space, then its value. The value is li
 | `key NAME…` | Presses keys in order: `Enter`, `Escape`, `Tab`, `Up`, `PageDown`, `Space`, `F5`, `q`, `Ctrl+c`, `Shift+Tab`, `Alt+b`. |
 | `paste <<END` | Pastes the following lines, up to a line that is only `END`. Any marker word works. The program receives them as one paste if it supports that. |
 | `hex 1b 5b 41` | Sends these bytes. |
-| `expect TEXT` | Waits until a new line contains TEXT. `expect /REGEX/` waits for a JavaScript regex. |
+| `expect TEXT` | Waits until a new line contains TEXT. `expect /REGEX/` waits for a JavaScript regex; flags may follow, as in `/REGEX/i`. |
 | `idle 2s` | Waits until the terminal has printed nothing for 2 s. Durations take `ms`, `s`, `m`, `h`. |
 | `exit` | Waits until the terminal ends. |
 

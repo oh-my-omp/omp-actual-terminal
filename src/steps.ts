@@ -32,6 +32,7 @@ type ParsedAction = { readonly kind: "ok"; readonly action: StepAction } | { rea
 export const STEP_NAMES = ["line", "text", "key", "paste", "hex", "expect", "idle", "exit"] as const;
 
 const MAX_DURATION_MS = 2_147_483_647;
+const REGEX = /^\/(.*)\/([dgimsuvy]*)$/;
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
 const DURATION_UNITS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
 
@@ -47,11 +48,14 @@ function parseDuration(value: string): number | undefined {
 
 function parseMatcher(value: string): Matcher | string {
 	if (value === "") return "expect needs the text, or a /regex/, to wait for";
-	if (value.length < 2 || !value.startsWith("/") || !value.endsWith("/")) return { kind: "text", text: value };
-	const source = value.slice(1, -1);
+	const literal = REGEX.exec(value);
+	if (literal === null) return { kind: "text", text: value };
+	const source = literal[1]!;
+	const flags = literal[2]!;
 	if (source === "") return "the regex is empty";
 	try {
-		return { kind: "regex", regex: new RegExp(source) };
+		const regex = new RegExp(source, flags);
+		return { kind: "regex", regex: regex.global || regex.sticky ? new RegExp(source, flags.replace(/[gy]/g, "")) : regex };
 	} catch (cause) {
 		return `invalid regex: ${cause instanceof Error ? cause.message : String(cause)}`;
 	}

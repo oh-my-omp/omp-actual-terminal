@@ -285,7 +285,7 @@ alias omp='omp --hide-thinking'
 | `key NAME…` | 按顺序按键，键名之间用空格分开。 |
 | `paste <<END` | 粘贴后面的各行，直到只有 `END` 的一行；标记可以是任何单词。支持 bracketed paste 的程序会把它们作为一次粘贴收到。 |
 | `hex 1b 5b 41` | 发送这些字节。 |
-| `expect TEXT` | 等到新输出中有一行包含 TEXT。`expect /REGEX/` 等待 JavaScript 正则匹配。 |
+| `expect TEXT` | 等到新输出中有一行包含 TEXT。`expect /REGEX/` 等待 JavaScript 正则匹配，后面可以带标志，例如 `/REGEX/i`。 |
 | `idle 2s` | 等到终端连续 2 秒没有输出。时长单位为 `ms`、`s`、`m`、`h`。 |
 | `exit` | 等到终端结束。 |
 
