@@ -8,9 +8,9 @@ Long-lived terminal sessions for [oh-my-pi](https://github.com/can1357/oh-my-pi)
 concurrent computation and dev-time daemons run in a PTY session of the
 session's own shell, which the model drives with input, reads and monitors
 instead of a single blocking call. Every other `bash` call stays omp's own.
-Sessions keep running between turns and end with the agent that opened them,
-with no deadline unless the call sets one, in main agents, subagents and
-`omp -p` alike. A terminal never interrupts
+Sessions keep running between turns and end with the conversation, with no
+deadline unless the call sets one. The main agent has them, with or without a
+UI (`omp -p`). A terminal never interrupts
 the person when it starts: nothing opens on its own. A human watches it and
 types into it whenever they ask for its Console — `/terminals` in the ANSI TUI,
 or this package's Tern plugin entry in Tern.
@@ -70,15 +70,16 @@ results remain in English.
   terminals are told apart by their ids alone. Cancelling a call never kills
   the process. A terminal has no deadline unless the call sets `timeout`, and a
   process that exits is never restarted.
-- **A terminal belongs to the agent that opened it.** Only that agent operates
-  it, every agent of the conversation reads it, and it ends when its main
-  process exits, when it is killed or times out, or when that agent's run ends.
-  Processes it left in the background end with it. See
+- **Terminals belong to the main agent.** Only the main agent opens and
+  operates them. A subagent has omp's own `bash` and none of the five terminal
+  tools; every agent of the conversation can read a terminal. A terminal ends
+  when its main process exits, when it is killed or times out, or when the
+  conversation ends. Processes it left in the background end with it. See
   [Terminal lifecycle](#terminal-lifecycle).
 - **Terminals are omp jobs.** Each terminal is registered as an omp job
   before its process starts. Once its call returns with the terminal still
-  open, omp's jobs page lists it, a subagent's under the main
-  agent; cancelling the job there ends the terminal the way the Console's End
+  open, omp's jobs page lists it; cancelling the job there ends the terminal
+  the way the Console's End
   does. The job has an id of its own there, such as `npm-test`, which no
   terminal tool accepts. A call that returns the terminal's exit itself leaves no job behind:
   neither the jobs page nor `wait` reports that terminal afterwards, also not
@@ -86,9 +87,8 @@ results remain in English.
   completes it, a non-zero exit, signal, `timeout` or failure
   fails it, and `kill_session` or a human's kill cancels it. It never delivers
   a job result to the model (terminal notices report the terminal), and a
-  running terminal does not keep a run awaiting background work or hold back a
-  subagent's result; an explicit
-  `wait` by the main agent does wait on it, as on its other jobs. Terminals
+  running terminal does not keep a run awaiting background work; an explicit
+  `wait` does wait on it, as on the agent's other jobs. Terminals
   count toward omp's running-job limit (`async.maxJobs`); at the limit the
   call fails with omp's own message and nothing starts. A session omp's agent
   registry does not resolve has no job manager, so it cannot open a terminal.
@@ -162,7 +162,7 @@ results remain in English.
   own card.
 - **A Console for a human, on demand.** Starting a terminal opens nothing. In
   the ANSI TUI `/terminals` lists the session's open terminals — terminal id
-  and label, a subagent's included — and opens the Console of the one picked;
+  and label — and opens the Console of the one picked;
   `/terminals <job_id>` opens that one directly. Tern has the same command, and this
   package's Tern plugin adds a palette entry that runs it in the focused omp
   pane. In the Console, watch the terminal's newest output, type into it and
@@ -186,8 +186,8 @@ When omp renders natively in Tern:
   when the UI language is Chinese) asks the focused omp pane to run
   `/terminals`; with no omp agent pane focused it only raises the toast
   `No omp pane is focused` (`没有聚焦的 omp 窗格`). `/terminals` lists this
-  session's open terminals — terminal id and label, a subagent's
-  included — and opens the Console of the one picked; `/terminals <job_id>`
+  session's open terminals — terminal id and
+  label — and opens the Console of the one picked; `/terminals <job_id>`
   opens that one. Terminal ids
   autocomplete as the argument. The command notifies instead of opening when
   the UI cannot show a Console, the id is unknown, no terminal is open, or a
@@ -238,7 +238,7 @@ its diagnostics.
 By default a terminal runs inside omp. With the plugin setting `backend` at
 `tern`, `bash` with `pty: true` instead opens an ordinary Tern panel to the
 right of omp's and runs the command there, in Tern's own terminal. So does a
-terminal that [another plugin](#terminal-lifecycle) opens for the agent:
+terminal that [another plugin](#terminal-lifecycle) opens for the main agent:
 
 ```json
 { "settings": { "omp-actual-terminal": { "backend": "tern" } } }
@@ -255,17 +255,16 @@ omp's `/settings` → Plugins or with `omp plugin config`. It is read at each ca
   resized; `cols` and `rows` do not apply. The model reads the same screen.
 - **Closing.** Closing the panel ends the terminal as a person's kill. The panel
   closes as soon as its command ends; the terminal's output stays readable at
-  its `terminal_url`. When the main agent's run ends, its panels close and
+  its `terminal_url`. When the conversation ends, its panels close and
   their processes are ended.
-- **Fallback.** Subagents' terminals stay inside omp. So does a terminal whose
-  panel cannot open, such as when omp is not in a Tern pane; the `backend` line
-  then gives the reason.
+- **Fallback.** A terminal whose panel cannot open, such as when omp is not in
+  a Tern pane, runs inside omp; the `backend` line then gives the reason.
 
 ## Tools
 
 ### `bash` with `pty: true`
 
-The plugin registers `bash` in place of omp's own. A call without `pty: true`,
+In the main agent the plugin registers `bash` in place of omp's own. A call without `pty: true`,
 or one that names a service with `name`, goes to omp's own `bash` unchanged:
 the same fields, approval, execution, result and rendering. A call with
 `pty: true` runs its command in a persistent PTY session. Use it for long
@@ -278,19 +277,21 @@ terminal screen (see [Terminal output](#terminal-output)).
 The plugin declares its own schema: the fields omp's own `bash` takes
 (`command`, `pty`, `timeout`, `notify`, and `name` / `ready` while services are
 enabled) plus the terminal fields below, `async` and `cwd` among them. It
-is the same in every session: main agents, subagents and `omp -p`, with or
-without a UI. Its description is one sentence followed by its topic index; omp's
+is the same with and without a UI, `omp -p`
+included. Its description is one sentence followed by its topic index; omp's
 own `bash` description, read when the topic is read, is the `help://bash/shell`
 topic.
 
 All six are top-level omp tools (`loadMode: "essential"`), not tool commands.
+The main agent always has them; `omp --tools` rejects the names of the five
+terminal tools as unknown.
 Each tool's description is a sentence under 100 characters followed by its topic
 index, one line per topic, and `read help://<tool>` lists a tool's topic URLs.
 Each tool supplies its own topic bodies through `docTopics()`:
 
 - `help://bash/shell`: omp's own `bash` description for calls without `pty: true`, rendered from the session's settings when read.
 - `help://bash/terminal`: when to open a terminal, its id, its shell, what a call returns, sending input, monitoring output and remote-script quoting.
-- `help://bash/lifecycle`: who owns a terminal, the errors for the others, when it ends, notices and exit wakes.
+- `help://bash/lifecycle`: the errors for an id that names no open terminal, when a terminal ends, notices and exit wakes.
 - `help://bash/waiting`: waiting past the call, completion-only monitors and non-consuming reads.
 - `help://terminal_steps/operations`: every operation, waiting for particular output, what a call returns and operations in the background.
 - `help://set_on_exit/wake`: arming, disarming and queued exit wakes.
@@ -370,8 +371,8 @@ ordered `bash.patterns` rules (`allow`, `deny`, `prompt`),
 `bash.allowCompoundCommands`, critical-command patterns and omp's approval
 mode. The confirmation details are omp's own. A deny prevents execution.
 
-Rules are read live from the calling session, including a child agent's own
-settings overlay. The first `session_start` binds that session by agent id and
+Rules are read live from the main agent's session. The first `session_start`
+binds that session by agent id and
 session-manager identity; switches and branches only recheck identity. A
 session omp's agent registry does not resolve keeps omp's own `bash`, without
 the terminal fields. Input typed later with `terminal_steps`, commands typed
@@ -529,8 +530,8 @@ An out-of-range page reports the total page count; an id this conversation
 does not have reports `unknown_terminal`. A session whose spawn failed has no
 record.
 
-The address is the same for every agent of the conversation, a parent and its
-subagents alike; writing to it is for the agent that opened the terminal (see
+The address is the same for every agent of the conversation; only the main
+agent writes to it (see
 [Terminal lifecycle](#terminal-lifecycle)). An open terminal reads as its current screen. When it closes,
 its physical rows, active styled cells, geometry, cursor, appearance and
 ending are saved before the process and the emulator are released. When omp
@@ -559,13 +560,13 @@ extension reloads preserve the image handler and existing URLs.
 
 ### `terminal_steps`
 
-Types, presses keys and waits in an open terminal of this agent, and returns the
+Types, presses keys and waits in an open terminal, and returns the
 terminal's screen. Operations are written one per line and run in order; a
 single line is a complete call.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `job_id` | string | — | Required: the `job_id` returned to this agent when it opened the terminal, for example by `bash` with `pty: true`. |
+| `job_id` | string | — | Required: the `job_id` returned when the terminal was opened, for example by `bash` with `pty: true`. |
 | `steps` | string | omitted | The operations. Pass exactly one of `steps` and `file`. |
 | `file` | string | omitted | A file holding the operations: a path, a relative one resolving against the session cwd, or a URL such as `local://steps.txt`. |
 
@@ -644,7 +645,7 @@ steps: stopped at line 2: idle 30s (the terminal ended before it was done)
 not_run: line 3: key Ctrl+c
 ```
 
-`kill_session` and the end of the agent's run stop background operations without
+`kill_session` and the end of the conversation stop background operations without
 a notice. Cancelling the call stops its operations; the terminal keeps running.
 
 | Error | Meaning |
@@ -652,7 +653,7 @@ a notice. Cancelling the call stops its operations; the terminal keeps running.
 | `invalid_steps` | Both or neither of `steps` and `file` were passed, the text is too large or holds no operation, or lines are wrong; every wrong line is listed. Nothing was sent. |
 | `steps_running` | Operations of an earlier call are still in the background; the error names the line they are at. Nothing was sent. |
 
-An id that names no open terminal of this agent fails as described under
+An id that names no open terminal fails as described under
 [Terminal lifecycle](#terminal-lifecycle).
 
 #### Waiting on long-running commands
@@ -679,7 +680,7 @@ Changes the `on_exit` policy **without killing the process**.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `job_id` | string | — | Required: an open terminal of this agent. |
+| `job_id` | string | — | Required: an open terminal. |
 | `on_exit` | `"none"` \| `"wake"` | — | `"none"` disarms the wake. `"wake"` arms it. |
 
 Status tokens: `disarmed`, `already_none`, `armed`, `already_armed`,
@@ -702,7 +703,7 @@ Status tokens: `disarmed`, `already_none`, `armed`, `already_armed`,
 - The wake is an `exit_wake` [terminal notice](#terminal-notices): bounded
   metadata only (terminal id, label, exit code/signal, command, cwd, elapsed
   time, terminal reading address, log path, failure) — never raw output.
-- `kill_session`, the Console's End and the end of the agent's run suppress
+- `kill_session`, the Console's End and the end of the conversation suppress
   the wake; a kill that fails restores it.
 
 ### `monitor`
@@ -712,7 +713,7 @@ the process or consuming ordinary observations.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `job_id` | string | — | An open terminal of this agent. |
+| `job_id` | string | — | An open terminal. |
 | `action` | `"start"` \| `"cancel"` | `"start"` | Start/replaces the session's one subscription, or silently cancel it. |
 | `condition` | string | omitted | JavaScript regex source (no `/` delimiters); omit it and `judge` to return only at output closure. |
 | `judge` | string | omitted | Intent a judge model checks each new screen against; excludes `condition`. |
@@ -755,9 +756,9 @@ Actual output closure sends End (a `monitor_end` notice) with pending matches an
 a termination by a person (the Console's End or a jobs-page cancel) identifies
 its reason. End merges an
 already-armed ordinary completion wake. Model `kill_session`, explicit cancel,
-replacement and the end of the agent's run end monitoring silently, including a
-failed model kill. Already-enqueued follow-ups cannot be recalled. Unknown,
-closed and other agents' terminals, invalid regexes, invalid or conflicting judge
+replacement and the end of the conversation end monitoring silently, including a
+failed model kill. Already-enqueued follow-ups cannot be recalled. Unknown
+and closed terminals, invalid regexes, invalid or conflicting judge
 parameters, invalid limits and invalid reminder intervals return typed errors.
 
 If no return or End has been delivered for `remind_after_ms` (20 minutes by
@@ -877,7 +878,7 @@ lines.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `job_id` | string | — | Required: an open terminal of this agent. |
+| `job_id` | string | — | Required: an open terminal. |
 | `signal` | string | `"SIGTERM"` | Escalates to SIGKILL after 2s. `"SIGKILL"` skips the wait. On Windows any signal force-kills the process tree. |
 
 Signal names are normalized (`term`, `INT`, `sigkill`); unknown names are
@@ -890,13 +891,12 @@ The Console's End and a cancel of the job from omp's jobs page do the same.
 
 ### `list_sessions`
 
-Lists the open terminals of the calling agent. Each entry has its
+Lists the open terminals. Each entry has its
 `job_id`, its label as `title`, the command, the `shell` it started with,
 its process id, `wake_armed` and an active monitor's `watch` (`end`, `regex`
 with its condition, or `judge` with its intent and interval),
 returns/limit/reminder interval. The response carries the current host
-`tool_time_utc`. Closed terminals and those of other agents are in
-`read term://`.
+`tool_time_utc`. Closed terminals are in `read term://`.
 
 Each entry also carries `protocol`, what the terminal's program reported
 through terminal protocol sequences: `statuses` (one per status id, each with
@@ -922,26 +922,26 @@ The window title and the phase appear only in `protocol`.
 
 ### Terminal lifecycle
 
-**A terminal belongs to the agent that opened it.** Its `job_id` addresses
-it in every tool and in `term://`; its label and its id on omp's jobs page do
-not. Only the owner operates it: `terminal_steps`, `monitor`,
-`set_on_exit`, `kill_session` and writes to `term://<job_id>` answer
-anyone else with an error, and so does an id that names no open terminal:
+**A terminal's `job_id` addresses it** in every tool and in `term://`; its
+label and its id on omp's jobs page do not. `terminal_steps`, `monitor`,
+`set_on_exit`, `kill_session` and writes to `term://<job_id>` answer an id that
+names no open terminal with an error, and so does a write from any agent but
+the main one:
 
 | Error | Meaning |
 |---|---|
 | `unknown_terminal` | The conversation has no terminal with this id. |
 | `terminal_closed` | The terminal has ended; the error gives the `term://` address of its record. |
-| `not_terminal_owner` | Another agent opened it; the error names that agent. Reading it still works. |
+| `not_terminal_owner` | The write to `term://` came from another agent; the error names the main agent. Reading it still works. |
 
-**Another plugin can open a terminal for the agent,** such as a shell in a
+**Another plugin can open a terminal for the main agent,** such as a shell in a
 container. It is one of the agent's terminals: the same tools type into it,
 monitor it, list it and end it, it counts towards the limit, and it follows the
 same rules for its end and its record. Its command, shell and environment come
 from that plugin, so command approval, the session's shell and the init file do
 not apply to it. The plugin calls `terminalOpener` from
-`omp-actual-terminal/src/terminal-opener.ts`; it returns nothing when
-omp-actual-terminal is not running for that agent.
+`omp-actual-terminal/src/terminal-opener.ts`; it returns `undefined` when
+omp-actual-terminal is not loaded, and in any agent but the main one.
 
 Reading works for every agent of the conversation, and a person can type into
 any terminal in its Console and end it there or on omp's jobs page.
@@ -954,16 +954,9 @@ any terminal in its Console and end it there or on omp's jobs page.
   exit code.
 - **It is killed** by `kill_session`, the Console's End or a jobs-page cancel.
 - **The `timeout`** of its `bash` call runs out.
-- **The run of its agent ends.**
-  - A subagent's run ends when it hands in its result, fails, is cancelled or
-    is killed. An open terminal does not delay the result, whether the subagent
-    is isolated or not. A subagent that omp asks to go on because it has not
-    handed in a result keeps its terminals. One that is woken later can open new
-    terminals; they end with that run.
-  - The main agent's terminals stay open from turn to turn. They end when the
-    human switches to another conversation (`/new`, `/resume`, `/fork`),
-    branches this one, or quits omp. `/new`, `/resume` and a branch end the
-    terminals of its subagents as well.
+- **The conversation ends**: the human switches to another one (`/new`,
+  `/resume`, `/fork`), branches this one, or quits omp. Until then a terminal
+  stays open from turn to turn.
 
 The record stays readable at `term://<job_id>` after every one of these
 ends. To keep a program running beyond its terminal on Linux or macOS, start it
@@ -977,9 +970,9 @@ that opened the terminal already returned it. A kill by
 so is an exit after the agent pressed `Ctrl+c` or `Ctrl+\` with
 `terminal_steps`. Later input without one of them clears that mark, so a program
 that survived the interrupt and fails afterwards is reported. The end of the
-agent's run sends no notices.
+conversation sends no notices.
 
-**An agent can have 64 terminals open.** Opening another fails with an error
+**64 terminals can be open at once.** Opening another fails with an error
 that names the limit, and nothing starts; no open terminal is ended for it.
 
 ### Terminal notices
@@ -1033,7 +1026,7 @@ and the reason in the UI language.
 
 ### Finished work
 
-omp reports a main agent's final stop through `session_stop`, with its last
+omp reports the main agent's final stop through `session_stop`, with its last
 response. Before the first notices that arrive after such a stop go out, the
 dispatcher decides once whether that response means the task is completely
 finished:
@@ -1056,9 +1049,8 @@ silently:
 | `steps_end`, `steps_silent`, `input_wait`, `program_status` (blocked or done), `terminal_notification` | Nothing |
 
 A run that starts during the decision discards it, and the notices go into
-that run. Subagents, aborted runs and runs awaiting background work
-have no final response and are never decided; a subagent's terminals and their
-notices end with its run.
+that run. Aborted runs and runs awaiting background work
+have no final response and are never decided.
 
 The plugin setting `stop` picks the detector:
 
@@ -1163,7 +1155,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 - **Leftover processes:** when the main process exits, everything it left in
   the terminal ends with it, `nohup`'d, SIGHUP-ignoring and background jobs of
   an interactive shell included. `kill_session`, a `timeout` and the end of the
-  agent's run reach the same processes. A process that started a session of its
+  conversation reach the same processes. A process that started a session of its
   own (`setsid`) has left the terminal and is not touched.
 - **A closed terminal** never crashes the host; a write to it answers `terminal_closed`.
 - **Esc** breaks the current wait but leaves the session running; a
@@ -1171,7 +1163,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 - **Operations** of one terminal never mix: a `terminal_steps` call waits until
   another one still running in the foreground has returned, and is refused while
   operations are in the background, unless it presses only `key Ctrl+c`.
-- **The end of a run** sends SIGTERM and SIGHUP to every terminal of the agent
+- **The end of the conversation** sends SIGTERM and SIGHUP to every open terminal
   and SIGKILLs survivors after 1s. An interactive shell ends at once; so does a
   program that handles SIGTERM but not SIGHUP, before its cleanup is done. A
   call that is still preparing its terminal then starts nothing.
@@ -1309,7 +1301,7 @@ Every session runs in ConPTY through Bun's native `Bun.Terminal`.
 src/
 ├── index.ts              # tool registration, event handlers
 ├── session.ts            # ExecSession: spawn, read, write, kill, log file, state
-├── session-store.ts      # SessionStore: an agent's open terminals
+├── session-store.ts      # SessionStore: the open terminals
 ├── terminal-job.ts       # a terminal as an omp job: registration, its status lines and screen as progress, its status and last screen at the end, cancels from omp
 ├── collect.ts            # CollectResult: screen, final screen or none
 ├── long-wait.ts          # event-driven waits (collection, shutdown, kill)
@@ -1335,9 +1327,8 @@ src/
 ├── step-report.ts        # how operations ended, as result and notice lines
 ├── omp-presentation.ts   # omp host detection, bash-renderer delegation, the bash/steps/kill cards, theme appearance
 ├── nodes.ts              # node construction and external text cleaned for nodes
-├── host-internals.ts     # every omp-internal module and instance this plugin reaches (agent registry/lifecycle, AgentSession's job manager, the Console's pty-console)
+├── host-internals.ts     # every omp-internal module and instance this plugin reaches (agent registry, AgentSession's job manager, the Console's pty-console)
 ├── shell-host.ts         # omp's cmd.exe test, loaded at factory time
-├── agent-run.ts          # when the run of an agent is open and when it ends, from omp's agent registry, lifecycle and jobs
 ├── session-binding.ts    # activation-local AgentSession identity for bash settings, stop detectors and the terminals' job manager
 ├── tern-terminal-hud.ts  # the Console over one terminal, the `/terminals` command
 ├── terminal-record.ts    # terminal ids and records: where a conversation keeps them, their files, open and closed
@@ -1346,7 +1337,7 @@ src/
 ├── terminal-image.ts     # terminal screenshots (SVG → PNG)
 ├── terminal-notice.ts    # terminal notice ADT, formatter and the one dispatcher: run-held, merged, stop-gated
 ├── terminal-lifecycle.ts # how a terminal ended: normal or abnormal return, and the abnormal-return notice
-├── terminal-opener.ts    # how other plugins open a terminal for the agent that calls their tool
+├── terminal-opener.ts    # how other plugins open a terminal for the main agent
 ├── compact-handoff-wiring.ts # Compaction handoff PTY terminal table & notice barrier
 ├── stop-config.ts        # `omp.settings` stop config: stop mode, judge prompt, notice template
 ├── plugin-settings.ts    # native plugin settings (`omp.settings`), `backend` among them, read via omp's getPluginSettings

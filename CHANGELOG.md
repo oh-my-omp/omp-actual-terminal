@@ -6,6 +6,9 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- **Breaking:** only the main agent has terminals, with or without a UI. A subagent has omp's own `bash` and none of `terminal_steps`, `monitor`, `set_on_exit`, `list_sessions` and `kill_session`; it can read the conversation's terminals at `term://`, and other plugins cannot open a terminal in it
+- **Breaking:** `omp --tools` rejects the names of the five terminal tools; the main agent has them without naming them
+- **Breaking:** terminals that 0.22 closed at the end of a subagent's run are no longer listed at `term://` or readable there; their files stay in the conversation's `terminal.d/`
 - Updated the shared copy of `compact-handoff.ts` to oh-my-omp/shared@6a9fb87.
 
 ## [0.22.1] - 2026-12-26

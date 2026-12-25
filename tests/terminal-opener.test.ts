@@ -3,7 +3,7 @@ import { describe, it, type TestContext } from "node:test";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { type LaunchedTerminal, type TerminalLaunch, type TerminalOpener, terminalOpener } from "../src/terminal-opener.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
-import { createHarness, type Harness, type HarnessOptions, OmpAgents, subagent, textOf, waitFor } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, subagent, textOf, waitFor } from "./harness.ts";
 
 const ECHO = `echo ready; while IFS= read -r line; do echo "got:$line"; done`;
 
@@ -47,7 +47,7 @@ describe("a terminal another plugin opens", { skip: IS_WINDOWS }, () => {
 		assert.match(textOf(opened), /got:first/);
 		assert.deepEqual([opened.details?.terminal?.cols, opened.details?.terminal?.rows], [100, 20]);
 		assert.deepEqual(
-			h.omp.jobs.getRunningJobs().map(({ label }) => label),
+			h.jobs.getRunningJobs().map(({ label }) => label),
 			["Remote"],
 		);
 
@@ -73,7 +73,7 @@ describe("a terminal another plugin opens", { skip: IS_WINDOWS }, () => {
 		assert.equal(failed.isError, true);
 		assert.equal(failed.details?.exit_code, 3);
 		assert.match(textOf(failed), /gone/);
-		assert.deepEqual(h.omp.jobs.getRunningJobs(), []);
+		assert.deepEqual(h.jobs.getRunningJobs(), []);
 	});
 
 	it("follows the backend setting, and says why no Tern panel opened", { timeout: 20_000 }, async (t) => {
@@ -95,16 +95,6 @@ describe("a terminal another plugin opens", { skip: IS_WINDOWS }, () => {
 		);
 		assert.equal((await h.call("list_sessions", {})).details.sessions.length, 0);
 	});
-
-	it("ends with the run of the agent that opened it", { timeout: 20_000 }, async (t) => {
-		const omp = new OmpAgents();
-		omp.launch("0-Remote");
-		const h = await harness(t, { omp, agent: subagent("0-Remote") });
-		await observe(await openerOf(h).open(launch("sleep 100"), undefined));
-		omp.accept("0-Remote");
-		await omp.finishFirstRun("0-Remote");
-		assert.ok(await waitFor(() => h.omp.jobs.getRunningJobs().length === 0));
-	});
 });
 
 describe("an opener", { skip: IS_WINDOWS }, () => {
@@ -112,8 +102,8 @@ describe("an opener", { skip: IS_WINDOWS }, () => {
 		const h = await harness(t);
 		const before = openerOf(h);
 		await h.emit({ type: "session_switch", reason: "new", previousSessionFile: undefined });
-		await assert.rejects(before.open(launch("sleep 100"), undefined), /run has ended; no terminal opened/);
-		assert.deepEqual(h.omp.jobs.getRunningJobs(), []);
+		await assert.rejects(before.open(launch("sleep 100"), undefined), /conversation has ended; no terminal opened/);
+		assert.deepEqual(h.jobs.getRunningJobs(), []);
 		assert.ok((await openerOf(h).open(launch("sleep 100"), undefined)).id);
 	});
 
@@ -129,6 +119,12 @@ describe("an opener", { skip: IS_WINDOWS }, () => {
 			[terminal.id],
 		);
 		assert.match((await h.call("terminal_steps", { job_id: terminal.id, steps: "line still" })).details.output, /got:still/);
+	});
+
+	it("is not provided to a subagent", async (t) => {
+		openerOf(await harness(t));
+		const child = await harness(t, { agent: subagent("Kid") });
+		assert.equal(terminalOpener(child.context), undefined);
 	});
 
 	it("is withdrawn when the plugin shuts down", async () => {

@@ -3,15 +3,17 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
-import { BUILTIN_TOOLS, Settings, type ToolSession } from "@oh-my-pi/pi-coding-agent";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
 
+import { ExecSession } from "../src/session.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
+import { recordPlace } from "../src/terminal-record.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
 import { createHarness, type Harness, subagent, waitFor } from "./harness.ts";
-import type { HolderRequest } from "./terminal-holder.worker.ts";
+import type { ReadRequest } from "./terminal-reader.worker.ts";
+import { type Reading, readIn } from "./terminal-reading.ts";
 
 if (!IS_WINDOWS) await rasterizeSvg(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="16"/>'), 8, 16);
 const root = mkdtempSync(join(tmpdir(), "terminal-record-"));
@@ -24,27 +26,6 @@ function artifactsOf(sessionManager: SessionManager): string {
 	const dir = sessionManager.getArtifactsDir();
 	assert.ok(dir !== null);
 	return dir;
-}
-
-interface Reading {
-	readonly content: string;
-	readonly notes: string;
-}
-
-async function readIn(artifactsDir: string | null, url: string): Promise<Reading> {
-	const session: ToolSession = {
-		cwd: process.cwd(),
-		hasUI: false,
-		getSessionFile: () => null,
-		getSessionSpawns: () => null,
-		getArtifactsDir: () => artifactsDir,
-		settings: Settings.isolated({}),
-	};
-	const read = await BUILTIN_TOOLS.read(session);
-	assert.ok(read !== null);
-	const result = await read.execute("read-term", { path: url });
-	const [content = "", ...notes] = result.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
-	return { content, notes: notes.join("\n") };
 }
 
 async function started(t: TestContext, options: Parameters<typeof createHarness>[0]): Promise<Harness> {
@@ -159,21 +140,26 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		assert.match(reading.notes, /\[closed: exited exit_code=5\]/);
 	});
 
-	it("let one agent read another agent's terminal and list both with their owners", async (t) => {
+	it("are read and listed by a subagent, which can neither write to nor end the main agent's terminal", async (t) => {
 		const sessionManager = persisted("shared");
-		const parent = await started(t, { sessionManager });
-		const { omp } = parent;
-		omp.launch("Kid");
-		const child = await started(t, { sessionManager, omp, agent: subagent("Kid") });
-		const own = await open(parent, "echo parent-text; sleep 600");
-		const kid = await open(child, "echo kid-text; sleep 600");
-		const dir = artifactsOf(sessionManager);
-		assert.match((await readIn(dir, kid.url)).content, /kid-text/);
-		await child.shutdown();
-		const list = (await readIn(dir, "term://")).content;
+		const main = await started(t, { sessionManager });
+		const child = await started(t, { sessionManager, agent: subagent("Kid") });
+		const running = await open(main, "echo main-text; exec cat");
+		const ended = await open(main, "echo ended-text");
+		assert.match(await child.readUrl(running.url), /main-text/);
+		assert.match(await child.readUrl(ended.url), /ended-text/);
+		const list = await child.readUrl("term://");
 		assert.match(list, /\(1 open, 1 closed\)/);
-		assert.match(list, new RegExp(`term://${own.id} .*agent=Main \\[open\\]`));
-		assert.match(list, new RegExp(`term://${kid.id} .*agent=Kid \\[closed: `));
+		assert.match(list, new RegExp(`${running.url} .*agent=Main \\[open\\]`));
+		assert.match(list, new RegExp(`${ended.url} .*agent=Main \\[closed: `));
+
+		const owned = /not_terminal_owner: .*agent Main/;
+		await assert.rejects(child.writeUrl(running.url, "from-kid"), owned);
+		await assert.rejects(child.writeUrl(`${running.url}/kill`, ""), owned);
+		const { details } = await main.call("terminal_steps", { job_id: running.id, steps: "line from-main\nidle 300ms" });
+		assert.equal(details.running, true);
+		assert.match(details.output, /from-main/);
+		assert.doesNotMatch(await child.readUrl(running.url), /from-kid/);
 	});
 
 	it("give every opening its own id, also after closing and in a resumed conversation", async (t) => {
@@ -251,36 +237,45 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 	});
 });
 
-describe("a terminal held by another thread", { skip: IS_WINDOWS }, () => {
+describe("a terminal the main thread holds", { skip: IS_WINDOWS }, () => {
 	for (const [name, artifactsDir] of [
 		["with a session file", mkdtempSync(join(tmpdir(), "terminal-thread-"))],
 		["without a session file", null],
 	] as const) {
-		it(`is read live, and after that thread is gone, ${name}`, async () => {
-			const worker = new Worker(new URL("./terminal-holder.worker.ts", import.meta.url).href);
-			const ask = (request: HolderRequest): Promise<string> => {
-				const answered = Promise.withResolvers<string>();
-				worker.onmessage = (event: MessageEvent<string>) => answered.resolve(event.data);
+		it(`is read from another thread, open and closed, ${name}`, async () => {
+			const worker = new Worker(new URL("./terminal-reader.worker.ts", import.meta.url).href);
+			const read = (url: string): Promise<Reading> => {
+				const answered = Promise.withResolvers<Reading>();
+				worker.onmessage = (event: MessageEvent<Reading>) => answered.resolve(event.data);
 				worker.onerror = (event) => answered.reject(new Error(event.message));
-				worker.postMessage(request);
+				worker.postMessage({ artifactsDir, url } satisfies ReadRequest);
 				return answered.promise;
 			};
+			const session = ExecSession.spawn({
+				command: ["/bin/sh", "-c", "printf 'held here'; sleep 600"],
+				shell: "/bin/sh",
+				displayCommand: "holder",
+				title: "holder",
+				cwd: "/",
+				env: process.env,
+				agentId: "Main",
+				records: () => recordPlace(artifactsDir, ""),
+			});
+			const url = session.terminalUrl;
 			try {
-				InternalUrlRouter.resetForTests();
-				await initializeTerminalUrls();
-				const url = await ask({ kind: "open", artifactsDir });
-				const live = await readIn(artifactsDir, `${url}:raw`);
-				assert.equal(live.content, "held elsewhere");
-				assert.match(live.notes, /of agent Kid \[open\]/);
-				assert.match((await readIn(artifactsDir, "term://")).content, new RegExp(`${url} .*agent=Kid \\[open\\]`));
-				await ask({ kind: "close" });
-				worker.terminate();
-				const closed = await readIn(artifactsDir, `${url}:raw`);
-				assert.equal(closed.content, "held elsewhere");
-				assert.match(closed.notes, /of agent Kid \[closed: /);
+				assert.ok(await waitFor(() => session.liveSnapshot()?.text.includes("held here") === true));
+				const live = await read(`${url}:raw`);
+				assert.equal(live.content, "held here");
+				assert.match(live.notes, /of agent Main \[open\]/);
+				assert.match((await read("term://")).content, new RegExp(`${url} .*agent=Main \\[open\\]`));
+				session.kill();
+				await session.release();
+				const closed = await read(`${url}:raw`);
+				assert.equal(closed.content, "held here");
+				assert.match(closed.notes, /of agent Main \[closed: /);
 			} finally {
+				session.kill("SIGKILL");
 				worker.terminate();
-				InternalUrlRouter.resetForTests();
 				if (artifactsDir !== null) rmSync(artifactsDir, { recursive: true, force: true });
 			}
 		});

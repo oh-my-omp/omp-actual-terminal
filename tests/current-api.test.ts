@@ -6,7 +6,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { activate } from "../src/index.ts";
 import { stubExtensionApi, stubExtensionContext } from "../src/omomp-shared/host-stub.ts";
-import { MAIN_AGENT, OmpAgents, uiContext } from "./harness.ts";
+import { createHarness, MAIN_AGENT, subagent, uiContext } from "./harness.ts";
 import { stubBoundSession, stubTerminalHost } from "./stub-shell.ts";
 
 test("session startup preserves builtin bash without a keep-builtin-bash flag", async () => {
@@ -22,7 +22,7 @@ test("session startup preserves builtin bash without a keep-builtin-bash flag", 
 	const { handlers, flags } = await loadExtensionFromFactory(
 		(pi) => {
 			pi.getFlag = () => assert.fail("startup must not require a builtin-bash flag");
-			activate(pi, () => "dark", host, new OmpAgents().host);
+			activate(pi, () => "dark", host);
 		},
 		cwd,
 		new EventBus(),
@@ -57,6 +57,32 @@ test("session startup preserves builtin bash without a keep-builtin-bash flag", 
 	}
 });
 
+test("the main agent gets the terminal tools and bash at its first session_start, and keeps those through later ones", async () => {
+	const h = await createHarness();
+	const { tools } = h.extension;
+	assert.equal(tools.size, 0);
+	await h.start();
+	try {
+		const registered = new Map(tools);
+		assert.deepEqual([...registered.keys()].sort(), ["bash", "kill_session", "list_sessions", "monitor", "set_on_exit", "terminal_steps"]);
+		await h.start();
+		await h.emit({ type: "session_switch", reason: "new", previousSessionFile: undefined });
+		await h.emit({ type: "session_branch", reason: "branch", previousSessionFile: undefined });
+		assert.equal(tools.size, registered.size);
+		for (const [name, tool] of registered) assert.equal(tools.get(name), tool, `${name} was registered again`);
+	} finally {
+		await h.shutdown();
+	}
+});
+
+test("a subagent gets no tool from the plugin", async () => {
+	const h = await createHarness({ agent: subagent("Kid") });
+	await h.start();
+	await h.emit({ type: "agent_start" });
+	assert.deepEqual([...h.extension.tools.keys()], []);
+	await h.shutdown();
+});
+
 test("a rejected run-event registration fails activation rather than selecting a legacy fallback", () => {
 	const pi = stubExtensionApi({
 		events: new EventBus(),
@@ -68,5 +94,5 @@ test("a rejected run-event registration fails activation rather than selecting a
 			if (event === "agent_end") throw new Error("registration rejected");
 		},
 	});
-	assert.throws(() => activate(pi, () => "dark", stubTerminalHost(), new OmpAgents().host), /registration rejected/);
+	assert.throws(() => activate(pi, () => "dark", stubTerminalHost()), /registration rejected/);
 });

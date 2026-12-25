@@ -3,16 +3,17 @@ import { afterEach, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { type AsyncJob, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { IS_WINDOWS, resolveWindowsShell } from "../../src/shell.ts";
-import { createHarness, type Harness, MAIN_AGENT, OmpAgents, waitFor } from "../../tests/harness.ts";
+import { createHarness, type Harness, MAIN_AGENT, waitFor } from "../../tests/harness.ts";
 
 const SHELL = IS_WINDOWS ? resolveWindowsShell("bash") : "/bin/sh";
 const live = new Set<Harness>();
 
-async function started(omp = new OmpAgents()) {
-	const h = await createHarness({ omp });
+async function started(maxRunningJobs = 100) {
+	const jobs = new AsyncJobManager({ maxRunningJobs });
+	const h = await createHarness({ jobs });
 	live.add(h);
 	await h.start();
-	return { h, jobs: omp.jobs };
+	return { h, jobs };
 }
 
 afterEach(async () => {
@@ -24,7 +25,7 @@ async function start(h: Harness, command: string, title = "job test"): Promise<{
 	const { details } = await h.call("bash", { pty: true, title, command, shell: SHELL, yield_time_ms: 250 });
 	const id = details.job_id;
 	assert.ok(id, JSON.stringify(details));
-	const row = h.omp.jobs.getAllJobs({ ownerId: MAIN_AGENT.id }).find((job) => job.process?.command === command);
+	const row = h.jobs.getAllJobs({ ownerId: MAIN_AGENT.id }).find((job) => job.process?.command === command);
 	assert.ok(row, `no row for ${command}`);
 	return { id, row };
 }
@@ -144,9 +145,7 @@ describe("terminals as omp jobs", () => {
 	});
 
 	it("leaves no job row and no eviction record for a call that returned the terminal's exit inline", async () => {
-		const omp = new OmpAgents();
 		const jobs = new AsyncJobManager({ maxRunningJobs: 100, retentionMs: 100 });
-		Object.defineProperty(omp, "jobs", { value: jobs });
 		const registered: string[] = [];
 		const register = jobs.register.bind(jobs);
 		jobs.register = (...args) => {
@@ -154,7 +153,7 @@ describe("terminals as omp jobs", () => {
 			registered.push(id);
 			return id;
 		};
-		const h = await createHarness({ omp });
+		const h = await createHarness({ jobs });
 		live.add(h);
 		await h.start();
 		const quick = await h.call("bash", { pty: true, title: "quick", command: "printf hello-from-pty", shell: SHELL, yield_time_ms: 5000 });
@@ -205,7 +204,7 @@ describe("terminals as omp jobs", () => {
 	});
 
 	it("returns omp's limit error verbatim and starts nothing at capacity", async () => {
-		const { h } = await started(new OmpAgents(1));
+		const { h } = await started(1);
 		await start(h, "sleep 30");
 		const { details } = await h.call("bash", { pty: true, title: "over", command: "echo never-started", shell: SHELL, yield_time_ms: 250 });
 		assert.equal(details.job_id, undefined);
