@@ -11,7 +11,7 @@ if (endpoint === undefined) throw new Error("tern-runner: missing endpoint");
 
 const link = createConnection(endpoint);
 let child: SpawnedChild | undefined;
-let terminalClosed = false;
+let ended = false;
 let ending = false;
 
 function panelSize(): PanelSize {
@@ -21,7 +21,7 @@ function panelSize(): PanelSize {
 async function end(signal: NodeJS.Signals): Promise<void> {
 	if (ending) return;
 	ending = true;
-	if (child !== undefined && !terminalClosed) {
+	if (child !== undefined && !ended) {
 		child.kill(signal);
 		await Bun.sleep(KILL_GRACE_MS);
 		child.kill("SIGKILL");
@@ -31,7 +31,7 @@ async function end(signal: NodeJS.Signals): Promise<void> {
 }
 
 function panelClosed(): void {
-	if (!terminalClosed && !ending) sendMessage(link, { kind: "panel_closed" });
+	if (!ended && !ending) sendMessage(link, { kind: "panel_closed" });
 	void end("SIGHUP");
 }
 
@@ -54,10 +54,9 @@ function start({ command, cwd, env, title }: PanelStart): void {
 		if (IS_WINDOWS && endsWithStartupTitle(chunk, command[0] ?? "")) showTitle();
 		sendBytes(link, chunk);
 	});
-	spawned.onProcessExit((exit) => sendMessage(link, { kind: "process_exit", exit }));
-	spawned.onExit(() => {
-		terminalClosed = true;
-		sendMessage(link, { kind: "terminal_closed" });
+	spawned.onExit((exitCode, signal, failureMessage) => {
+		ended = true;
+		sendMessage(link, { kind: "ended", exit: { exitCode, signal, failureMessage } });
 	});
 	process.stdin.on("data", (data: Buffer) => spawned.write(data));
 	process.stdout.on("resize", () => {

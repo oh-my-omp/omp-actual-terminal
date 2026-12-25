@@ -21,12 +21,17 @@ async function noticeRenderer(): Promise<MessageRenderer> {
 
 const notices: TerminalNotice[] = [
 	{
-		identity: { jobId: "bg_13", title: "R5\tapply\u001b[31m", terminalUrl: "term://bg_13-fake", logPath: "/tmp/bg_13.log" },
+		identity: {
+			terminalId: "0f3c9a5d7b21",
+			title: "R5\tapply\u001b[31m",
+			terminalUrl: "term://0f3c9a5d7b21",
+			logPath: "/tmp/0f3c9a5d7b21.log",
+		},
 		body: { kind: "exit_wake", command: "make apply", cwd: "/tmp", elapsedMs: 2000, exitCode: 3, signal: null, failure: null },
 	},
 	{
-		identity: { jobId: "bg_14", title: "watch logs", terminalUrl: undefined, logPath: undefined },
-		body: { kind: "reclaimed", outcome: undefined, cause: { kind: "capacity", cap: 8, signalled: true } },
+		identity: { terminalId: "5e8d2b1c4a90", title: "watch logs", terminalUrl: undefined, logPath: undefined },
+		body: { kind: "abnormal_return", command: "npm run watch", reason: "exit_code=1" },
 	},
 ];
 
@@ -73,13 +78,9 @@ describe("omp-actual-terminal-notice renderer", () => {
 		const items = rows(root);
 		assert.equal(items.length, 2);
 		assert.equal(items[0]!.k, "R5 apply");
-		assert.deepEqual(items[0]!.v, [{ t: "bg_13", s: "code" }, { t: "  " }, { t: "exited (exit_code=3) after 2s; on_exit wake" }]);
+		assert.deepEqual(items[0]!.v, [{ t: "0f3c9a5d7b21", s: "code" }, { t: "  " }, { t: "exited (exit_code=3) after 2s; on_exit wake" }]);
 		assert.equal(items[1]!.k, "watch logs");
-		assert.deepEqual(items[1]!.v, [
-			{ t: "bg_14", s: "code" },
-			{ t: "  " },
-			{ t: "reclaimed: the session cap (8) evicted it as least recently used" },
-		]);
+		assert.deepEqual(items[1]!.v, [{ t: "5e8d2b1c4a90", s: "code" }, { t: "  " }, { t: "returned abnormally: exit_code=1" }]);
 	});
 
 	it("follows the omomp language at render time", async () => {
@@ -90,7 +91,7 @@ describe("omp-actual-terminal-notice renderer", () => {
 		const items = rows(root);
 		assert.deepEqual(
 			items.map((item) => (item.v as readonly { readonly t: string }[])[2]!.t),
-			["已退出（退出码=3），耗时 2秒；on_exit 唤醒", "已回收：会话上限（8）按最近最少使用规则淘汰了它"],
+			["已退出（退出码=3），耗时 2秒；on_exit 唤醒", "异常返回：exit_code=1"],
 		);
 	});
 
@@ -98,6 +99,6 @@ describe("omp-actual-terminal-notice renderer", () => {
 		const renderer = await noticeRenderer();
 		assert.equal(rendered(renderer, undefined), undefined);
 		assert.equal(rendered(renderer, { notices: [] }), undefined);
-		assert.equal(rendered(renderer, { notices: [{ job_id: "bg_1", title: "t", body: { kind: "exit_wake" } }] }), undefined);
+		assert.equal(rendered(renderer, { notices: [{ job_id: "0f3c9a5d7b21", title: "t", body: { kind: "exit_wake" } }] }), undefined);
 	});
 });

@@ -1,28 +1,62 @@
-import { randomUUID } from "node:crypto";
+import { type RecordPlace, readFinalScreen, readLogText, readRecord, type TerminalRecord } from "./terminal-record.ts";
+import { decodeProjection, encodeProjection, type TerminalProjection } from "./terminal-screen.ts";
+import { answerThreads, askThreads } from "./thread-exchange.ts";
 
-import type { TerminalProjection, TerminalScreen } from "./terminal-screen.ts";
-
-export type TerminalResource =
-	| { readonly kind: "live"; readonly id: string; readonly screen: TerminalScreen; readonly onRead?: () => void }
-	| { readonly kind: "frozen"; readonly id: string; readonly projection: TerminalProjection; readonly onRead?: () => void };
-
-interface TerminalRegistry {
-	readonly resources: Map<string, TerminalResource>;
-	resolveKeyById?: (jobId: string) => string | undefined;
+export interface TerminalOperations {
+	writeStdin(content: string, toolCallId?: string, signal?: AbortSignal): Promise<{ text: string; isError: boolean }>;
+	kill(signal: string | undefined): Promise<{ text: string; killed: boolean }>;
+	setOnExit(policy: "wake" | "none"): string;
+	cancelMonitor(): string;
 }
 
-const registrySymbol = Symbol.for("omp-actual-terminal.terminal-resources");
-const processGlobal = globalThis as typeof globalThis & { [registrySymbol]?: TerminalRegistry };
-processGlobal[registrySymbol] ??= { resources: new Map() };
-export const terminalRegistry: TerminalRegistry = processGlobal[registrySymbol];
-
-export function setTerminalIdResolver(resolver: ((jobId: string) => string | undefined) | undefined): void {
-	terminalRegistry.resolveKeyById = resolver;
+export interface OpenTerminal {
+	readonly id: string;
+	readonly agentId: string;
+	readonly project: () => TerminalProjection;
+	operations: TerminalOperations | undefined;
 }
+
+const openSymbol = Symbol.for("omp-actual-terminal.open-terminals");
+const threadGlobal = globalThis as typeof globalThis & { [openSymbol]?: Map<string, OpenTerminal> };
+threadGlobal[openSymbol] ??= new Map();
+const openTerminals: Map<string, OpenTerminal> = threadGlobal[openSymbol];
+
+export function holdOpen(terminal: OpenTerminal): void {
+	openTerminals.set(terminal.id, terminal);
+}
+
+export function dropOpen(id: string): void {
+	openTerminals.delete(id);
+}
+
+export function openTerminal(id: string): OpenTerminal | undefined {
+	return openTerminals.get(id);
+}
+
+answerThreads("open-terminals", (question) => {
+	switch (question.kind) {
+		case "presence":
+			return openTerminals.has(question.id) ? { kind: "presence" } : undefined;
+		case "screen": {
+			const terminal = openTerminals.get(question.id);
+			return terminal === undefined ? undefined : { kind: "screen", screen: encodeProjection(terminal.project()) };
+		}
+		case "hold":
+		case "record":
+		case "records":
+			return undefined;
+	}
+});
 
 export class TerminalResourceError extends Error {
 	constructor(
-		readonly code: "unknown_terminal" | "invalid_terminal_target" | "terminal_page_out_of_range",
+		readonly code:
+			| "unknown_terminal"
+			| "terminal_closed"
+			| "not_terminal_owner"
+			| "invalid_terminal_target"
+			| "terminal_page_out_of_range"
+			| "no_final_screen",
 		message: string,
 	) {
 		super(`${code}: ${message}`);
@@ -30,68 +64,53 @@ export class TerminalResourceError extends Error {
 	}
 }
 
-export function registerTerminal(id: string, screen: TerminalScreen, onRead?: () => void): string {
-	const key = `${id}-${randomUUID()}`;
-	terminalRegistry.resources.set(key, { kind: "live", id, screen, onRead });
-	return key;
+export type TerminalReading =
+	| { readonly kind: "open"; readonly record: TerminalRecord; readonly projection: TerminalProjection }
+	| { readonly kind: "closed"; readonly record: TerminalRecord; readonly projection: TerminalProjection }
+	| { readonly kind: "cut_off"; readonly record: TerminalRecord; readonly log: string };
+
+function unknownTerminal(id: string): TerminalResourceError {
+	return new TerminalResourceError("unknown_terminal", `This conversation has no terminal ${id}; read term:// lists its terminals.`);
 }
 
-export function resolveTerminalKey(idOrKey: string): string {
-	if (terminalRegistry.resources.has(idOrKey)) return idOrKey;
-	const activeKey = terminalRegistry.resolveKeyById?.(idOrKey);
-	if (activeKey !== undefined && terminalRegistry.resources.has(activeKey)) return activeKey;
-	let matchedKey: string | undefined;
-	for (const [key, resource] of terminalRegistry.resources) {
-		if (resource.id === idOrKey) matchedKey = key;
+export function closedTerminal(id: string): TerminalResourceError {
+	return new TerminalResourceError(
+		"terminal_closed",
+		`Terminal ${id} is closed and takes no more operations; read term://${id} for its record.`,
+	);
+}
+
+export async function refusedTerminal(place: RecordPlace, id: string, caller: string | undefined): Promise<TerminalResourceError> {
+	const record = await readRecord(place, id);
+	if (record === undefined) return unknownTerminal(id);
+	if (record.agentId === caller || !(await isOpen(record))) return closedTerminal(id);
+	return new TerminalResourceError(
+		"not_terminal_owner",
+		`Terminal ${id} belongs to agent ${record.agentId}, and only that agent operates it; reading term://${id} works for every agent.`,
+	);
+}
+
+export async function readTerminal(place: RecordPlace, id: string): Promise<TerminalReading> {
+	const record = await readRecord(place, id);
+	if (record === undefined) throw unknownTerminal(id);
+	if (record.state.kind === "open") {
+		const held = openTerminal(id);
+		if (held !== undefined) return { kind: "open", record, projection: held.project() };
+		if (record.ompPid === process.pid) {
+			const answer = await askThreads({ kind: "screen", id });
+			if (answer?.kind === "screen") return { kind: "open", record, projection: decodeProjection(answer.screen) };
+		}
 	}
-	if (matchedKey !== undefined) return matchedKey;
-	throw new TerminalResourceError("unknown_terminal", `No retained terminal exists for ${idOrKey}.`);
+	const settled = (await readRecord(place, id)) ?? record;
+	const projection = settled.state.kind === "closed" ? await readFinalScreen(place, id) : undefined;
+	if (projection !== undefined) return { kind: "closed", record: settled, projection };
+	return { kind: "cut_off", record: settled, log: (await readLogText(place, id)) ?? "" };
 }
 
-export function noteTerminalRead(idOrKey: string): void {
-	try {
-		const key = resolveTerminalKey(idOrKey);
-		terminalRegistry.resources.get(key)?.onRead?.();
-	} catch {
-		/* the owner's bookkeeping must not fail a read */
-	}
-}
-
-export function detachTerminalReader(key: string): void {
-	const resource = terminalRegistry.resources.get(key);
-	if (resource?.onRead) terminalRegistry.resources.set(key, { ...resource, onRead: undefined });
-}
-
-export function getTerminalResource(idOrKey: string): TerminalResource {
-	const key = resolveTerminalKey(idOrKey);
-	const resource = terminalRegistry.resources.get(key);
-	if (!resource) throw new TerminalResourceError("unknown_terminal", `No retained terminal exists for ${idOrKey}.`);
-	return resource;
-}
-
-export function readTerminal(idOrKey: string): TerminalProjection {
-	const resource = getTerminalResource(idOrKey);
-	switch (resource.kind) {
-		case "live":
-			return resource.screen.project();
-		case "frozen":
-			return resource.projection;
-	}
-}
-
-export function freezeTerminal(key: string): void {
-	const live = terminalRegistry.resources.get(key);
-	if (!live || live.kind === "frozen") return;
-	terminalRegistry.resources.set(key, { kind: "frozen", id: live.id, projection: live.screen.project(), onRead: live.onRead });
-}
-
-/**
- * Shutdown may discard unfinished live projections, never frozen or other
- * activations' resources.
- */
-export function discardLiveTerminal(key: string): boolean {
-	if (terminalRegistry.resources.get(key)?.kind !== "live") return false;
-	return terminalRegistry.resources.delete(key);
+export async function isOpen(record: TerminalRecord): Promise<boolean> {
+	if (record.state.kind === "closed") return false;
+	if (openTerminal(record.id) !== undefined) return true;
+	return record.ompPid === process.pid && (await askThreads({ kind: "presence", id: record.id })) !== undefined;
 }
 
 export type TerminalReadTarget =

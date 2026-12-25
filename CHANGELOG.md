@@ -4,6 +4,27 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a terminal ends with the run of the agent that opened it: when a subagent hands in its result, fails or is stopped, and when the main agent's conversation is switched, forked or branched or omp quits. An open terminal no longer outlives its subagent
+- **Breaking:** the `job_id` a `bash` call with `pty: true` returns is random and never reused, and it is the only address of a terminal in the tools, notices, `list_sessions`, `/terminals` and `term://`; the ids on omp's jobs page and titles no longer address one
+- Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
+- `write_stdin`, `monitor`, `set_on_exit` and `kill_session` say that the agent's own open terminal of another plugin, such as a container session, is open, and name its `term://` address
+- A terminal closes as soon as its main process exits, and the processes it left in the background end with it
+- `title` is optional for terminals; without it the command is the label
+- With 64 terminals open, opening another fails instead of ending an older one
+- `list_sessions` lists only the calling agent's open terminals; `read term://` lists all of them, closed ones included
+- A Tern panel closes as soon as its command ends
+- A terminal's history, final screen and log are kept with the conversation instead of the system temp directory: its `term://` address stays readable after it closes and after omp restarts, for every agent of the conversation, and ends with the terminal's command, directory, times and ending
+- `read term://` lists the terminals of every agent in the conversation, open and closed, with their owner
+- The compaction prompt no longer names background jobs by a fixed `bg_N` form
+
+### Removed
+
+- The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting
+- Terminals of an idle subagent surviving until it is woken again
+- The compression, 7-day retention and 256 MiB quota for terminal logs in the system temp directory; new logs are deleted with their conversation
+
 ## [0.21.0] - 2026-12-25
 
 ### Added

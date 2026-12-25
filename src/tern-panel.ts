@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { ChildEvents, killChild, type SpawnedChild, signalChildGroup } from "./pty.ts";
+import { ChildEvents, type SpawnedChild, signalTerminal } from "./pty.ts";
 import { IS_WINDOWS, isFile } from "./shell.ts";
 import { type PanelSize, type PanelStart, type RunnerReport, readFrames, sendBytes, sendMessage } from "./tern-link.ts";
 
@@ -104,7 +104,6 @@ function serveRunner(link: Socket, opened: { resolve(child: SpawnedChild): void;
 	const resizeHandlers = new Set<(size: PanelSize) => void>();
 	const closedHandlers = new Set<() => void>();
 	let pid: number | undefined;
-	let released = false;
 
 	const panelClosed = (): void => {
 		for (const handler of closedHandlers) handler();
@@ -125,40 +124,28 @@ function serveRunner(link: Socket, opened: { resolve(child: SpawnedChild): void;
 			case "panel_closed":
 				panelClosed();
 				return;
-			case "process_exit":
-				events.exited(message.exit);
-				return;
-			case "terminal_closed":
-				events.closeTerminal();
-				if (released) link.end();
+			case "ended":
+				events.end(message.exit);
+				link.end();
 				return;
 		}
 	};
 	const childOf = (childPid: number, { cols, rows }: PanelSize): SpawnedChild => ({
 		pid: childPid,
-		get processExited() {
-			return events.processExit !== undefined;
-		},
-		get processExit() {
-			return events.processExit;
-		},
-		write: (data) => events.processExit === undefined && sendBytes(link, data),
+		write: (data) => !events.ended && sendBytes(link, data),
 		resize: () => false,
 		onData: (handler) => events.onData(handler),
-		onExit: (handler) => events.onExit(handler),
-		onProcessExit: (handler) => events.onProcessExit(handler),
-		kill: (signal = "SIGTERM") => {
-			if (!events.finalized) killChild(childPid, events.processExit !== undefined, signal);
+		onExit: (handler) => {
+			if (events.ended) queueMicrotask(() => events.onExit(handler));
+			else events.onExit(handler);
 		},
-		signalGroup: (signal) => signalChildGroup(childPid, signal),
+		kill: (signal = "SIGTERM") => {
+			if (!events.ended) signalTerminal(childPid, false, signal);
+		},
 		panel: {
 			size: { cols, rows },
 			onResize: (handler) => void resizeHandlers.add(handler),
 			onClosed: (handler) => void closedHandlers.add(handler),
-			release: () => {
-				released = true;
-				if (events.finalized) link.end();
-			},
 		},
 	});
 
@@ -166,10 +153,9 @@ function serveRunner(link: Socket, opened: { resolve(child: SpawnedChild): void;
 	link.on("error", () => {});
 	link.on("close", () => {
 		opened.reject(new Error("the panel closed before its command started"));
-		if (pid === undefined || events.finalized) return;
+		if (pid === undefined || events.ended) return;
 		panelClosed();
-		killChild(pid, events.processExit !== undefined, "SIGKILL");
-		if (events.processExit === undefined) events.exited({ exitCode: null, signal: "SIGKILL" });
-		events.closeTerminal();
+		signalTerminal(pid, false, "SIGKILL");
+		events.end({ exitCode: null, signal: "SIGKILL" });
 	});
 }

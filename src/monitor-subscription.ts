@@ -22,7 +22,7 @@ export interface MonitorSession {
 	readonly exitCode: number | null;
 	readonly signal: string | null;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 	readonly lastOutputAt: number;
 	liveSnapshot(): TerminalSnapshot | undefined;
 	subscribeMonitor(
@@ -52,7 +52,6 @@ export interface MonitorStatus {
 export class MonitorError extends Error {
 	constructor(
 		readonly code:
-			| "unknown_job"
 			| "job_not_running"
 			| "invalid_condition"
 			| "invalid_judge"
@@ -363,7 +362,7 @@ export class MonitorSubscription implements MonitorListener {
 			return;
 		}
 		const identity = {
-			jobId: this.session.id,
+			terminalId: this.session.id,
 			title: this.session.title,
 			terminalUrl: this.session.terminalUrl,
 			logPath: this.session.logPath,

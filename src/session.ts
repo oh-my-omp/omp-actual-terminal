@@ -1,16 +1,31 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { type CollectResult, type FinalScreenOutput, NO_OUTPUT, type NoOutput } from "./collect.ts";
 import { detectInputPrompt, inputWaitNotice } from "./input-wait.ts";
-import { SessionLog, sessionLogName } from "./log-archive.ts";
 import { waitForExitOrDeadline } from "./long-wait.ts";
 import type { MonitorListener, MonitorSourceHandle, MonitorStart } from "./monitor-subscription.ts";
 import { Gate, Notify } from "./notify.ts";
-import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type ProcessExit, type SpawnedChild, spawnChild } from "./pty.ts";
+import { DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, type SpawnedChild, spawnChild } from "./pty.ts";
+import { SessionLog } from "./session-log.ts";
 import type { NoticeAlert } from "./terminal-notice.ts";
 import { type ProtocolSummary, TerminalProtocolState } from "./terminal-protocol-state.ts";
-import { detachTerminalReader, discardLiveTerminal, freezeTerminal, readTerminal, registerTerminal } from "./terminal-resource.ts";
-import { type StyledScreen, type TerminalAppearance, TerminalScreen, type TerminalSnapshot } from "./terminal-screen.ts";
+import {
+	closeRecord,
+	logPathOf,
+	newTerminalId,
+	openRecord,
+	prepareRecords,
+	type RecordCause,
+	type RecordPlace,
+	readRecord,
+	type TerminalRecord,
+} from "./terminal-record.ts";
+import { dropOpen, holdOpen, openTerminal, type TerminalOperations } from "./terminal-resource.ts";
+import {
+	type StyledScreen,
+	type TerminalAppearance,
+	type TerminalProjection,
+	TerminalScreen,
+	type TerminalSnapshot,
+} from "./terminal-screen.ts";
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -26,6 +41,8 @@ export interface SessionSpawnOptions {
 	rows?: number;
 	displayCommand?: string; // human-readable command for list_sessions/UI
 	title: string;
+	agentId: string;
+	records: () => RecordPlace;
 	appearance?: () => TerminalAppearance;
 	inputWait?: InputWaitOptions;
 	onProtocolAlert?: (alert: NoticeAlert) => void;
@@ -52,7 +69,10 @@ export interface SessionState {
 }
 
 export class ExecSession {
-	readonly id: string;
+	readonly id = newTerminalId();
+	readonly agentId: string;
+	private readonly conversationRecords: () => RecordPlace;
+	private records: RecordPlace;
 	readonly command: readonly string[];
 	readonly shell: string;
 	readonly displayCommand: string;
@@ -60,15 +80,16 @@ export class ExecSession {
 	readonly cwd: string;
 	readonly startedAt: number;
 	readonly pid: number | undefined;
-	readonly logPath: string;
 	/** The size the call started the terminal with; a Console that resized it restores this size on leaving. */
 	readonly size: { readonly cols: number; readonly rows: number };
 	private log: SessionLog | undefined;
 	private feeding: ScreenFeed | undefined;
 
 	private screen: TerminalScreen | undefined;
-	private terminalKey: string | undefined;
-	private terminalFinalized: Promise<void> | undefined;
+	private record: TerminalRecord | undefined;
+	private endCause: RecordCause = { kind: "exit" };
+	private finalProjection: TerminalProjection | undefined;
+	private recordClosed: Promise<void> | undefined;
 	readonly outputNotify = new Notify();
 	readonly outputClosed = new Gate();
 	private readonly exitedAc = new AbortController();
@@ -88,30 +109,28 @@ export class ExecSession {
 		exitedAt: null,
 	};
 	private readonly exitListeners = new Set<(session: ExecSession) => void>();
-	private readonly readListeners = new Set<() => void>();
 	private readonly protocol: TerminalProtocolState;
-	private lastUsedAt: number;
 	private child!: SpawnedChild;
 
-	private constructor(id: string, opts: SessionSpawnOptions) {
-		this.id = id;
+	private constructor(opts: SessionSpawnOptions) {
+		this.agentId = opts.agentId;
+		this.conversationRecords = opts.records;
+		this.records = opts.records();
 		this.command = opts.command;
 		this.shell = opts.shell;
 		this.displayCommand = opts.displayCommand ?? opts.command.join(" ");
 		this.title = opts.title;
 		this.cwd = opts.cwd;
 		this.startedAt = Date.now();
-		this.lastUsedAt = this.startedAt;
 		this.lastOutputAtMs = this.startedAt;
 		this.pid = undefined; // set in `start`
-		this.logPath = join(tmpdir(), sessionLogName(id));
 		this.size = opts.child?.panel?.size ?? { cols: opts.cols ?? DEFAULT_PTY_COLS, rows: opts.rows ?? DEFAULT_PTY_ROWS };
 		this.protocol = new TerminalProtocolState({
 			attached: () => this.attachments > 0,
 			onWake: (body, current) => {
 				opts.onProtocolAlert?.({
 					notice: {
-						identity: { jobId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
+						identity: { terminalId: this.id, title: this.title, terminalUrl: this.terminalUrl, logPath: this.logPath },
 						body,
 					},
 					current,
@@ -120,37 +139,41 @@ export class ExecSession {
 		});
 	}
 
-	static spawn(id: string, opts: SessionSpawnOptions): ExecSession {
-		const self = new ExecSession(id, opts);
+	static spawn(opts: SessionSpawnOptions): ExecSession {
+		const self = new ExecSession(opts);
 
 		try {
-			self.log = SessionLog.open(
-				self.logPath,
-				(err) => {
-					// The child is
-					// still running: record the failure and stop mirroring writes, but
-					// do NOT mark the session exited — that would make it unkillable
-					// (kill() no-ops once hasExited) and orphan the process.
-					self.recordFailure(`log stream error: ${err?.message ?? err}`);
-					self.log = undefined;
-				},
-				{
-					raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
-					visibleScreen: (point) => {
-						switch (point.kind) {
-							case "leave":
-								self.feedScreenTo(point.offset);
-								break;
-							case "exit":
-								break;
-						}
-						const snapshot = self.screen?.snapshot();
-						return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
-					},
-				},
-			);
+			prepareRecords(self.records);
+			const { logPath } = self;
+			self.log =
+				logPath === undefined
+					? undefined
+					: SessionLog.open(
+							logPath,
+							(err) => {
+								// The child is
+								// still running: record the failure and stop mirroring writes, but
+								// do NOT mark the session exited — that would make it unkillable
+								// (kill() no-ops once hasExited) and orphan the process.
+								self.recordFailure(`log stream error: ${err?.message ?? err}`);
+								self.log = undefined;
+							},
+							{
+								raw: process.env.OMP_ACTUAL_TERMINAL_RAW_LOG === "1",
+								visibleScreen: (point) => {
+									switch (point.kind) {
+										case "leave":
+											self.feedScreenTo(point.offset);
+											break;
+										case "exit":
+											break;
+									}
+									const snapshot = self.screen?.snapshot();
+									return snapshot?.view.screen === "alternate" ? snapshot.text : undefined;
+								},
+							},
+						);
 		} catch (err) {
-			opts.child?.panel?.release();
 			opts.child?.kill("SIGKILL");
 			self.markFailure(`failed to open log file ${self.logPath}: ${errorText(err)}`);
 			self.exitedAc.abort();
@@ -186,12 +209,27 @@ export class ExecSession {
 		const screen = new TerminalScreen(cols, rows, panel ? () => {} : (reply) => void self.write(reply), opts.appearance);
 		self.screen = screen;
 		panel?.onResize((size) => self.screen?.resize(size.cols, size.rows));
-		const key = registerTerminal(id, screen, () => {
-			for (const listener of self.readListeners) listener();
+		const record: TerminalRecord = {
+			id: self.id,
+			agentId: self.agentId,
+			title: self.title,
+			command: self.displayCommand,
+			cwd: self.cwd,
+			shell: self.shell,
+			ompPid: process.pid,
+			startedAt: self.startedAt,
+			state: { kind: "open" },
+		};
+		self.record = record;
+		void openRecord(self.records, record).catch((error) => self.recordFailure(`failed to write the terminal record: ${errorText(error)}`));
+		holdOpen({
+			id: self.id,
+			agentId: self.agentId,
+			project: () => screen.project(),
+			operations: undefined,
 		});
-		self.terminalKey = key;
 		screen.onProtocolEvent((event) => self.protocol.apply(event));
-		self.terminalFinalized = self.outputClosed.closed().then(() => freezeTerminal(key));
+		void self.outputClosed.closed().then(() => self.closeRecord());
 		if (opts.inputWait) self.watchInputWait(screen, opts.inputWait);
 
 		self.child.onData((chunk) => {
@@ -266,7 +304,7 @@ export class ExecSession {
 			alerted = fingerprint;
 			onAlert({
 				notice: inputWaitNotice({
-					jobId: this.id,
+					terminalId: this.id,
 					title: this.title,
 					command: this.displayCommand,
 					prompt,
@@ -296,7 +334,63 @@ export class ExecSession {
 
 	/** The call's `timeout` ran out; the caller ends the process. */
 	recordDeadline(seconds: number): void {
+		this.noteEnd({ kind: "timeout", seconds });
 		this.recordFailure(`timeout: ended after ${seconds}s`);
+	}
+
+	get logPath(): string | undefined {
+		return logPathOf(this.records, this.id);
+	}
+
+	noteEnd(cause: RecordCause): void {
+		if (this.endCause.kind !== "exit" || this.hasExited) return;
+		this.endCause = cause;
+		switch (cause.kind) {
+			case "conversation_ended":
+			case "run_ended":
+				this.finalProjection = this.screen?.project();
+				return;
+			case "exit":
+			case "killed":
+			case "timeout":
+				return;
+		}
+	}
+
+	operatedBy(operations: TerminalOperations): void {
+		const held = openTerminal(this.id);
+		if (held !== undefined) held.operations = operations;
+	}
+
+	closeRecord(): Promise<void> {
+		this.recordClosed ??= this.writeEnding();
+		return this.recordClosed;
+	}
+
+	private async writeEnding(): Promise<void> {
+		const { record } = this;
+		if (record === undefined) return;
+		this.finalProjection ??= this.screen?.project();
+		try {
+			if ((await readRecord(this.records, this.id)) === undefined) {
+				const moved = this.conversationRecords();
+				if ((await readRecord(moved, this.id)) !== undefined) this.records = moved;
+			}
+			await closeRecord(
+				this.records,
+				record,
+				{
+					endedAt: this.exitedAt ?? Date.now(),
+					cause: this.endCause,
+					exitCode: this.exitCode,
+					signal: this.signal,
+					failure: this.failureMessage,
+				},
+				this.finalProjection,
+			);
+		} catch (error) {
+			this.recordFailure(`failed to write the terminal record: ${errorText(error)}`);
+		}
 	}
 
 	private recordFailure(message: string): void {
@@ -333,15 +427,6 @@ export class ExecSession {
 			});
 		}
 		return () => this.exitListeners.delete(listener);
-	}
-
-	onTerminalRead(listener: () => void): () => void {
-		this.readListeners.add(listener);
-		return () => this.readListeners.delete(listener);
-	}
-
-	onShellExit(listener: (exit: ProcessExit) => void): () => void {
-		return this.child?.onProcessExit(listener) ?? (() => {});
 	}
 
 	liveSnapshot(): TerminalSnapshot | undefined {
@@ -414,7 +499,7 @@ export class ExecSession {
 			drain: () => {},
 		};
 		const unsubscribeClose = this.outputClosed.subscribe(async () => {
-			await this.terminalFinalized;
+			await this.closeRecord();
 			if (!active) return;
 			handle.cancel();
 			listener.end();
@@ -451,25 +536,23 @@ export class ExecSession {
 			const screen = this.screen;
 			if (!screen) return NO_OUTPUT;
 			opts.beforeObserve?.();
-			return { kind: "screen", observation: screen.observe(), terminalUrl: this.terminalUrl };
+			return { kind: "screen", observation: screen.observe() };
 		} finally {
 			detach();
 		}
 	}
 
 	private async finalScreenOutput(): Promise<FinalScreenOutput | NoOutput> {
-		await this.terminalFinalized;
-		const key = this.terminalKey;
-		if (key === undefined) return NO_OUTPUT;
-		return { kind: "final-screen", projection: readTerminal(key), terminalUrl: `term://${key}` };
+		if (this.record === undefined) return NO_OUTPUT;
+		await this.outputClosed.closed();
+		await this.closeRecord();
+		const projection = this.finalProjection;
+		if (projection === undefined) return NO_OUTPUT;
+		return { kind: "final-screen", projection };
 	}
 
 	get terminalUrl(): string | undefined {
-		return this.terminalKey === undefined ? undefined : `term://${this.terminalKey}`;
-	}
-
-	releasePanel(): void {
-		this.child?.panel?.release();
+		return this.record === undefined ? undefined : `term://${this.id}`;
 	}
 
 	onPanelClosed(listener: () => void): void {
@@ -477,23 +560,18 @@ export class ExecSession {
 	}
 
 	async release(): Promise<void> {
-		this.releasePanel();
-		this.detachReader();
-		await this.terminalFinalized;
+		if (this.record !== undefined) {
+			await this.outputClosed.closed();
+			await this.closeRecord();
+		}
+		dropOpen(this.id);
 		this.detachScreen()?.release();
 	}
 
-	releaseForShutdown(): void {
-		this.releasePanel();
-		this.detachReader();
-		if (this.terminalKey !== undefined && discardLiveTerminal(this.terminalKey)) this.terminalKey = undefined;
+	async releaseForShutdown(): Promise<void> {
+		await this.closeRecord();
+		dropOpen(this.id);
 		this.detachScreen()?.release();
-	}
-
-	/** The retained terminal outlives the session; it must not keep reporting reads to it (or keep it reachable). */
-	private detachReader(): void {
-		this.readListeners.clear();
-		if (this.terminalKey !== undefined) detachTerminalReader(this.terminalKey);
 	}
 
 	private detachScreen(): TerminalScreen | undefined {
@@ -523,22 +601,6 @@ export class ExecSession {
 		return this.state.hasExited;
 	}
 
-	get shellExited(): boolean {
-		return this.child.processExited;
-	}
-
-	signalProcessGroup(signal: NodeJS.Signals | 0): boolean {
-		return this.child?.signalGroup(signal) ?? false;
-	}
-
-	processesRemain(): boolean {
-		return !this.hasExited || this.signalProcessGroup(0);
-	}
-
-	get shellExit(): ProcessExit | undefined {
-		return this.child?.processExit;
-	}
-
 	get exitCode(): number | null {
 		return this.state.exitCode;
 	}
@@ -561,17 +623,5 @@ export class ExecSession {
 
 	get lastOutputAt(): number {
 		return this.lastOutputAtMs;
-	}
-
-	get lastUsed(): number {
-		return this.lastUsedAt;
-	}
-
-	touch(): void {
-		this.lastUsedAt = Date.now();
-	}
-
-	terminate(signal: NodeJS.Signals = "SIGTERM"): void {
-		this.kill(signal);
 	}
 }

@@ -3,206 +3,76 @@ import { describe, it } from "node:test";
 import { SessionStore, type StoredSession } from "../src/session-store.ts";
 
 class StubSession implements StoredSession {
-	readonly id: string;
-	readonly actions: (NodeJS.Signals | "release" | "shutdown")[] = [];
+	readonly actions: "release"[] = [];
+	private readonly listeners = new Set<() => void>();
 
-	constructor(
-		id: number,
-		readonly lastUsed: number,
-		readonly hasExited = false,
-	) {
-		this.id = `bg_${id}`;
+	constructor(readonly id: string) {}
+
+	onExit(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
 	}
 
-	terminate(signal: NodeJS.Signals = "SIGTERM"): void {
-		this.actions.push(signal);
+	exit(): void {
+		for (const listener of this.listeners) listener();
 	}
 
 	release(): Promise<void> {
 		this.actions.push("release");
 		return Promise.resolve();
 	}
-
-	releaseForShutdown(): void {
-		this.actions.push("shutdown");
-	}
-}
-
-function stub(id: number, lastUsed: number, exited = false): StubSession {
-	return new StubSession(id, lastUsed, exited);
 }
 
 describe("SessionStore", () => {
-	it("insert+get+remove roundtrip", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 10, lruProtectedCount: 2 });
-		const a = stub(1, 1000);
-		store.insert(a);
-		assert.equal(store.get("bg_1"), a);
+	it("holds an inserted session until it is looked up by its id", () => {
+		const store = new SessionStore<StubSession>();
+		const session = new StubSession("0f3c9a5d7b21");
+		store.insert(session);
+		assert.equal(store.get("0f3c9a5d7b21"), session);
+		assert.deepEqual(store.values(), [session]);
 		assert.equal(store.size, 1);
-		store.remove("bg_1");
-		assert.equal(store.get("bg_1"), undefined);
+		assert.equal(store.get("5e8d2b1c4a90"), undefined);
+	});
+
+	it("keeps a live session however long it runs, and drops it at its exit with its release", () => {
+		const store = new SessionStore<StubSession>();
+		const session = new StubSession("0f3c9a5d7b21");
+		store.insert(session);
+		assert.equal(store.size, 1);
+		assert.deepEqual(session.actions, []);
+		session.exit();
+		assert.equal(store.get("0f3c9a5d7b21"), undefined);
 		assert.equal(store.size, 0);
+		assert.deepEqual(session.actions, ["release"]);
 	});
 
-	it("evicts nothing when under cap", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 5, lruProtectedCount: 2 });
-		for (let i = 1; i <= 4; i++) {
-			const { pruned } = store.insert(stub(i, 1000 + i));
-			assert.equal(pruned, undefined);
-		}
-		assert.equal(store.size, 4);
+	it("drops only the session that exits", () => {
+		const store = new SessionStore<StubSession>();
+		const first = new StubSession("0f3c9a5d7b21");
+		const second = new StubSession("5e8d2b1c4a90");
+		store.insert(first);
+		store.insert(second);
+		first.exit();
+		assert.deepEqual(store.values(), [second]);
+		assert.deepEqual(second.actions, []);
 	});
 
-	it("evicts oldest exited entry first", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 3, lruProtectedCount: 0 });
-		const a = stub(1, 2000, true);
-		const b = stub(2, 3000, true);
-		const c = stub(3, 1000);
-		store.insert(b);
-		store.insert(c);
-		store.insert(a);
-		const d = stub(4, 4000);
-		const { pruned } = store.insert(d);
-		assert.ok(pruned, "expected a pruned entry");
-		assert.equal(pruned.id, "bg_1");
-		assert.equal(store.size, 3);
-	});
-
-	it("falls back to oldest alive when no unprotected exited entries", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 3, lruProtectedCount: 1 });
-		store.insert(stub(1, 1000));
-		store.insert(stub(2, 2000));
-		store.insert(stub(3, 3000, true));
-		const d = stub(4, 4000);
-		const { pruned } = store.insert(d);
-		assert.equal(pruned?.id, "bg_1");
-	});
-
-	it("protects the N most recent entries", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 5, lruProtectedCount: 3 });
-		store.insert(stub(3, 3000, true));
-		store.insert(stub(2, 2000));
-		store.insert(stub(1, 1000));
-		store.insert(stub(4, 4000, true));
-		store.insert(stub(5, 5000, true));
-		const newEntry = stub(6, 6000);
-		const { pruned } = store.insert(newEntry);
-		assert.equal(pruned?.id, "bg_1");
-	});
-
-	it("terminates evicted session", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 1, lruProtectedCount: 0 });
-		const victim = stub(1, 1000);
-		store.insert(victim);
-		store.insert(stub(2, 2000));
-		assert.deepEqual(victim.actions, ["SIGTERM", "release"]);
-	});
-
-	it("terminateAll clears and signals each session", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 10, lruProtectedCount: 2 });
-		const a = stub(1, 1);
-		const b = stub(2, 2);
-		store.insert(a);
-		store.insert(b);
-		const drained = store.terminateAll();
-		assert.equal(drained.length, 2);
-		assert.equal(store.size, 0);
-		assert.deepEqual(a.actions, ["SIGTERM", "shutdown"]);
-		assert.deepEqual(b.actions, ["SIGTERM", "shutdown"]);
-	});
-
-	it("terminateAll excludes already-exited sessions from its returned live list while still clearing and evicting them", () => {
-		const evicted: Array<{ id: string; reason: string }> = [];
-		const store = new SessionStore<StubSession>({
-			maxSessions: 10,
-			lruProtectedCount: 2,
-			onEvict: (s, reason) => evicted.push({ id: s.id, reason }),
-		});
-		const exited = stub(1, 1000, true);
-		const live = stub(2, 2000);
-		store.insert(exited);
-		store.insert(live);
-		const drained = store.terminateAll();
-		assert.deepEqual(
-			drained.map((s) => s.id),
-			["bg_2"],
-		);
-		assert.equal(store.size, 0);
-		assert.deepEqual(exited.actions, ["shutdown"]);
-		assert.deepEqual(live.actions, ["SIGTERM", "shutdown"]);
-		assert.deepEqual(evicted.map((e) => e.id).sort(), ["bg_1", "bg_2"]);
-	});
-
-	it("onEvict callback fires for LRU and shutdown", () => {
-		const events: Array<{ id: string; reason: string }> = [];
-		const store = new SessionStore<StubSession>({
-			maxSessions: 2,
-			lruProtectedCount: 1,
-			onEvict: (s, reason) => events.push({ id: s.id, reason }),
-		});
-		store.insert(stub(1, 1000, true));
-		store.insert(stub(2, 2000));
-		store.insert(stub(3, 3000));
-		assert.deepEqual(events, [{ id: "bg_1", reason: "lru" }]);
-
-		store.terminateAll();
-		const reasons = events
-			.slice(1)
-			.map((e) => e.reason)
-			.sort();
-		assert.deepEqual(reasons, ["shutdown", "shutdown"]);
-	});
-
-	it("notifies once for inserted and stored sessions, ignores unknown removals, and unsubscribes", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 10, lruProtectedCount: 2 });
+	it("notifies once per insert and per exit, and not after unsubscribing", () => {
+		const store = new SessionStore<StubSession>();
 		const snapshots: string[][] = [];
 		const unsubscribe = store.subscribe(() => {
 			snapshots.push(store.values().map((session) => session.id));
 		});
 
-		const session = stub(1, 1000);
+		const session = new StubSession("0f3c9a5d7b21");
 		store.insert(session);
-		assert.deepEqual(snapshots, [["bg_1"]]);
+		assert.deepEqual(snapshots, [["0f3c9a5d7b21"]]);
 
-		assert.equal(store.remove("bg_999"), undefined);
-		assert.deepEqual(snapshots, [["bg_1"]], "unknown removals must not notify");
-
-		assert.equal(store.remove(session.id), session);
-		assert.deepEqual(snapshots, [["bg_1"], []]);
+		session.exit();
+		assert.deepEqual(snapshots, [["0f3c9a5d7b21"], []]);
 
 		unsubscribe();
-		store.insert(stub(2, 2000));
-		assert.deepEqual(snapshots, [["bg_1"], []], "unsubscribed listeners must not be called");
-	});
-
-	it("notifies once when an insert prunes at the cap and sees the post-prune values", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 1, lruProtectedCount: 0 });
-		store.insert(stub(1, 1000));
-
-		const snapshots: string[][] = [];
-		store.subscribe(() => {
-			snapshots.push(store.values().map((session) => session.id));
-		});
-
-		const { pruned } = store.insert(stub(2, 2000));
-		assert.equal(pruned?.id, "bg_1");
-		assert.deepEqual(snapshots, [["bg_2"]], "prune plus insert must emit one post-mutation notification");
-	});
-
-	it("notifies once after terminateAll with sessions, but not when already empty", () => {
-		const store = new SessionStore<StubSession>({ maxSessions: 10, lruProtectedCount: 2 });
-		store.insert(stub(1, 1000));
-		store.insert(stub(2, 2000));
-
-		const snapshots: string[][] = [];
-		store.subscribe(() => {
-			snapshots.push(store.values().map((session) => session.id));
-		});
-
-		assert.equal(store.terminateAll().length, 2);
-		assert.deepEqual(snapshots, [[]]);
-
-		assert.deepEqual(store.terminateAll(), []);
-		assert.deepEqual(snapshots, [[]], "an empty terminateAll must not notify");
+		store.insert(new StubSession("5e8d2b1c4a90"));
+		assert.deepEqual(snapshots, [["0f3c9a5d7b21"], []], "unsubscribed listeners must not be called");
 	});
 });

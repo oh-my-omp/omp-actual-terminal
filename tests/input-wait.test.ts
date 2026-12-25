@@ -100,17 +100,19 @@ describe("input-wait delivery", () => {
 			onSendError: (error) => errors.push(error),
 		});
 		const coordinator = new CompletionCoordinator({ notices });
-		const notice = (id: number) =>
-			inputWaitNotice({
-				jobId: `bg_${id}`,
+		const notice = (id: number) => {
+			const terminalId = id === 1 ? "0f3c9a5d7b21" : "5e8d2b1c4a90";
+			return inputWaitNotice({
+				terminalId,
 				title: `Prompt ${id}`,
 				command: "ask",
 				prompt: { kind: "inline", lines: [`alert ${id}`] },
 				screen: "normal",
 				quietMs: 5000,
-				terminalUrl: `term://bg_${id}`,
+				terminalUrl: `term://${terminalId}`,
 				logPath: "/tmp/x.log",
 			});
+		};
 		let current = true;
 		coordinator.alertNotice({ notice: notice(1), current: () => true });
 		coordinator.flushPending();
@@ -119,7 +121,7 @@ describe("input-wait delivery", () => {
 		await Promise.resolve();
 		assert.deepEqual(
 			sent.flatMap((m) => m.details.notices).map((n) => n.job_id),
-			["bg_1"],
+			["0f3c9a5d7b21"],
 		);
 		const [message] = sent;
 		assert.ok(message);

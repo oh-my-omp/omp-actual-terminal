@@ -4,6 +4,7 @@ import { parseBackend } from "../src/plugin-settings.ts";
 import { endsWithStartupTitle, type SpawnedChild } from "../src/pty.ts";
 import { ExecSession } from "../src/session.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
+import { recordPlace } from "../src/terminal-record.ts";
 import { openTernPanel, type TernPanels, ternPanels } from "../src/tern-panel.ts";
 
 interface FakePanel {
@@ -71,12 +72,14 @@ async function open(fake: FakePanel, script: string): Promise<{ child: SpawnedCh
 	const command = ["bash", "-c", script];
 	const { child, block } = await openTernPanel(fake.panels, { command, cwd: tmpdir(), env: process.env, title: "panel test" });
 	expect(block).toBe(7);
-	const session = ExecSession.spawn(`tern-${Math.random().toString(36).slice(2)}`, {
+	const session = ExecSession.spawn({
 		command,
 		shell: "bash",
 		cwd: tmpdir(),
 		env: process.env,
 		title: "panel test",
+		agentId: "Main",
+		records: () => recordPlace(null, "tern-panel-test"),
 		child,
 	});
 	return { child, session, screen: () => session.liveSnapshot()?.text ?? "" };
@@ -109,9 +112,19 @@ describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
 		session.write(Buffer.from("done\r"));
 		await until(() => session.hasExited);
 		expect(session.exitCode).toBe(7);
-		expect(fake.runner().exitCode).toBeNull();
-		session.releasePanel();
 		expect(await fake.runner().exited).toBe(0);
+	});
+
+	test("closes the panel of a command that ends at once, with its output, exit code and leftovers settled", async () => {
+		const fake = fakePanel();
+		const { session } = await open(fake, 'sleep 300 & echo "left:$!:"; exit 3');
+		const final = await session.collect({ deadlineMs: Date.now() + 8000 });
+		expect(session.exitCode).toBe(3);
+		expect(await fake.runner().exited).toBe(0);
+		if (final.kind !== "final-screen") throw new Error(`no final screen: ${final.kind}`);
+		const left = /left:(\d+):/.exec(final.projection.retainedLines.join("\n"))?.[1];
+		expect(left).toBeDefined();
+		expect(alive(Number(left))).toBe(false);
 	});
 
 	test("leaves terminal queries to the panel's terminal", async () => {
@@ -153,18 +166,6 @@ describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
 		await until(() => session.hasExited);
 		expect(session.signal).toBe("SIGKILL");
 		await until(() => !alive(child.pid));
-	});
-
-	test("a released panel waits for its command to end", async () => {
-		const fake = fakePanel();
-		const { session, screen } = await open(fake, 'echo up; while read -r line; do echo "got:$line"; done');
-		await until(() => screen().includes("up"));
-		session.releasePanel();
-		session.write(Buffer.from("still here\r"));
-		await until(() => screen().includes("got:still here"));
-		session.kill("SIGTERM");
-		expect(await fake.runner().exited).toBe(0);
-		await until(() => session.hasExited);
 	});
 
 	test("says why it did not open", async () => {

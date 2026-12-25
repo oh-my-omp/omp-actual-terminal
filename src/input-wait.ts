@@ -79,17 +79,17 @@ export function detectInputPrompt(screen: InputScreen): InputPrompt | undefined 
 }
 
 export function inputWaitNotice(input: {
-	readonly jobId: string;
+	readonly terminalId: string;
 	readonly title: string;
 	readonly command: string;
 	readonly prompt: InputPrompt;
 	readonly screen: InputScreenKind;
 	readonly quietMs: number;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 }): TerminalNotice {
 	return {
-		identity: { jobId: input.jobId, title: input.title, terminalUrl: input.terminalUrl, logPath: input.logPath },
+		identity: { terminalId: input.terminalId, title: input.title, terminalUrl: input.terminalUrl, logPath: input.logPath },
 		body: {
 			kind: "input_wait",
 			command: input.command,

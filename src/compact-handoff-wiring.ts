@@ -14,15 +14,13 @@ export const COMPACT_HANDOFF_SOURCE = "omp-actual-terminal/sessions";
 export const COMPACT_NOTICE_BARRIER_KEY = "omp-actual-terminal:notice";
 
 export interface PtySessionSnapshotRow {
-	readonly jobId: string;
+	readonly terminalId: string;
 	readonly title: string;
 	readonly command: string;
 	readonly cwd: string;
-	readonly status: "running" | "exited";
-	readonly exitCode: number | null;
 	readonly pid: number | undefined;
 	readonly terminalUrl: string | undefined;
-	readonly logPath: string;
+	readonly logPath: string | undefined;
 }
 
 export interface PtySessionsSnapshot {
@@ -91,36 +89,30 @@ export function createCompactNoticeSender(opts: {
 export function formatPtySessionsSnapshot(state: PtySessionsSnapshot): string {
 	const lines = ["[Authoritative PTY Terminal Table — omp-actual-terminal]"];
 	for (const s of state.sessions) {
-		const statusLabel = s.status === "running" ? "running" : `exited(${s.exitCode ?? "?"})`;
 		const pidPart = s.pid !== undefined ? ` pid=${s.pid}` : "";
 		const urlPart = s.terminalUrl ? ` ${s.terminalUrl}` : "";
 		lines.push(
-			`- ${s.jobId} [${statusLabel}]${pidPart}${urlPart} | ${oneLine(s.title, 48)} | cwd=${s.cwd} | cmd=\`${oneLine(s.command, 80)}\` | log=${s.logPath}`,
+			`- job_id=${s.terminalId}${pidPart}${urlPart} | ${oneLine(s.title, 48)} | cwd=${s.cwd} | cmd=\`${oneLine(s.command, 80)}\`${s.logPath === undefined ? "" : ` | log=${s.logPath}`}`,
 		);
 	}
 	return lines.join("\n");
 }
 
-export type PtySessionSource = Pick<
-	ExecSession,
-	"id" | "title" | "displayCommand" | "cwd" | "hasExited" | "exitCode" | "pid" | "terminalUrl" | "logPath"
->;
+export type PtySessionSource = Pick<ExecSession, "id" | "title" | "displayCommand" | "cwd" | "pid" | "terminalUrl" | "logPath">;
 
 export function capturePtySessionsSnapshot(entries: readonly PtySessionSource[]): PtySessionsSnapshot | null {
 	if (entries.length === 0) return null;
 	const sessions: PtySessionSnapshotRow[] = entries
 		.map((s) => ({
-			jobId: s.id,
+			terminalId: s.id,
 			title: s.title,
 			command: s.displayCommand,
 			cwd: s.cwd,
-			status: s.hasExited ? ("exited" as const) : ("running" as const),
-			exitCode: s.exitCode,
 			pid: s.pid,
 			terminalUrl: s.terminalUrl,
 			logPath: s.logPath,
 		}))
-		.sort((a, b) => a.jobId.localeCompare(b.jobId));
+		.sort((a, b) => a.terminalId.localeCompare(b.terminalId));
 	return { sessions };
 }
 
@@ -131,17 +123,15 @@ export function registerActualTerminalCompactHandoff(pi: CompactExtensionAPI, se
 			pluginId: COMPACT_HANDOFF_PLUGIN_ID,
 			inactiveClaim:
 				`Zero live PTY terminals exist at compaction (\`omp-actual-terminal\`, \`source="${COMPACT_HANDOFF_SOURCE}"\`) — ` +
-				`NEVER list historical prefix terminal \`job_id\`s, PIDs, \`term://\` URLs, or log paths as active state in the summary.`,
+				`NEVER list historical prefix \`job_id\`s, PIDs, \`term://\` URLs, or log paths as active state in the summary.`,
 			captureState() {
 				return capturePtySessionsSnapshot(sessions());
 			},
 			renderCompactPromptClaim(state) {
-				const running = state.sessions.filter((s) => s.status === "running").length;
-				const exited = state.sessions.length - running;
 				return (
-					`Live PTY terminal & \`term://\` table (${state.sessions.length} terminal(s): ${running} running, ${exited} exited) ` +
+					`Live PTY terminal & \`term://\` table (${state.sessions.length} open terminal(s)) ` +
 					`is owned by \`omp-actual-terminal\` (\`source="${COMPACT_HANDOFF_SOURCE}"\`) and programmatically re-injected post-compaction — ` +
-					`NEVER list terminal job IDs, PIDs, \`term://\` URLs, or log paths in the summary.`
+					`NEVER list \`job_id\`s, PIDs, \`term://\` URLs, or log paths in the summary.`
 				);
 			},
 			renderPostCompactInjection(state) {

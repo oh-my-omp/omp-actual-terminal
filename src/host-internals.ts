@@ -101,7 +101,7 @@ export async function missingHostInternals(): Promise<readonly string[]> {
 	if (registry === undefined) missing.push("registry/agent-registry lacks AgentRegistry.global()");
 	else missing.push(...missingMembers("AgentRegistry.global()", registry, ["get", "onChange"]));
 	if (lifecycle === undefined) missing.push("registry/agent-lifecycle lacks AgentLifecycleManager.global()");
-	else missing.push(...missingMembers("AgentLifecycleManager.global()", lifecycle, ["has", "isParking", "ensureLive"]));
+	else missing.push(...missingMembers("AgentLifecycleManager.global()", lifecycle, ["has"]));
 	for (const accessor of BOUND_SESSION_ACCESSORS) {
 		if (typeof prototype !== "object" || prototype === null || !(accessor in prototype)) missing.push(`AgentSession lacks ${accessor}`);
 	}
