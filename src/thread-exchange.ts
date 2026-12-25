@@ -5,14 +5,12 @@ import type { HeldRecord, TerminalRecord } from "./terminal-record.ts";
 export type ThreadQuestion =
 	| { readonly kind: "presence"; readonly id: string }
 	| { readonly kind: "screen"; readonly id: string }
-	| { readonly kind: "hold"; readonly conversation: string; readonly held: HeldRecord }
 	| { readonly kind: "record"; readonly conversation: string; readonly id: string }
 	| { readonly kind: "records"; readonly conversation: string };
 
 export type ThreadAnswer =
 	| { readonly kind: "presence" }
 	| { readonly kind: "screen"; readonly screen: string }
-	| { readonly kind: "hold" }
 	| { readonly kind: "record"; readonly held: HeldRecord | undefined }
 	| { readonly kind: "records"; readonly records: readonly TerminalRecord[] };
 

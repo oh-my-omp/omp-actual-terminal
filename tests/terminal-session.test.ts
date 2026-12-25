@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
-import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { type AsyncJob, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { LocalProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
 
@@ -11,7 +11,7 @@ import { sessionGroups } from "../src/session-processes.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { loadTerminalHost, type TerminalHost } from "../src/terminal-host.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
-import { createHarness, type Harness, type HarnessOptions, MAIN_AGENT, OmpAgents, textOf, waitFor } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, MAIN_AGENT, textOf, waitFor } from "./harness.ts";
 
 const realHost = await loadTerminalHost();
 
@@ -34,7 +34,7 @@ async function started(t: TestContext, options: HarnessOptions = {}): Promise<Ha
 }
 
 const SHELL = "bash --norc -i";
-const RUN_END_GRACE_MS = 1000;
+const END_GRACE_MS = 1000;
 
 async function openId(harness: Harness, params: { command: string; title?: string; yield_time_ms?: number }): Promise<string> {
 	const { details } = await harness.call("bash", { pty: true, yield_time_ms: 300, ...params });
@@ -52,7 +52,7 @@ function alive(pid: number): boolean {
 }
 
 function terminalRows(harness: Harness): AsyncJob[] {
-	return harness.omp.jobs.getAllJobs({ ownerId: MAIN_AGENT.id });
+	return harness.jobs.getAllJobs({ ownerId: MAIN_AGENT.id });
 }
 
 async function screenOf(harness: Harness, id: string, until: RegExp): Promise<string> {
@@ -191,7 +191,9 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "text x" }), /terminal_closed/);
 	});
 
-	it("ends interactive shells with the run before the SIGKILL grace is over, and keeps their screens", { timeout: 20_000 }, async (t) => {
+	it("ends interactive shells with the conversation before the SIGKILL grace is over, and keeps their screens", {
+		timeout: 20_000,
+	}, async (t) => {
 		const h = await started(t);
 		const ids = [await openId(h, { command: SHELL }), await openId(h, { command: SHELL })];
 		for (const [index, id] of ids.entries()) {
@@ -201,7 +203,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		const start = performance.now();
 		await h.shutdown();
 		const elapsed = performance.now() - start;
-		assert.ok(elapsed < RUN_END_GRACE_MS, `the run's end took ${Math.round(elapsed)} ms`);
+		assert.ok(elapsed < END_GRACE_MS, `the conversation's end took ${Math.round(elapsed)} ms`);
 		for (const [index, id] of ids.entries()) {
 			const record = await h.readUrl(`term://${id}`);
 			assert.match(record, new RegExp(`kept-4${index}`));
@@ -309,9 +311,9 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		await openId(h, { command: "sleep 600" });
 		const [row] = terminalRows(h);
 		assert.ok(row !== undefined);
-		assert.ok(h.omp.jobs.cancel(row.id, { ownerId: MAIN_AGENT.id }));
+		assert.ok(h.jobs.cancel(row.id, { ownerId: MAIN_AGENT.id }));
 		assert.ok(await waitFor(() => h.activated.store().size === 0));
-		assert.equal(h.omp.jobs.getJob(row.id)?.status, "cancelled");
+		assert.equal(h.jobs.getJob(row.id)?.status, "cancelled");
 		await Bun.sleep(400);
 		assert.deepEqual(h.notices(), []);
 		assert.equal(h.sent.length, 0);
@@ -347,7 +349,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 	});
 
 	it("is refused beyond the limit, and no open one is closed for it", { timeout: 30_000 }, async (t) => {
-		const h = await started(t, { omp: new OmpAgents(200) });
+		const h = await started(t, { jobs: new AsyncJobManager({ maxRunningJobs: 200 }) });
 		const opened = await Promise.all(Array.from({ length: 64 }, () => h.call("bash", { command: "read x", pty: true, async: true })));
 		assert.ok(opened.every(({ details }) => details.running));
 		const refused = await h.call("bash", { command: "read x", pty: true });
