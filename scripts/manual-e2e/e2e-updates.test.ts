@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-coding-agent";
-import type { ProcessUpdateDetails } from "../../src/index.ts";
+import type { ProcessUpdateDetails } from "../../src/tool-result.ts";
 import { createHarness, type Harness } from "../../tests/harness.ts";
 
 function recordUpdates() {

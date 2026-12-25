@@ -65,10 +65,18 @@ import type { SessionSeed, TerminalHost } from "./terminal-host.ts";
 import { TerminalJob } from "./terminal-job.ts";
 import { planLaunch } from "./terminal-launch.ts";
 import { identityOf, TerminalEndings } from "./terminal-lifecycle.ts";
-import { NoticeDispatcher, type NoticeGate, type NoticeMessage, type NoticeTimers, renderNoticeMessage } from "./terminal-notice.ts";
+import {
+	NoticeDispatcher,
+	type NoticeGate,
+	type NoticeMessage,
+	type NoticeTimers,
+	parseTerminalTitle,
+	renderNoticeMessage,
+} from "./terminal-notice.ts";
+import { provideOpener, type TerminalOpener } from "./terminal-opener.ts";
 import { type ProtocolSummary, protocolSummaryLines } from "./terminal-protocol-state.ts";
 import { type RecordCause, type RecordPlace, recordPlace } from "./terminal-record.ts";
-import { closedTerminal, openTerminal, refusedTerminal, type TerminalOperations, TerminalResourceError } from "./terminal-resource.ts";
+import { closedTerminal, refusedTerminal, type TerminalOperations, TerminalResourceError } from "./terminal-resource.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import type { PanelStart } from "./tern-link.ts";
 import { type OpenedPanel, openTernPanel, ternPanels } from "./tern-panel.ts";
@@ -82,12 +90,12 @@ import {
 } from "./tool-docs.ts";
 import {
 	deliveredReturn,
-	type FinalizeProcessInput,
 	finalizeKillResult,
 	finalizeProcessResult,
 	type KillResultDetails,
 	type ProcessOperation,
 	type ProcessResultDetails,
+	type ProcessUpdateDetails,
 	renderKillResultText,
 	renderProcessResultText,
 	returnedAbnormally,
@@ -97,7 +105,7 @@ import {
 const TERMINAL_WRITE_YIELD_MS = 250;
 const MAX_STEPS_BYTES = 1024 * 1024;
 const REMINDER_SCREEN_LINES = 8;
-const TERMINAL_ID_DESCRIPTION = "The random `job_id` your `bash` call with `pty: true` returned.";
+const TERMINAL_ID_DESCRIPTION = "The random `job_id` returned to you when you opened the terminal, for example by `bash` with `pty: true`.";
 const CLOSING_LIMIT_MS = 5_000;
 const SHUTDOWN_TERM_GRACE_MS = 1000;
 const SHUTDOWN_KILL_GRACE_MS = 250;
@@ -133,8 +141,6 @@ function normalizeSignal(raw: string | undefined): NodeJS.Signals {
 const textEncoder = new TextEncoder();
 
 type ResponseShape = ProcessResultDetails;
-export type ProcessUpdateDetails = Partial<ProcessResultDetails> & { pid?: number; total_bytes?: number };
-type FinalizeInput = Omit<FinalizeProcessInput, "operation">;
 
 function encode(str: string): Uint8Array {
 	return textEncoder.encode(str);
@@ -342,6 +348,8 @@ interface CallingSession {
 	readonly mainAgent: boolean;
 }
 
+type OpeningAgent = Pick<CallingSession, "cwd" | "agentId" | "records" | "mainAgent">;
+
 type PanelAttempt =
 	| { readonly kind: "off" }
 	| { readonly kind: "opened"; readonly panel: OpenedPanel }
@@ -349,7 +357,7 @@ type PanelAttempt =
 
 async function tryTernPanel(
 	ctx: ExtensionCtx,
-	caller: CallingSession,
+	caller: OpeningAgent,
 	start: PanelStart,
 	signal: AbortSignal | undefined,
 ): Promise<PanelAttempt> {
@@ -403,9 +411,6 @@ async function runTerminal(
 	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
 	toolCallId: string,
 ): Promise<ResponseShape> {
-	let backend: string | undefined;
-	const finalizeResponse = (input: FinalizeInput): ResponseShape =>
-		finalizeProcessResult({ ...input, operation: "bash", extra: { ...input.extra, backend } });
 	refuseAfterRunEnd(ctx);
 	const host = ctx.terminalHost;
 	const urlCwd = request.cwd === undefined ? undefined : host.urlPath(request.cwd);
@@ -417,9 +422,9 @@ async function runTerminal(
 	const hostCwd = cwd.kind === "host" ? cwd.path : caller.cwd;
 	const shownCwd = cwd.kind === "host" ? cwd.path : cwd.url;
 	const yieldTimeMs = request.detached ? 0 : clampYield(request.yieldTimeMs, DEFAULT_TERMINAL_YIELD_MS);
-	const wantsWake = request.onExit === "wake";
 	const setupFailure = (shell: string, failure: string): ResponseShape =>
-		finalizeResponse({
+		finalizeProcessResult({
+			operation: "bash",
 			wallTimeSec: 0,
 			collected: NO_OUTPUT,
 			terminalId: undefined,
@@ -536,40 +541,25 @@ async function runTerminal(
 	};
 	ctx.invalidateGithubCache?.(request.command);
 
-	let attempt: PanelAttempt;
-	try {
-		attempt = await tryTernPanel(ctx, caller, { command: launch.argv, cwd: hostCwd, env, title: request.label }, signal);
-	} catch (error) {
-		await dropScratch();
-		throw error;
-	}
-	const child = attempt.kind === "opened" ? attempt.panel.child : undefined;
-	if (attempt.kind === "opened") backend = `tern panel ${attempt.panel.block}`;
-	if (attempt.kind === "failed") backend = `ghostty (no Tern panel: ${attempt.reason})`;
-
 	let opened: OpenedTerminal;
 	try {
-		opened = openTerminalSession(ctx, jobs, request, {
-			command: launch.argv,
-			shell: shellLabel,
-			cwd: hostCwd,
-			shownCwd,
-			env,
-			agentId: caller.agentId,
-			records: caller.records,
-			child,
-		});
+		opened = await launchTerminal(
+			ctx,
+			jobs,
+			caller,
+			request,
+			{ command: launch.argv, shell: shellLabel, cwd: hostCwd, shownCwd, env },
+			signal,
+		);
 	} catch (error) {
-		child?.kill("SIGKILL");
 		await dropScratch();
 		throw error;
 	}
 	if (opened.kind === "refused") {
-		child?.kill("SIGKILL");
 		await dropScratch();
 		return setupFailure(shellLabel, opened.reason);
 	}
-	const { session, job } = opened;
+	const { session } = opened;
 	session.onExit(() => void dropScratch());
 	if (request.deadline.kind === "after") {
 		const seconds = request.deadline.seconds;
@@ -577,13 +567,46 @@ async function runTerminal(
 		timer.unref?.();
 		session.onExit(() => clearTimeout(timer));
 	}
+	return observeOpened(ctx, opened, {
+		yieldTimeMs,
+		notify: request.notify,
+		onExit: request.onExit,
+		shownCwd,
+		backend: opened.backend,
+		signal,
+		onUpdate,
+	});
+}
 
+function panelBackend(attempt: PanelAttempt): string | undefined {
+	switch (attempt.kind) {
+		case "off":
+			return undefined;
+		case "opened":
+			return `tern panel ${attempt.panel.block}`;
+		case "failed":
+			return `ghostty (no Tern panel: ${attempt.reason})`;
+	}
+}
+
+interface OpeningCall {
+	readonly yieldTimeMs: number;
+	readonly notify: string | undefined;
+	readonly onExit: OnExitPolicy | undefined;
+	readonly shownCwd: string;
+	readonly backend: string | undefined;
+	readonly signal: AbortSignal | undefined;
+	readonly onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined;
+}
+
+async function observeOpened(ctx: ExtensionCtx, { session, job }: RunningTerminal, call: OpeningCall): Promise<ResponseShape> {
+	const { yieldTimeMs, notify, onExit, shownCwd, backend, signal, onUpdate } = call;
+	const wantsWake = onExit === "wake";
 	const detachCall = session.attach();
 	try {
 		const start = Date.now();
 		const notifyMatched = new AbortController();
-		const monitor =
-			request.notify === undefined ? undefined : await startNotifyMonitor(ctx, session, request.notify, signal, notifyMatched);
+		const monitor = notify === undefined ? undefined : await startNotifyMonitor(ctx, session, notify, signal, notifyMatched);
 		const deadlineMs = start + yieldTimeMs;
 		const pollStream = startStreaming(session, "bash", onUpdate, deadlineMs, signal);
 		let collected = await session.collect({
@@ -604,7 +627,8 @@ async function runTerminal(
 			if (wantsWake) ctx.coordinator.register(session);
 			ctx.endings.track(session);
 		}
-		return finalizeResponse({
+		return finalizeProcessResult({
+			operation: "bash",
 			wallTimeSec: (Date.now() - start) / 1000,
 			collected,
 			totalBytes: session.totalBytesSeen,
@@ -616,10 +640,11 @@ async function runTerminal(
 			logPath: session.logPath,
 			cwd: shownCwd,
 			shell: session.shell,
-			command: request.command,
+			command: session.displayCommand,
 			yieldTimeMs,
 			extra: {
-				on_exit: request.onExit,
+				backend,
+				on_exit: onExit,
 				...(ended
 					? wantsWake
 						? { completion_delivery: "direct" as const, tool_time_utc: nowUtcIso() }
@@ -640,17 +665,55 @@ interface SessionLaunch {
 	readonly shell: string;
 	readonly cwd: string;
 	readonly shownCwd: string;
-	readonly env: Readonly<Record<string, string>>;
-	readonly agentId: string;
-	readonly records: () => RecordPlace;
-	readonly child: SpawnedChild | undefined;
+	readonly env: NodeJS.ProcessEnv;
 }
 
-type OpenedTerminal =
-	| { readonly kind: "open"; readonly session: ExecSession; readonly job: TerminalJob }
-	| { readonly kind: "refused"; readonly reason: string };
+type SessionRequest = Pick<TerminalRequest, "command" | "label" | "cols" | "rows">;
 
-function openTerminalSession(ctx: ExtensionCtx, jobs: AsyncJobManagerApi, request: TerminalRequest, launch: SessionLaunch): OpenedTerminal {
+interface RunningTerminal {
+	readonly session: ExecSession;
+	readonly job: TerminalJob;
+}
+
+type Refused = { readonly kind: "refused"; readonly reason: string };
+type OpenedSession = ({ readonly kind: "open" } & RunningTerminal) | Refused;
+type OpenedTerminal = ({ readonly kind: "open"; readonly backend: string | undefined } & RunningTerminal) | Refused;
+
+async function launchTerminal(
+	ctx: ExtensionCtx,
+	jobs: AsyncJobManagerApi,
+	agent: OpeningAgent,
+	request: SessionRequest,
+	launch: SessionLaunch,
+	signal: AbortSignal | undefined,
+): Promise<OpenedTerminal> {
+	refuseAfterRunEnd(ctx);
+	const full = limitRefusal(ctx);
+	if (full !== undefined) return { kind: "refused", reason: full };
+	const attempt = await tryTernPanel(
+		ctx,
+		agent,
+		{ command: launch.command, cwd: launch.cwd, env: launch.env, title: request.label },
+		signal,
+	);
+	const child = attempt.kind === "opened" ? attempt.panel.child : undefined;
+	let opened: OpenedSession | undefined;
+	try {
+		opened = openTerminalSession(ctx, jobs, agent, request, launch, child);
+	} finally {
+		if (opened?.kind !== "open") child?.kill("SIGKILL");
+	}
+	return opened.kind === "open" ? { ...opened, backend: panelBackend(attempt) } : opened;
+}
+
+function openTerminalSession(
+	ctx: ExtensionCtx,
+	jobs: AsyncJobManagerApi,
+	agent: OpeningAgent,
+	request: SessionRequest,
+	launch: SessionLaunch,
+	child: SpawnedChild | undefined,
+): OpenedSession {
 	refuseAfterRunEnd(ctx);
 	const full = limitRefusal(ctx);
 	if (full !== undefined) return { kind: "refused", reason: full };
@@ -682,9 +745,9 @@ function openTerminalSession(ctx: ExtensionCtx, jobs: AsyncJobManagerApi, reques
 		rows: request.rows !== undefined ? clamp(Math.floor(request.rows), MIN_PTY_ROWS, MAX_PTY_ROWS) : undefined,
 		displayCommand: request.command,
 		title: request.label,
-		agentId: launch.agentId,
-		records: launch.records,
-		child: launch.child,
+		agentId: agent.agentId,
+		records: agent.records,
+		child,
 		appearance: ctx.appearance,
 		inputWait: { quietMs: INPUT_WAIT_QUIET_MS, onAlert: (alert) => ctx.coordinator.alertNotice(alert) },
 		onProtocolAlert: (alert) => ctx.coordinator.alertNotice(alert),
@@ -718,6 +781,62 @@ function openTerminalSession(ctx: ExtensionCtx, jobs: AsyncJobManagerApi, reques
 		);
 	}
 	return { kind: "open", session, job };
+}
+
+function openerFor(ctx: ExtensionCtx, jobs: AsyncJobManagerApi | undefined, agent: OpeningAgent): TerminalOpener {
+	return {
+		open: async (launch, openSignal) => {
+			if (jobs === undefined) {
+				throw new Error("omp-actual-terminal: this session has no omp job manager, and every terminal is an omp job; no terminal opened.");
+			}
+			const opened = await launchTerminal(
+				ctx,
+				jobs,
+				agent,
+				{
+					command: launch.displayCommand,
+					label: parseTerminalTitle(launch.title) ?? launch.displayCommand,
+					cols: launch.cols,
+					rows: launch.rows,
+				},
+				{
+					command: launch.command,
+					shell: launch.shell,
+					cwd: launch.cwd,
+					shownCwd: launch.cwd,
+					env: launch.env,
+				},
+				openSignal,
+			);
+			if (opened.kind === "refused") throw new Error(`omp-actual-terminal: ${opened.reason}`);
+			const { session, backend } = opened;
+			return {
+				id: session.id,
+				observe: async ({ input, yieldTimeMs, signal, onUpdate }) => {
+					if (input !== undefined && input !== "") session.write(encode(input));
+					return processResult(
+						await observeOpened(ctx, opened, {
+							yieldTimeMs: clampYield(yieldTimeMs, DEFAULT_TERMINAL_YIELD_MS),
+							notify: undefined,
+							onExit: undefined,
+							shownCwd: launch.cwd,
+							backend,
+							signal,
+							onUpdate,
+						}),
+					);
+				},
+			};
+		},
+	};
+}
+
+function processResult(shape: ResponseShape): AgentToolResult<ResponseShape> {
+	return {
+		content: [{ type: "text", text: renderProcessResultText(shape) }],
+		details: shape,
+		...(returnedAbnormally(shape) ? { isError: true } : {}),
+	};
 }
 
 /** `notify` on a terminal call: a monitor with its regex as `condition` and every other option at its default. */
@@ -1356,6 +1475,7 @@ export function activate(
 		void ending.finally(() => endings.delete(ending));
 	};
 	let unwatchRun: (() => void) | undefined;
+	let withdrawOpener: (() => void) | undefined;
 	registerActualTerminalCompactHandoff(pi, () => ctx.store.values());
 	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => renderNoticeMessage(message.details));
 
@@ -1387,6 +1507,15 @@ export function activate(
 		}
 		endRun({ kind: "conversation_ended" });
 		ctx.ui = eventCtx.ui;
+		withdrawOpener?.();
+		withdrawOpener = provideOpener(eventCtx.agent.id, (callCtx) =>
+			openerFor(ctx, jobsOf(binding), {
+				cwd: callCtx.cwd,
+				agentId: callCtx.agent.id,
+				records: () => conversationRecords(callCtx),
+				mainAgent: subagentId === undefined,
+			}),
+		);
 		unwatchRun?.();
 		unwatchRun =
 			subagentId === undefined ? undefined : watchRun(agentHost, jobsOf(binding), subagentId, () => endRun({ kind: "run_ended" }));
@@ -1427,6 +1556,8 @@ export function activate(
 	});
 
 	pi.on("session_shutdown", async () => {
+		withdrawOpener?.();
+		withdrawOpener = undefined;
 		unwatchRun?.();
 		unwatchRun = undefined;
 		activeSessionManager = undefined;
@@ -1440,10 +1571,6 @@ export function activate(
 	const ownTerminal = async (eventCtx: ExtensionContext, terminalId: string): Promise<ExecSession> => {
 		const session = ctx.store.get(terminalId);
 		if (session !== undefined) return session;
-		const closing = ctx.store.closing().some(({ id }) => id === terminalId);
-		if (!closing && openTerminal(terminalId)?.agentId === agentId) {
-			throw new Error(`Terminal ${terminalId} is open, but this tool cannot reach it; write to term://${terminalId} instead.`);
-		}
 		throw await refusedTerminal(conversationRecords(eventCtx), terminalId, agentId);
 	};
 
@@ -1495,11 +1622,7 @@ export function activate(
 								onUpdate,
 								toolCallId,
 							);
-							return {
-								content: [{ type: "text", text: renderProcessResultText(shape) }],
-								details: shape,
-								...(returnedAbnormally(shape) ? { isError: true } : {}),
-							};
+							return processResult(shape);
 						}
 					}
 				},
@@ -1524,12 +1647,7 @@ export function activate(
 					localProtocolOptions: eventCtx.localProtocolOptions,
 					skills: binding.kind === "bound" ? binding.session.skills : undefined,
 				});
-				const shape = await runSteps(ctx, await ownTerminal(eventCtx, params.job_id), steps, signal, onUpdate, toolCallId);
-				return {
-					content: [{ type: "text", text: renderProcessResultText(shape) }],
-					details: shape,
-					...(returnedAbnormally(shape) ? { isError: true } : {}),
-				};
+				return processResult(await runSteps(ctx, await ownTerminal(eventCtx, params.job_id), steps, signal, onUpdate, toolCallId));
 			},
 		} satisfies ToolDefinition<typeof terminalStepsParameters> & { docTopics(): Readonly<Record<string, string>> }),
 	);
