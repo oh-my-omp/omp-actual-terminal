@@ -10,6 +10,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- **Breaking:** `terminal_steps` no longer accepts `interrupt`; a first line of `key Ctrl+c` stops an earlier call's background operations and presses Ctrl+c in the program, and `steps_running` and the reminder name it
 - **Breaking:** a terminal ends with the run of the agent that opened it: when a subagent hands in its result, fails or is stopped, and when the main agent's conversation is switched, forked or branched or omp quits. An open terminal no longer outlives its subagent
 - **Breaking:** the `job_id` a `bash` call with `pty: true` returns is random and never reused, and it is the only address of a terminal in the tools, notices, `list_sessions`, `/terminals` and `term://`; the ids on omp's jobs page and titles no longer address one
 - Only the agent that opened a terminal can operate it. An unknown id, a closed terminal and another agent's terminal each get an error of their own, from the tools and from writes to `term://`; every agent can still read it
@@ -31,6 +32,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Removed
 
+- **Breaking:** the `interrupt` operation of `terminal_steps`, which stopped background operations without sending anything to the program
 - **Breaking:** `write_stdin` with its `chars` and `chars_b64` parameters; `terminal_steps` replaces it
 - The read reminders, the reclaim notices and the waiting time of ended terminals, with the `notice.graceReclaim` plugin setting
 - Terminals of an idle subagent surviving until it is woken again

@@ -183,8 +183,6 @@ export class StepRun {
 				return this.quiet(action.ms, Number.POSITIVE_INFINITY);
 			case "sleep":
 				return this.pause(action.ms);
-			case "interrupt":
-				return true;
 		}
 	}
 
@@ -279,7 +277,7 @@ export class StepsBusyError extends Error {
 
 	constructor(terminalId: string, at: Step) {
 		super(
-			`steps_running: terminal ${terminalId} still runs earlier operations in the background, now at line ${at.line}: ${at.source}. Nothing was sent. Wait for their notice, or start the new operations with a line \`interrupt\` to stop them first.`,
+			`steps_running: terminal ${terminalId} still runs earlier operations in the background, now at line ${at.line}: ${at.source}. Nothing was sent. Wait for their notice, or start the new operations with \`key Ctrl+c\`, which stops them and interrupts the program.`,
 		);
 		this.name = "StepsBusyError";
 	}

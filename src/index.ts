@@ -57,7 +57,7 @@ import { chooseShell, IS_WINDOWS, resolveBinary, resolveWindowsShell, type Termi
 import { noShellHost, type ShellHost } from "./shell-host.ts";
 import { outcomeReport, placeOf, type StepPlace, type StepsReport } from "./step-report.ts";
 import { STEP_FOREGROUND_MS, StepRun, StepRuns } from "./step-run.ts";
-import { parseSteps, type Step } from "./steps.ts";
+import { parseSteps, type Step, startsWithInterruptKey } from "./steps.ts";
 import { DEFAULT_STOP_CONFIG, loadStopConfig, type StopConfig } from "./stop-config.ts";
 import { detectStop } from "./stop-gate.ts";
 import { renderStopConfigReason, renderStopReason } from "./stop-reasons.ts";
@@ -165,7 +165,7 @@ const terminalStepsParameters = Type.Object(
 			Type.Optional(
 				Type.String({
 					description:
-						"Operations, one per line, run in order: `line TEXT` types TEXT and presses Enter; `text TEXT` types without Enter; `key Up Ctrl+c`; `paste <<END` … `END`; `hex 1b 5b 41`; `expect TEXT` or `expect /regex/` waits for new output and must not match text you typed before it; `idle 2s`; `sleep 500ms`; `exit` waits for the end; `interrupt`, first line only, stops operations still in the background. Text is literal, without escapes. Mutually exclusive with file.",
+						"Operations, one per line, run in order: `line TEXT` types TEXT and presses Enter; `text TEXT` types without Enter; `key Up Ctrl+c`; `paste <<END` … `END`; `hex 1b 5b 41`; `expect TEXT` or `expect /regex/` waits for new output and must not match text you typed before it; `idle 2s`; `sleep 500ms`; `exit` waits for the end. While earlier operations are in the background, only a call whose first line is `key Ctrl+c` runs: it stops them and interrupts the program. Text is literal, without escapes. Mutually exclusive with file.",
 				}),
 			),
 		),
@@ -814,7 +814,7 @@ async function runSteps(
 	toolCallId: string,
 ): Promise<ResponseShape> {
 	const start = Date.now();
-	const { run, interrupted } = await ctx.steps.start(session.id, steps[0]!.action.kind === "interrupt", () => {
+	const { run, interrupted } = await ctx.steps.start(session.id, startsWithInterruptKey(steps), () => {
 		signal?.throwIfAborted();
 		ctx.coordinator.beginObservation(session.id, toolCallId);
 		return new StepRun(session, steps, (bytes) => ctx.endings.noteInput(session.id, bytes));

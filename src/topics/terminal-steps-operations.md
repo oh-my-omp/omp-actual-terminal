@@ -29,7 +29,6 @@ Each line is one operation: its name, one space, then its value. The value is li
 | `idle 2s` | Waits until the terminal has printed nothing for 2 s. |
 | `sleep 500ms` | Waits that long. Durations take `ms`, `s`, `m`, `h`. |
 | `exit` | Waits until the terminal ends. |
-| `interrupt` | First line only: stops operations of an earlier call that are still in the background. It sends nothing to the program; use `key Ctrl+c` for that. |
 
 All lines are checked first. If one is wrong, nothing is sent and the error lists every wrong line.
 
@@ -45,7 +44,7 @@ All lines are checked first. If one is wrong, nothing is sent and the error list
 
 - The screen, like a `bash` call with `pty: true`, and a `steps:` line. When the last operation is input, the call returns after the terminal has been quiet for 1 s.
 - After 10 s the unfinished operations go on in the background and the call returns with the line they are at. One notice reports how they end, with the screen. Do other work or end your turn; do not poll. There is no deadline, and one reminder is sent when an operation has waited 20 minutes.
-- While operations are in the background, another `terminal_steps` on that terminal fails with `steps_running`. Wait for the notice, or start with `interrupt`.
+- While operations are in the background, another `terminal_steps` on that terminal fails with `steps_running`. Wait for the notice, or start with `key Ctrl+c`: it stops them and interrupts the program.
 - If the terminal ends first, the operations stop there. The result or notice names the line and the lines not run. An exit seen in a result consumes an armed wake.
 - `monitor` is separate and keeps working: use it for repeated matches, for a judge, or to watch without typing.
 

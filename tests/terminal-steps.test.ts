@@ -146,8 +146,9 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		const full = await open(h, FULL_SCREEN);
 		const stale = await h.call("terminal_steps", { job_id: full, steps: "expect old text" });
 		assert.equal(stale.details.steps?.state, "background");
-		const redrawn = await h.call("terminal_steps", { job_id: full, steps: "interrupt\nline next\nexpect new:next" });
-		assert.deepEqual(redrawn.details.steps, { state: "done", total: 3 });
+		const other = await open(h, FULL_SCREEN);
+		const redrawn = await h.call("terminal_steps", { job_id: other, steps: "line next\nexpect new:next" });
+		assert.deepEqual(redrawn.details.steps, { state: "done", total: 2 });
 	});
 
 	it("refuses an expect that the typed text would satisfy, whichever operations type it", { timeout: 20_000 }, async (t) => {
@@ -259,11 +260,14 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.equal(h.notices().filter(({ body }) => body.kind === "steps_end").length, 1);
 	});
 
-	it("interrupt stops the background operations and reports where", { timeout: 40_000 }, async (t) => {
+	it("a leading Ctrl+c stops the background operations, reaches the program and reports where", { timeout: 40_000 }, async (t) => {
 		const h = await harness(t);
-		const id = await open(h, ECHO);
+		const id = await open(h, "trap 'echo caught' INT; echo ready; while :; do sleep 0.1; done");
 		await h.call("terminal_steps", { job_id: id, steps: "expect never\nline not-sent" });
-		const { details, content } = await h.call("terminal_steps", { job_id: id, steps: "interrupt\nline now\nexpect got:now" });
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "line x\nkey Ctrl+c" }), /steps_running: .*`key Ctrl\+c`/);
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "key Enter Ctrl+c" }), /steps_running: /);
+		const { details, content } = await h.call("terminal_steps", { job_id: id, steps: "key Ctrl+c\nexpect caught" });
+		assert.deepEqual(details.steps, { state: "done", total: 2 });
 		assert.deepEqual(details.interrupted_step, { line: 1, source: "expect never" });
 		assert.match(content[0]?.type === "text" ? content[0].text : "", /interrupted: earlier steps stopped at line 1: expect never/);
 		await Bun.sleep(500);
