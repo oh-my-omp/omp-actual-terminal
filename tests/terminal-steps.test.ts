@@ -223,6 +223,27 @@ describe("terminal_steps", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(answered.details.steps, { state: "done", total: 2 });
 	});
 
+	it("reads the flags after a regex and keeps a path as text", { timeout: 30_000 }, async (t) => {
+		const h = await harness(t);
+		const id = await open(h, `echo ready; read -r x; echo "artifact id: 7"; read -r x; echo "in /usr/bin now"; sleep 100`);
+		const flagged = await h.call("terminal_steps", {
+			job_id: id,
+			steps: "line go\nexpect /ARTIFACT/i\nexpect /^ARTIFACT ID/gi\nexpect /id: \\d$/",
+		});
+		assert.deepEqual(flagged.details.steps, { state: "done", total: 4 });
+		const path = await h.call("terminal_steps", { job_id: id, steps: "line on\nexpect /usr/bin" });
+		assert.deepEqual(path.details.steps, { state: "done", total: 2 });
+		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "line sent\nexpect /a/ii\nexpect /(/i" }), (error: unknown) => {
+			assert.ok(error instanceof Error);
+			for (const line of [2, 3]) assert.match(error.message, new RegExp(`^line ${line}: invalid regex`, "m"));
+			return true;
+		});
+		await assert.rejects(
+			h.call("terminal_steps", { job_id: id, steps: "line Token\nexpect /token/i" }),
+			/line 2: this would match the text line 1 types/,
+		);
+	});
+
 	it("a leading expect sees what appeared since the last result", { timeout: 20_000 }, async (t) => {
 		const h = await harness(t);
 		const id = await open(h, "echo ready; sleep 1; echo later; sleep 100");

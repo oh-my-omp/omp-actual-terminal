@@ -583,7 +583,7 @@ no escapes and no quoting. Blank lines and lines starting with `#` are skipped.
 | `key NAME…` | Presses keys in order, separated by spaces. |
 | `paste <<END` | Pastes the following lines, up to a line that is only `END`; any marker word works. A program that supports bracketed paste receives them as one paste. |
 | `hex 1b 5b 41` | Sends these bytes. |
-| `expect TEXT` | Waits until a new line of output contains TEXT. `expect /REGEX/` waits for a JavaScript regex. |
+| `expect TEXT` | Waits until a new line of output contains TEXT. `expect /REGEX/` waits for a JavaScript regex; flags may follow, as in `/REGEX/i`. |
 | `idle 2s` | Waits until the terminal has printed nothing for 2 s. Durations take `ms`, `s`, `m` and `h`. |
 | `exit` | Waits until the terminal ends. |
 
