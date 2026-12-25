@@ -1098,9 +1098,10 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
   own (`setsid`) has left the terminal and is not touched.
 - **A closed terminal** never crashes the host; a write to it answers `terminal_closed`.
 - **Esc** breaks the current wait but leaves the session running.
-- **The end of a run** sends SIGTERM to every terminal of the agent and SIGKILLs
-  survivors after 1s. A `bash` call that is still preparing its terminal then
-  starts nothing.
+- **The end of a run** sends SIGTERM and SIGHUP to every terminal of the agent
+  and SIGKILLs survivors after 1s. An interactive shell ends at once; so does a
+  program that handles SIGTERM but not SIGHUP, before its cleanup is done. A
+  `bash` call that is still preparing its terminal then starts nothing.
 - **Observations** are serialized per session; streaming updates, `read term://`,
   monitor and the Tern Console never consume ordinary observations. A streaming
   update is sent every 250 ms only when the parsed screen, the exit state or
