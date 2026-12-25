@@ -237,7 +237,8 @@ its diagnostics.
 
 By default a terminal runs inside omp. With the plugin setting `backend` at
 `tern`, `bash` with `pty: true` instead opens an ordinary Tern panel to the
-right of omp's and runs the command there, in Tern's own terminal:
+right of omp's and runs the command there, in Tern's own terminal. So does a
+terminal that [another plugin](#terminal-lifecycle) opens for the agent:
 
 ```json
 { "settings": { "omp-actual-terminal": { "backend": "tern" } } }
@@ -405,7 +406,7 @@ it in the syntax of the shell the result names. To send several commands to one
 shell, start that shell as the `command`, for example `bash -i`, and type into
 it with `terminal_steps`; URL paths do not open in it.
 
-Every terminal's environment is the session shell's exports without omp's
+The environment of a terminal `bash` opens is the session shell's exports without omp's
 non-interactive overrides for its own `bash` (such as `PAGER=cat`, `TERM=dumb`
 and `CI=true`), plus `TERM=xterm-256color` and `PI_SESSION_ID`,
 `PI_SESSION_FILE` and `PI_TOOL_CALL_ID` naming the calling session and call.
@@ -418,8 +419,8 @@ metadata only and is never added to `output`.
 
 #### Init file
 
-The plugin setting `exec.initFile` names a POSIX shell script that every
-terminal's shell sources before running `command`. Its exports and aliases
+The plugin setting `exec.initFile` names a POSIX shell script that the shell of
+every terminal `bash` opens sources before running `command`. Its exports and aliases
 reach terminals only, not `bash` calls without `pty` or omp itself:
 
 ```sh
@@ -564,7 +565,7 @@ single line is a complete call.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `job_id` | string | — | Required: the `job_id` a `bash` call with `pty: true` returned to this agent. |
+| `job_id` | string | — | Required: the `job_id` returned to this agent when it opened the terminal, for example by `bash` with `pty: true`. |
 | `steps` | string | omitted | The operations. Pass exactly one of `steps` and `file`. |
 | `file` | string | omitted | A file holding the operations: a path, a relative one resolving against the session cwd, or a URL such as `local://steps.txt`. |
 
@@ -784,7 +785,7 @@ therefore examines its rendered screen once output has been quiet for 5 seconds
 and sends an `input_wait` [terminal notice](#terminal-notices) that wakes the model when all of
 these hold:
 
-- no `bash`/`terminal_steps` call is attached (its result shows the screen;
+- neither the call that opened it nor a `terminal_steps` call is attached (its result shows the screen;
   operations in the background are not attached), and
   no tool result has shown this exact screen yet;
 - the screen shows a prompt:
@@ -861,7 +862,7 @@ lines.
   nor body; a notification is accepted when it arrives outside a call and is
   not itself ignored.
 - **While a call has the terminal.** Nothing is sent for a report that arrives
-  while the `bash` call that started the terminal has not returned, or while a
+  while the call that started the terminal has not returned, or while a
   `terminal_steps` call runs (until it returns, not while its operations go on
   in the background), because
   the call's result shows the screen; such a notification does not count
@@ -933,9 +934,14 @@ anyone else with an error, and so does an id that names no open terminal:
 | `terminal_closed` | The terminal has ended; the error gives the `term://` address of its record. |
 | `not_terminal_owner` | Another agent opened it; the error names that agent. Reading it still works. |
 
-These tools operate only terminals opened with `bash`. For an open terminal of
-the same agent that another plugin opened, such as a container session, they
-say that it is open and name the `term://` address to write to.
+**Another plugin can open a terminal for the agent,** such as a shell in a
+container. It is one of the agent's terminals: the same tools type into it,
+monitor it, list it and end it, it counts towards the limit, and it follows the
+same rules for its end and its record. Its command, shell and environment come
+from that plugin, so command approval, the session's shell and the init file do
+not apply to it. The plugin calls `terminalOpener` from
+`omp-actual-terminal/src/terminal-opener.ts`; it returns nothing when
+omp-actual-terminal is not running for that agent.
 
 Reading works for every agent of the conversation, and a person can type into
 any terminal in its Console and end it there or on omp's jobs page.
@@ -965,8 +971,8 @@ in a session of its own with nothing attached, where `setsid` is installed:
 `setsid cmd >log 2>&1 </dev/null &`.
 
 **An abnormal return** (non-zero exit, signal, spawn/runtime failure, the
-call's `timeout`) sends an `abnormal_return` notice at once, unless the `bash`
-call that opened the terminal already returned it. A kill by
+call's `timeout`) sends an `abnormal_return` notice at once, unless the call
+that opened the terminal already returned it. A kill by
 `kill_session`, the Console's End or a jobs-page cancel is a normal ending, and
 so is an exit after the agent pressed `Ctrl+c` or `Ctrl+\` with
 `terminal_steps`. Later input without one of them clears that mark, so a program
@@ -1168,7 +1174,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 - **The end of a run** sends SIGTERM and SIGHUP to every terminal of the agent
   and SIGKILLs survivors after 1s. An interactive shell ends at once; so does a
   program that handles SIGTERM but not SIGHUP, before its cleanup is done. A
-  `bash` call that is still preparing its terminal then starts nothing.
+  call that is still preparing its terminal then starts nothing.
 - **Observations** are serialized per session; streaming updates, `read term://`,
   monitor and the Tern Console never consume ordinary observations. A streaming
   update is sent every 250 ms only when the parsed screen, the exit state or
@@ -1340,6 +1346,7 @@ src/
 ├── terminal-image.ts     # terminal screenshots (SVG → PNG)
 ├── terminal-notice.ts    # terminal notice ADT, formatter and the one dispatcher: run-held, merged, stop-gated
 ├── terminal-lifecycle.ts # how a terminal ended: normal or abnormal return, and the abnormal-return notice
+├── terminal-opener.ts    # how other plugins open a terminal for the agent that calls their tool
 ├── compact-handoff-wiring.ts # Compaction handoff PTY terminal table & notice barrier
 ├── stop-config.ts        # `omp.settings` stop config: stop mode, judge prompt, notice template
 ├── plugin-settings.ts    # native plugin settings (`omp.settings`), `backend` among them, read via omp's getPluginSettings

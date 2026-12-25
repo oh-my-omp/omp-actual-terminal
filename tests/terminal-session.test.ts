@@ -7,12 +7,11 @@ import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { LocalProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
 
-import { ExecSession } from "../src/session.ts";
 import { sessionGroups } from "../src/session-processes.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { loadTerminalHost, type TerminalHost } from "../src/terminal-host.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
-import { createHarness, type Harness, type HarnessOptions, MAIN_AGENT, memoryRecords, OmpAgents, textOf, waitFor } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, MAIN_AGENT, OmpAgents, textOf, waitFor } from "./harness.ts";
 
 const realHost = await loadTerminalHost();
 
@@ -250,29 +249,16 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		await assert.rejects(h.call("terminal_steps", { job_id: id, steps: "text x" }), new RegExp(`terminal_closed: .*term://${id}`));
 	});
 
-	it("does not call the agent's own open terminal of another plugin closed", { timeout: 15_000 }, async (t) => {
-		const h = await started(t);
-		const other = ExecSession.spawn({
-			command: ["sh", "-c", "cat"],
-			shell: "sh",
-			title: "container",
-			cwd: tmpdir(),
-			env: process.env,
-			agentId: MAIN_AGENT.id,
-			records: memoryRecords,
+	it("names its backend also when its shell does not start", { timeout: 15_000 }, async (t) => {
+		const socket = process.env.TERN_PANE_SOCKET;
+		delete process.env.TERN_PANE_SOCKET;
+		t.after(() => {
+			if (socket !== undefined) process.env.TERN_PANE_SOCKET = socket;
 		});
-		t.after(() => other.kill("SIGKILL"));
-		assert.match(await h.readUrl(`term://${other.id}`), /agent Main \[open/);
-		const calls = [
-			["terminal_steps", { job_id: other.id, steps: "line x" }],
-			["set_on_exit", { job_id: other.id, on_exit: "none" }],
-			["monitor", { job_id: other.id }],
-			["kill_session", { job_id: other.id }],
-		] as const;
-		for (const [tool, params] of calls) {
-			await assert.rejects(h.call(tool, params), new RegExp(`Terminal ${other.id} is open, .*write to term://${other.id} instead`), tool);
-		}
-		assert.equal(other.hasExited, false);
+		const h = await started(t, { pluginSettings: async () => ({ backend: "tern" }) });
+		const refused = await h.call("bash", { command: "echo hi", pty: true, shell: "/nonexistent/bash" });
+		assert.equal(refused.isError, true);
+		assert.equal(refused.details.backend, "ghostty (no Tern panel: omp is not running in a Tern pane)");
 	});
 
 	it("still reports an exit wake and a monitor's end after it closed", { timeout: 15_000 }, async (t) => {
