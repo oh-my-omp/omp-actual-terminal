@@ -92,7 +92,7 @@ indexed by concern:
 | Bounded process/kill details + LLM-visible text | `src/tool-result.ts` (host-compatible `truncateTail`) |
 | The operations of `terminal_steps`: line syntax, output matching and input bytes | `src/steps.ts` (`parseSteps`); reading `steps` or `file` in `readSteps` (`src/index.ts`); `tests/terminal-steps.test.ts` |
 | Key names and the bytes they send, the names and encodings of Tern's `send keys` | `src/keys.ts`; `tests/terminal-steps.test.ts` |
-| Running operations: what `expect` sees, the wait after a final input, the foreground limit, background runs, stopping them with `key Ctrl+c`, the refusal while operations run (`steps_running`) and the reminder | `src/step-run.ts` (`StepRun`, `StepRuns`); `runSteps` in `src/index.ts` |
+| Running operations: what `expect` sees, the wait after a final input, the foreground limit, background runs, the refusal of everything but `key Ctrl+c` while they run (`steps_running`) and the reminder | `src/step-run.ts` (`StepRun`, `StepRuns`); `runSteps` in `src/index.ts` |
 | How operations ended, for results, cards and the `steps_end` / `steps_silent` notices | `src/step-report.ts`; notice bodies in `src/terminal-notice.ts` |
 | Bun.Terminal backend, runtime admission, spawn preflight, signals to a terminal's processes, Windows tree-kill | `src/pty.ts` |
 | The `backend: tern` setting: a Tern panel beside omp's pane that closes when its command ends, the runner in it, the socket between them; main agent only, else and on failure the Bun.Terminal backend | `src/tern-panel.ts`, `src/tern-runner.ts` (started with omp's own Bun, `BUN_BE_BUN=1`), `src/tern-link.ts`; `ChildPanel` in `src/pty.ts`; `tryTernPanel` in `src/index.ts`; `parseBackend` in `src/plugin-settings.ts`; `tests/tern-panel.test.ts` |

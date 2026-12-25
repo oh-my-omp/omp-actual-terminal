@@ -299,7 +299,7 @@ describe("OSC protocol notices wake the agent", () => {
 			h,
 			["sleep 0.8", osc("7501;state=blocked:kind=permission:app=claude"), `touch "${printed}"`, "sleep 30"].join("; "),
 		);
-		const write = await h.call("terminal_steps", { job_id: terminalId, steps: "sleep 2s" }, { toolCallId: "write" });
+		const write = await h.call("terminal_steps", { job_id: terminalId, steps: "idle 2s" }, { toolCallId: "write" });
 		const returnedAt = Date.now();
 		assert.ok(existsSync(printed), "the OSC must have been printed while terminal_steps was collecting");
 		assert.ok(statSync(printed).mtimeMs <= returnedAt);

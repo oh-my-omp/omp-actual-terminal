@@ -469,7 +469,7 @@ function noticeLines(body: NoticeBody): readonly string[] {
 			return [
 				`last output ${formatElapsed(body.lastOutputAgoMs, "nearest")} ago`,
 				...(body.screenLines.length ? [`screen ${OUTPUT_LABEL}`, ...body.screenLines] : []),
-				"The operations stay in the background. To stop them and interrupt the program, call terminal_steps with `key Ctrl+c` as the first line. Sent once per operation.",
+				"The operations stay in the background until they are done or the terminal ends. `key Ctrl+c` still reaches the program. Sent once per operation.",
 			];
 		case "input_wait":
 			return [

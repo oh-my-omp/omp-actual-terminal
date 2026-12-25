@@ -29,7 +29,7 @@ export const StepsReportSchema = Type.Union([
 		state: Type.Literal("stopped"),
 		total: Type.Number(),
 		at: StepPlaceSchema,
-		cause: Type.Union([Type.Literal("terminal_ended"), Type.Literal("interrupted"), Type.Literal("cancelled")]),
+		cause: Type.Union([Type.Literal("terminal_ended"), Type.Literal("cancelled")]),
 		notRun: Type.Array(StepPlaceSchema),
 	}),
 ]);
@@ -57,8 +57,6 @@ function causeText(cause: StopCause): string {
 	switch (cause) {
 		case "terminal_ended":
 			return "the terminal ended before it was done";
-		case "interrupted":
-			return "interrupted";
 		case "cancelled":
 			return "cancelled";
 	}

@@ -92,7 +92,7 @@ function reply(request: UiE2eRequest): UiE2eTurn {
 		const terminalId = firstTerminalId(messages);
 		switch (drive.length) {
 			case 0:
-				return toolCall("terminal_steps", { job_id: terminalId, steps: "line ping\nexpect got:ping\nsleep 50ms" });
+				return toolCall("terminal_steps", { job_id: terminalId, steps: "line ping\nexpect got:ping\nidle 50ms" });
 			case 1:
 				return toolCall("kill_session", { job_id: terminalId });
 			case 2:
@@ -250,7 +250,7 @@ export default defineUiE2eSuite({
 				below(screen, echo, ECHO_READY, 3);
 				const background = below(screen, echo, `background · terminal ${terminalId}`);
 
-				const write = headRow(screen, "Terminal steps", `# steps → ${terminalId} line ping expect got:ping sleep 50ms`);
+				const write = headRow(screen, "Terminal steps", `# steps → ${terminalId} line ping expect got:ping idle 50ms`);
 				below(screen, write, STDIN_ECHO, 5);
 				below(screen, write, `background · terminal ${terminalId}`);
 
@@ -295,7 +295,7 @@ export default defineUiE2eSuite({
 					`the plugin drew a bash call without pty: ${JSON.stringify(headlines)}`,
 				);
 				const muted = await textsOf(screen, ".sf-tool .sf-t-muted");
-				for (const text of [`# steps → ${terminalId} line ping expect got:ping sleep 50ms`, `# kill ${terminalId} (SIGTERM)`, "killed"]) {
+				for (const text of [`# steps → ${terminalId} line ping expect got:ping idle 50ms`, `# kill ${terminalId} (SIGTERM)`, "killed"]) {
 					assert.ok(muted.includes(text), `no ${JSON.stringify(text)} in ${JSON.stringify(muted)}`);
 				}
 				const warnings = await textsOf(screen, ".sf-tool .sf-t-warning");

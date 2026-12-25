@@ -584,8 +584,7 @@ no escapes and no quoting. Blank lines and lines starting with `#` are skipped.
 | `paste <<END` | Pastes the following lines, up to a line that is only `END`; any marker word works. A program that supports bracketed paste receives them as one paste. |
 | `hex 1b 5b 41` | Sends these bytes. |
 | `expect TEXT` | Waits until a new line of output contains TEXT. `expect /REGEX/` waits for a JavaScript regex. |
-| `idle 2s` | Waits until the terminal has printed nothing for 2 s. |
-| `sleep 500ms` | Waits that long. Durations take `ms`, `s`, `m` and `h`. |
+| `idle 2s` | Waits until the terminal has printed nothing for 2 s. Durations take `ms`, `s`, `m` and `h`. |
 | `exit` | Waits until the terminal ends. |
 
 ```
@@ -601,9 +600,14 @@ key Ctrl+c
 in front with `+`: `Ctrl+c`, `Shift+Tab`, `Alt+b`. Names are not case-sensitive;
 a single capital letter is the shifted key.
 
-`key Ctrl+c` interrupts the foreground program and `key Ctrl+d` at the start of
-a line is end-of-file for a program that reads lines; programs in raw mode read
-both as keys.
+`key Ctrl+c` is Ctrl+c as in any terminal: it reaches the program, at any time,
+and does nothing else. It interrupts the foreground program, and `key Ctrl+d` at
+the start of a line is end-of-file for a program that reads lines; programs in
+raw mode read both as keys.
+
+`expect`, `idle` and `exit` hold back the next line of the call.
+[`monitor`](#monitor) is a different wait: it wakes the agent while it does
+other work.
 
 **`expect` accepts only new output:**
 
@@ -640,13 +644,8 @@ steps_notice: one notice reports how they end; do not poll
 One `steps_end` [terminal notice](#terminal-notices) then reports how they ended,
 with the screen. They have no deadline; an operation that has waited 20 minutes
 sends one `steps_silent` reminder. Until they end, another `terminal_steps` on
-that terminal fails with `steps_running`, unless its first line starts with
-`key Ctrl+c`. Such a call stops them without a notice, presses Ctrl+c in the
-program, and says where they stopped:
-
-```
-interrupted: earlier steps stopped at line 3: expect ready on
-```
+that terminal fails with `steps_running`, unless it presses only `key Ctrl+c`.
+The key then reaches the program, and the operations go on waiting.
 
 **When the terminal ends first,** the operations stop there. The result, or the
 notice, names that line and every line not run:
@@ -1180,8 +1179,7 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
   `terminal_steps` call it breaks runs no further operation.
 - **Operations** of one terminal never mix: a `terminal_steps` call waits until
   another one still running in the foreground has returned, and is refused while
-  operations are in the background, unless its first line starts with
-  `key Ctrl+c`.
+  operations are in the background, unless it presses only `key Ctrl+c`.
 - **The end of a run** sends SIGTERM and SIGHUP to every terminal of the agent
   and SIGKILLs survivors after 1s. An interactive shell ends at once; so does a
   program that handles SIGTERM but not SIGHUP, before its cleanup is done. A
