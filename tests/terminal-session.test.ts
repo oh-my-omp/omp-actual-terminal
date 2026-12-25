@@ -106,7 +106,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 		assert.ok(shell !== undefined);
 		await h.call("write_stdin", {
 			job_id: id,
-			chars: "(trap '' HUP TERM; echo bg=$BASHPID.; while :; do sleep 1; done) & echo ready.\r",
+			chars: "(trap '' HUP TERM; sh -c 'echo bg=$PPID.'; while :; do sleep 1; done) & echo ready.\r",
 		});
 		const screen = await screenOf(h, id, /bg=\d+\./);
 		const pid = Number(/bg=(\d+)\./.exec(screen)?.[1]);
@@ -160,7 +160,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 	it("ends the terminal and its background jobs at timeout, and reports an abnormal return", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
 		const { details } = await h.call("bash", {
-			command: "set -m; (trap '' HUP TERM; echo bg=$BASHPID.; while :; do sleep 1; done) & wait",
+			command: "set -m; (trap '' HUP TERM; sh -c 'echo bg=$PPID.'; while :; do sleep 1; done) & wait",
 			title: "timeout job",
 			pty: true,
 			timeout: 1,
@@ -193,7 +193,7 @@ describe("a terminal session", { skip: IS_WINDOWS }, () => {
 
 	it("answers a write_stdin while the terminal is closing with the final result", { timeout: 20_000 }, async (t) => {
 		const h = await started(t);
-		const command = "set -m; (trap '' HUP TERM; echo job=$BASHPID.; while :; do sleep 1; done) & echo main=$$.; sleep 0.5; exit 7";
+		const command = "set -m; (trap '' HUP TERM; sh -c 'echo job=$PPID.'; while :; do sleep 1; done) & echo main=$$.; sleep 0.5; exit 7";
 		const { details } = await h.call("bash", { command, pty: true, yield_time_ms: 250 });
 		const id = details.job_id;
 		assert.ok(details.running && id !== undefined, details.output);
