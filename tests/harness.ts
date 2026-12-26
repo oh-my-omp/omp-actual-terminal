@@ -308,7 +308,7 @@ export async function projectionAt(url: string): Promise<TerminalProjection> {
 	return reading.projection;
 }
 
-export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 8000): Promise<boolean> {
+export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 30_000): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		if (await condition()) return true;

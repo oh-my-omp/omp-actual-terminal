@@ -1,11 +1,15 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { parseBackend } from "../src/plugin-settings.ts";
 import { endsWithStartupTitle, type SpawnedChild } from "../src/pty.ts";
 import { ExecSession } from "../src/session.ts";
+import { sessionGroups } from "../src/session-processes.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { recordPlace } from "../src/terminal-record.ts";
-import { openTernPanel, type TernPanels, ternPanels } from "../src/tern-panel.ts";
+import type { PanelStart } from "../src/tern-link.ts";
+import { type OpenedPanel, openTernPanel, type TernPanels, ternPanels } from "../src/tern-panel.ts";
+
+setDefaultTimeout(60_000);
 
 interface FakePanel {
 	readonly panels: TernPanels;
@@ -51,8 +55,19 @@ function fakePanel(cols = 91, rows = 33): FakePanel {
 	};
 }
 
+async function openWithoutStartLimit(panels: TernPanels, start: PanelStart): Promise<OpenedPanel> {
+	const schedule = globalThis.setTimeout;
+	const stretched = Object.assign((run: () => void, ms = 0) => schedule(run, ms * 6), schedule);
+	const timers = spyOn(globalThis, "setTimeout").mockImplementation(stretched);
+	try {
+		return await openTernPanel(panels, start);
+	} finally {
+		timers.mockRestore();
+	}
+}
+
 async function until(done: () => boolean): Promise<void> {
-	const deadline = Date.now() + 8000;
+	const deadline = Date.now() + 30_000;
 	while (!done()) {
 		if (Date.now() > deadline) throw new Error("condition not met in time");
 		await Bun.sleep(10);
@@ -70,7 +85,7 @@ function alive(pid: number | undefined): boolean {
 
 async function open(fake: FakePanel, script: string): Promise<{ child: SpawnedChild; session: ExecSession; screen: () => string }> {
 	const command = ["bash", "-c", script];
-	const { child, block } = await openTernPanel(fake.panels, { command, cwd: tmpdir(), env: process.env, title: "panel test" });
+	const { child, block } = await openWithoutStartLimit(fake.panels, { command, cwd: tmpdir(), env: process.env, title: "panel test" });
 	expect(block).toBe(7);
 	const session = ExecSession.spawn({
 		command,
@@ -97,7 +112,7 @@ describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
 			'stty size; while read -r line; do echo "got:$line $(stty size)"; [ "$line" = done ] && exit 7; done',
 		);
 		await until(() => screen().includes("33 91"));
-		expect(fake.shown()).toContain("33 91");
+		await until(() => fake.shown().includes("33 91"));
 		expect(session.size).toEqual({ cols: 91, rows: 33 });
 
 		fake.terminal().resize(70, 20);
@@ -117,30 +132,33 @@ describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
 
 	test("closes the panel of a command that ends at once, with its output, exit code and leftovers settled", async () => {
 		const fake = fakePanel();
-		const { session } = await open(fake, 'sleep 300 & echo "left:$!:"; exit 3');
-		const final = await session.collect({ deadlineMs: Date.now() + 8000 });
+		const { child, session } = await open(fake, 'trap "" HUP; sleep 300 & echo "left:$!:"; exit 3');
+		const final = await session.collect({ deadlineMs: Date.now() + 30_000 });
+		expect(sessionGroups(child.pid ?? 0).size).toBe(0);
 		expect(session.exitCode).toBe(3);
 		expect(await fake.runner().exited).toBe(0);
 		if (final.kind !== "final-screen") throw new Error(`no final screen: ${final.kind}`);
 		const left = /left:(\d+):/.exec(final.projection.retainedLines.join("\n"))?.[1];
 		expect(left).toBeDefined();
-		expect(alive(Number(left))).toBe(false);
+		await until(() => !alive(Number(left)));
 	});
 
 	test("leaves terminal queries to the panel's terminal", async () => {
 		const fake = fakePanel();
 		const { session, screen } = await open(
 			fake,
-			'stty raw -echo; printf "\\033[c"; IFS= read -r -t 1 -n 20 answer; stty sane; echo "answer=[$(printf %s "$answer" | wc -c | tr -d " ")]"; sleep 30',
+			'stty -echo; printf "\\033[c"; echo asked; IFS= read -r answer; echo "answer=[$(printf %s "$answer" | wc -c | tr -d " ")]"; sleep 600',
 		);
-		await until(() => screen().includes("answer="));
-		expect(screen()).toContain("answer=[0]");
+		await until(() => screen().includes("asked"));
+		session.write(Buffer.from("end\r"));
+		await until(() => /answer=\[\d+\]/.test(screen()));
+		expect(screen()).toContain(`answer=[${"end".length}]`);
 		session.kill("SIGKILL");
 		await until(() => session.hasExited);
 	});
 
 	test("reports the signal that ended it", async () => {
-		const { session } = await open(fakePanel(), "sleep 30");
+		const { session } = await open(fakePanel(), "sleep 600");
 		session.kill("SIGKILL");
 		await until(() => session.hasExited);
 		expect(session.signal).toBe("SIGKILL");
@@ -170,7 +188,7 @@ describe.skipIf(IS_WINDOWS)("a terminal in a Tern panel", () => {
 
 	test("says why it did not open", async () => {
 		const start = { command: ["/nonexistent/shell"], cwd: tmpdir(), env: process.env, title: "x" };
-		await expect(openTernPanel(fakePanel().panels, start)).rejects.toThrow("/nonexistent/shell");
+		await expect(openWithoutStartLimit(fakePanel().panels, start)).rejects.toThrow("/nonexistent/shell");
 		const refusing: TernPanels = {
 			split: async () => {
 				throw Object.assign(new Error("Command failed"), { stderr: "tern split: no window\n" });

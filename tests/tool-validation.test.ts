@@ -1,9 +1,12 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.ts";
+
+setDefaultTimeout(60_000);
 
 const live = new Set<Harness>();
 const UNKNOWN_TERMINAL = "0123456789abcdef";

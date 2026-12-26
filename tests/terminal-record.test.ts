@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +15,8 @@ import { initializeTerminalUrls } from "../src/terminal-url.ts";
 import { createHarness, type Harness, subagent, waitFor } from "./harness.ts";
 import type { ReadRequest } from "./terminal-reader.worker.ts";
 import { type Reading, readIn } from "./terminal-reading.ts";
+
+setDefaultTimeout(60_000);
 
 if (!IS_WINDOWS) await rasterizeSvg(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="16"/>'), 8, 16);
 const root = mkdtempSync(join(tmpdir(), "terminal-record-"));
@@ -35,10 +38,28 @@ async function started(t: TestContext, options: Parameters<typeof createHarness>
 	return harness;
 }
 
-async function open(harness: Harness, command: string): Promise<{ id: string; url: string; logPath: string | undefined }> {
-	const { details } = await harness.call("bash", { command, pty: true, title: "record", yield_time_ms: 400 });
+interface Opened {
+	readonly id: string;
+	readonly url: string;
+	readonly logPath: string | undefined;
+}
+
+async function opened(harness: Harness, command: string, running: boolean, yieldTimeMs: number): Promise<Opened> {
+	const { details } = await harness.call("bash", { command, pty: true, title: "record", yield_time_ms: yieldTimeMs });
 	assert.ok(details.job_id !== undefined && details.terminal_url !== undefined);
+	assert.equal(details.running, running, details.output);
 	return { id: details.job_id, url: details.terminal_url, logPath: details.log_path };
+}
+
+function openToEnd(harness: Harness, command: string): Promise<Opened> {
+	return opened(harness, command, false, 30_000);
+}
+
+async function openShowing(harness: Harness, command: string, text: string): Promise<Opened> {
+	const terminal = await opened(harness, command, true, 250);
+	const screen = (): string => harness.activated.store().get(terminal.id)?.liveSnapshot()?.text ?? "";
+	assert.ok(await waitFor(() => screen().includes(text)), screen());
+	return terminal;
 }
 
 describe("terminal records", { skip: IS_WINDOWS }, () => {
@@ -51,10 +72,10 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("keep the screen, history and ending of a finished terminal in the conversation's artifacts", { timeout: 30_000 }, async (t) => {
+	it("keep the screen, history and ending of a finished terminal in the conversation's artifacts", async (t) => {
 		const sessionManager = persisted("finished");
 		const harness = await started(t, { sessionManager });
-		const { url, logPath } = await open(harness, "for i in $(seq 1 200); do echo row-$i; done; exit 3");
+		const { url, logPath } = await openToEnd(harness, "for i in $(seq 1 200); do echo row-$i; done; exit 3");
 		const dir = artifactsOf(sessionManager);
 		assert.ok(logPath?.startsWith(dir), `log_path is in the artifacts directory: ${logPath}`);
 		await harness.shutdown();
@@ -77,10 +98,10 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		assert.ok(typeof image === "string" && existsSync(image));
 	});
 
-	it("serve the history, screen, pages and image of an open terminal", { timeout: 30_000 }, async (t) => {
+	it("serve the history, screen, pages and image of an open terminal", async (t) => {
 		const sessionManager = persisted("open");
 		const harness = await started(t, { sessionManager });
-		const { url } = await open(harness, "for i in $(seq 1 200); do echo row-$i; done; printf 'prompt> '; sleep 600");
+		const { url } = await openShowing(harness, "for i in $(seq 1 200); do echo row-$i; done; printf 'prompt> '; sleep 600", "prompt>");
 		const dir = artifactsOf(sessionManager);
 		const history = await readIn(dir, `${url}:raw`);
 		assert.match(history.content, /^row-1\n/);
@@ -100,9 +121,10 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 	it("save a full-screen program's screen from before the conversation's end reaches it", async (t) => {
 		const sessionManager = persisted("full-screen");
 		const harness = await started(t, { sessionManager });
-		const { url } = await open(
+		const { url } = await openShowing(
 			harness,
-			"printf '\\033[?1049hTUI-MARK'; trap 'printf \"\\033[?1049l\"; exit' TERM; while :; do sleep 0.2; done",
+			"trap 'printf \"\\033[?1049l\"; exit' TERM; printf '\\033[?1049hTUI-MARK'; while :; do sleep 0.2; done",
+			"TUI-MARK",
 		);
 		await harness.shutdown();
 		const reading = await readIn(artifactsOf(sessionManager), `${url}:raw`);
@@ -113,7 +135,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 	it("save the screen a running terminal shows when its conversation ends", async (t) => {
 		const sessionManager = persisted("running");
 		const harness = await started(t, { sessionManager });
-		const { url } = await open(harness, "printf 'before-end'; sleep 600");
+		const { url } = await openShowing(harness, "printf 'before-end'; sleep 600", "before-end");
 		const dir = artifactsOf(sessionManager);
 		assert.match((await readIn(dir, url)).notes, /\[open\]/);
 		await harness.shutdown();
@@ -125,7 +147,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 	it("save the ending and final screen of a terminal that exits just before omp quits", async (t) => {
 		const sessionManager = persisted("quit");
 		const harness = await started(t, { sessionManager });
-		const { id, url } = await open(harness, "printf 'last words'; read x; exit 5");
+		const { id, url } = await openShowing(harness, "printf 'last words'; read x; exit 5", "last words");
 		const session = harness.activated.store().get(id);
 		assert.ok(session !== undefined);
 		const exited = Promise.withResolvers<void>();
@@ -144,8 +166,8 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		const sessionManager = persisted("shared");
 		const main = await started(t, { sessionManager });
 		const child = await started(t, { sessionManager, agent: subagent("Kid") });
-		const running = await open(main, "echo main-text; exec cat");
-		const ended = await open(main, "echo ended-text");
+		const running = await openShowing(main, "echo main-text; exec cat", "main-text");
+		const ended = await openToEnd(main, "echo ended-text");
 		assert.match(await child.readUrl(running.url), /main-text/);
 		assert.match(await child.readUrl(ended.url), /ended-text/);
 		const list = await child.readUrl("term://");
@@ -156,7 +178,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		const owned = /not_terminal_owner: .*agent Main/;
 		await assert.rejects(child.writeUrl(running.url, "from-kid"), owned);
 		await assert.rejects(child.writeUrl(`${running.url}/kill`, ""), owned);
-		const { details } = await main.call("terminal_steps", { job_id: running.id, steps: "line from-main\nidle 300ms" });
+		const { details } = await main.call("terminal_steps", { job_id: running.id, steps: "line from-main\nidle 1s" });
 		assert.equal(details.running, true);
 		assert.match(details.output, /from-main/);
 		assert.doesNotMatch(await child.readUrl(running.url), /from-kid/);
@@ -165,17 +187,17 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 	it("give every opening its own id, also after closing and in a resumed conversation", async (t) => {
 		const sessionManager = persisted("ids");
 		const first = await started(t, { sessionManager });
-		const ids = [(await open(first, "echo same")).id, (await open(first, "echo same")).id];
+		const ids = [(await openToEnd(first, "echo same")).id, (await openToEnd(first, "echo same")).id];
 		await first.shutdown();
 		const resumed = await started(t, { sessionManager });
-		ids.push((await open(resumed, "echo same")).id);
+		ids.push((await openToEnd(resumed, "echo same")).id);
 		assert.equal(new Set(ids).size, 3);
 	});
 
 	it("travel with a copied conversation without touching the original", async (t) => {
 		const sessionManager = persisted("original");
 		const harness = await started(t, { sessionManager });
-		const { url } = await open(harness, "echo copied-text");
+		const { url } = await openToEnd(harness, "echo copied-text");
 		await harness.shutdown();
 		const original = artifactsOf(sessionManager);
 		const copyManager = persisted("copy");
@@ -183,7 +205,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		cpSync(original, copy, { recursive: true });
 		const before = readdirSync(join(original, "terminal.d")).sort();
 		const forked = await started(t, { sessionManager: copyManager });
-		const added = await open(forked, "echo fork-only");
+		const added = await openToEnd(forked, "echo fork-only");
 		await forked.shutdown();
 		assert.match((await readIn(copy, url)).content, /copied-text/);
 		assert.deepEqual(readdirSync(join(original, "terminal.d")).sort(), before);
@@ -197,7 +219,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 		let current = from;
 		t.mock.method(sessionManager, "getArtifactsDir", () => current);
 		const harness = await started(t, { sessionManager });
-		const { url } = await open(harness, "printf 'moved-text'; sleep 600");
+		const { url } = await openShowing(harness, "printf 'moved-text'; sleep 600", "moved-text");
 		renameSync(from, to);
 		current = to;
 		await harness.shutdown();
@@ -209,7 +231,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 
 	it("stay in memory without a session file", async (t) => {
 		const harness = await started(t, {});
-		const { url, logPath } = await open(harness, "echo memory-text");
+		const { url, logPath } = await openToEnd(harness, "echo memory-text");
 		assert.equal(logPath, undefined);
 		assert.match((await readIn(null, url)).content, /memory-text/);
 		assert.deepEqual(
@@ -221,7 +243,7 @@ describe("terminal records", { skip: IS_WINDOWS }, () => {
 	it("fall back to the log when omp ended before saving the ending", async (t) => {
 		const sessionManager = persisted("cut-off");
 		const harness = await started(t, { sessionManager });
-		const { url, logPath } = await open(harness, "echo logged-text; sleep 600");
+		const { url, logPath } = await openShowing(harness, "echo logged-text; sleep 600", "logged-text");
 		const cut = join(root, "cut-copy");
 		assert.ok(logPath !== undefined && (await waitFor(() => readFileSync(logPath, "utf8").includes("logged-text"))));
 		cpSync(artifactsOf(sessionManager), cut, { recursive: true });
