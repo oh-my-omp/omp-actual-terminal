@@ -1,5 +1,5 @@
-import type { BoundSession } from "./host-internals.ts";
-import { detectorSession, judgeChain, type StopHost } from "./stop-gate.ts";
+import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { StopHost } from "./stop-gate.ts";
 
 export const JUDGE_DEADLINE_MS = 30_000;
 
@@ -15,19 +15,20 @@ export interface ScreenJudge {
 	judge(intent: string, screen: string, signal: AbortSignal): Promise<ScreenVerdict>;
 }
 
-export function screenJudge(host: StopHost, session: () => BoundSession | undefined): ScreenJudge {
-	const chain = () => {
-		const bound = detectorSession(session());
-		return bound === undefined ? undefined : judgeChain(host, bound, "omp-actual-terminal-monitor");
+export function screenJudge(host: StopHost, extensionCtx: () => ExtensionContext | undefined): ScreenJudge {
+	const open = () => {
+		const ctx = extensionCtx();
+		if (ctx === undefined) return { kind: "inactive" } as const;
+		return host.openSharedJudge(ctx, { purpose: "omp-actual-terminal-monitor", fallbackToSmol: true });
 	};
 	return {
-		available: () => chain() !== undefined,
+		available: () => open().kind === "ready",
 		async judge(intent, screen, signal) {
-			const judge = chain();
-			if (judge === undefined) return { kind: "failed", detail: "no judge model resolves for this session" };
+			const opened = open();
+			if (opened.kind === "inactive") return { kind: "failed", detail: "no judge model resolves for this session" };
 			const deadline = AbortSignal.any([signal, AbortSignal.timeout(JUDGE_DEADLINE_MS)]);
 			try {
-				const result = await judge.judge(
+				const result = await opened.judge.judge(
 					{
 						state: screen,
 						questions: {
