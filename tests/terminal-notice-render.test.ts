@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,8 @@ import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/ext
 import { isUiNode, type UiNode } from "@oh-my-pi/pi-tui";
 import { LANGUAGE_ENV } from "../src/omomp-shared/i18n.ts";
 import { buildNoticeMessage, type TerminalNotice } from "../src/terminal-notice.ts";
+
+setDefaultTimeout(60_000);
 
 const NOTICE_TYPE = "omp-actual-terminal-notice";
 

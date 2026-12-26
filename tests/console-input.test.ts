@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { describe, it, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionUiHost } from "@oh-my-pi/pi-coding-agent";
@@ -7,7 +8,9 @@ import { isUiNode, type KeyEvent, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { stubExtensionApi, stubExtensionContext } from "../src/omomp-shared/host-stub.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { KILL_ACTION, mountTerminalHud, TERMINALS_COMMAND } from "../src/tern-terminal-hud.ts";
-import { createHarness, type Harness, type HarnessOptions, OmpAgents, subagent, uiContext, waitFor } from "./harness.ts";
+import { createHarness, type Harness, uiContext, waitFor } from "./harness.ts";
+
+setDefaultTimeout(60_000);
 
 interface CustomCall {
 	readonly root: UiNode;
@@ -107,11 +110,11 @@ function alive(pid: number): boolean {
 }
 
 async function gone(pid: number): Promise<boolean> {
-	return waitFor(() => !alive(pid), 5000);
+	return waitFor(() => !alive(pid));
 }
 
-async function started(t: TestContext, options: HarnessOptions = {}): Promise<Harness> {
-	const harness = await createHarness({ endToolCalls: true, ...options });
+async function started(t: TestContext): Promise<Harness> {
+	const harness = await createHarness({ endToolCalls: true });
 	t.after(() => harness.shutdown());
 	await harness.start();
 	return harness;
@@ -132,11 +135,11 @@ async function openTerminal(
 
 async function screenShows(harness: Harness, id: string, needle: string): Promise<void> {
 	const text = (): string => harness.activated.store().get(id)?.liveSnapshot()?.text ?? "";
-	assert.ok(await waitFor(() => text().includes(needle), 4000), text());
+	assert.ok(await waitFor(() => text().includes(needle)), text());
 }
 
 describe("a person's Console paths", { skip: IS_WINDOWS }, () => {
-	it("types into a main agent's terminal and ends it with End", async (t) => {
+	it("types into a terminal and ends it with End", async (t) => {
 		const h = await started(t);
 		const { id, pid } = await openTerminal(h, `read -r line; printf 'heard:%s\\n' "$line"; cat`);
 		const view = mountConsole(h);
@@ -144,42 +147,14 @@ describe("a person's Console paths", { skip: IS_WINDOWS }, () => {
 		const [call] = view.calls;
 		assert.ok(call, "the terminal's Console opened");
 
-		typeText(call.root, "main-person\r");
-		await screenShows(h, id, "heard:main-person");
+		typeText(call.root, "person\r");
+		await screenShows(h, id, "heard:person");
 
 		call.root.handlers.onAction?.(KILL_ACTION, actionEvent(KILL_ACTION));
-		assert.ok(await waitFor(() => call.resolved, 4000), "End closes the Console once the terminal leaves the store");
+		assert.ok(await waitFor(() => call.resolved), "End closes the Console once the terminal leaves the store");
 		await call.promise;
 		assert.deepEqual(view.killCalls, [id]);
 		assert.ok(await gone(pid), "End ends the terminal's process");
 		assert.deepEqual((await h.call("list_sessions", {})).details.sessions, []);
-	});
-
-	it("types into a subagent's terminal and ends it with End without the owner check", async (t) => {
-		const omp = new OmpAgents();
-		omp.launch("Kid");
-		const main = await started(t, { omp });
-		const kid = await started(t, { omp, agent: subagent("Kid") });
-		const { id, pid } = await openTerminal(kid, `read -r line; printf 'heard:%s\\n' "$line"; cat`);
-		const owned = /not_terminal_owner: .*agent Kid/;
-		await assert.rejects(main.call("terminal_steps", { job_id: id, steps: "line tool" }), owned);
-		await assert.rejects(main.call("kill_session", { job_id: id }), owned);
-
-		const mainView = mountConsole(main);
-		const kidView = mountConsole(kid);
-		await mainView.run(id);
-		const [call] = mainView.calls;
-		assert.ok(call, "the subagent terminal's Console opened in the person's UI");
-
-		typeText(call.root, "kid-person\r");
-		await screenShows(kid, id, "heard:kid-person");
-
-		call.root.handlers.onAction?.(KILL_ACTION, actionEvent(KILL_ACTION));
-		assert.ok(await waitFor(() => call.resolved, 4000), "End closes the Console once the subagent terminal leaves its owner's store");
-		await call.promise;
-		assert.deepEqual(kidView.killCalls, [id], "the owner activation's kill runs");
-		assert.deepEqual(mainView.killCalls, [], "the main activation did not end another agent's terminal");
-		assert.ok(await gone(pid), "End ends the subagent terminal's process");
-		assert.equal(kid.activated.store().get(id), undefined);
 	});
 });

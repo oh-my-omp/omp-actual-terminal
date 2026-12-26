@@ -74,8 +74,6 @@ function endingText({ cause, exitCode, signal, failure }: RecordEnding): string 
 			return [`timeout=${cause.seconds}s`, ...status].join(" ");
 		case "conversation_ended":
 			return ["closed with the conversation", ...status].join(" ");
-		case "run_ended":
-			return ["closed at the end of its agent's run", ...status].join(" ");
 	}
 }
 
@@ -140,12 +138,12 @@ export async function initializeTerminalUrls(): Promise<void> {
 			},
 		},
 		promptDoc(): string {
-			return "`term://` / `term://<job_id>` / `term://<job_id>/screen.png` — List this conversation's PTY terminals, open and closed, or read one; write `term://<job_id>` (stdin), `term://<job_id>/kill`, `term://<job_id>/on_exit` (`wake`|`none`), or `term://<job_id>/monitor` (`cancel`).";
+			return "`term://` / `term://<job_id>` / `term://<job_id>/screen.png` — List this conversation's PTY terminals, open and closed, or read one; only the main agent writes `term://<job_id>` (stdin), `term://<job_id>/kill`, `term://<job_id>/on_exit` (`wake`|`none`), or `term://<job_id>/monitor` (`cancel`).";
 		},
 		promptReference(): string {
 			return [
-				"term:// — PTY terminals of this conversation, readable by every agent, after they close and after omp restarts; only the agent that opened a terminal writes to it",
-				"  read term://                                      list every agent's terminals, open and closed",
+				"term:// — PTY terminals the main agent opened in this conversation, readable by every agent, after they close and after omp restarts; only the main agent writes to one",
+				"  read term://                                      list the conversation's terminals, open and closed",
 				"  read term://<job_id>                         retained history (normal screen) or active screen (alternate screen), then its command, directory, times and ending",
 				"  read term://<job_id>/screen                  visible screen text",
 				"  read term://<job_id>/page/<n>                paged lines (1-based, or negative from end such as -1)",

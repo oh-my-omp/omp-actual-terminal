@@ -41,7 +41,7 @@ export function bashDocumentation(ompBash: () => string): Documentation {
 		},
 		{
 			name: "lifecycle",
-			when: "before ending your run or going idle with a terminal open, when an operation answers that a terminal is unknown, closed or another agent's, or before setting `on_exit: wake`",
+			when: "before going idle with a terminal open, when an operation answers that a terminal is unknown or closed, or before setting `on_exit: wake`",
 			body: file("lifecycle.md"),
 		},
 		{

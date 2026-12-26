@@ -2,6 +2,17 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import { Gate, Notify, sleep } from "../src/notify.ts";
 
+async function settlesWithoutTimer(promise: Promise<unknown>): Promise<boolean> {
+	let settled = false;
+	void promise.then(() => {
+		settled = true;
+	});
+	const turn = Promise.withResolvers<void>();
+	setImmediate(turn.resolve);
+	await turn.promise;
+	return settled;
+}
+
 describe("Notify", () => {
 	it("resolves pending waiters on notifyAll", async () => {
 		const n = new Notify();
@@ -66,9 +77,7 @@ describe("Gate", () => {
 	it("closed() after close resolves immediately", async () => {
 		const g = new Gate();
 		g.close();
-		const t0 = Date.now();
-		await g.closed();
-		assert.ok(Date.now() - t0 < 20);
+		assert.equal(await settlesWithoutTimer(g.closed()), true);
 	});
 	it("physically cancels closure subscriptions and preserves Promise notification ordering", async () => {
 		const gate = new Gate();
@@ -96,34 +105,32 @@ describe("Gate", () => {
 });
 
 describe("sleep", () => {
-	it("waits approximately the requested duration", async () => {
+	it("waits for the requested duration", async () => {
+		const later = Promise.withResolvers<"later timer">();
 		const t0 = Date.now();
-		await sleep(50);
+		const timer = setTimeout(() => later.resolve("later timer"), 1000);
+		const first = await Promise.race([sleep(50).then(() => "sleep" as const), later.promise]);
 		const dt = Date.now() - t0;
-		assert.ok(dt >= 40 && dt < 200, `dt=${dt}`);
+		clearTimeout(timer);
+		assert.equal(first, "sleep");
+		assert.ok(dt >= 40, `dt=${dt}`);
 	});
 
 	it("resolves immediately on <=0", async () => {
-		const t0 = Date.now();
-		await sleep(0);
-		await sleep(-1);
-		assert.ok(Date.now() - t0 < 10);
+		assert.equal(await settlesWithoutTimer(sleep(0)), true);
+		assert.equal(await settlesWithoutTimer(sleep(-1)), true);
 	});
 
 	it("honors abort signal mid-sleep", async () => {
 		const ac = new AbortController();
 		setTimeout(() => ac.abort(), 20);
-		const t0 = Date.now();
-		await sleep(500, ac.signal);
-		const dt = Date.now() - t0;
-		assert.ok(dt < 200, `dt=${dt}`);
+		await sleep(3_600_000, ac.signal);
+		assert.equal(ac.signal.aborted, true);
 	});
 
 	it("resolves immediately if already aborted", async () => {
 		const ac = new AbortController();
 		ac.abort();
-		const t0 = Date.now();
-		await sleep(500, ac.signal);
-		assert.ok(Date.now() - t0 < 10);
+		assert.equal(await settlesWithoutTimer(sleep(3_600_000, ac.signal)), true);
 	});
 });

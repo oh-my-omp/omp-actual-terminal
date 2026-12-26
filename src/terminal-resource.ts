@@ -41,7 +41,6 @@ answerThreads("open-terminals", (question) => {
 			const terminal = openTerminals.get(question.id);
 			return terminal === undefined ? undefined : { kind: "screen", screen: encodeProjection(terminal.project()) };
 		}
-		case "hold":
 		case "record":
 		case "records":
 			return undefined;

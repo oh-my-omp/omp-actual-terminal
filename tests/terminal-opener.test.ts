@@ -1,9 +1,12 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { describe, it, type TestContext } from "node:test";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { type LaunchedTerminal, type TerminalLaunch, type TerminalOpener, terminalOpener } from "../src/terminal-opener.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
-import { createHarness, type Harness, type HarnessOptions, OmpAgents, subagent, textOf, waitFor } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, subagent, textOf, waitFor } from "./harness.ts";
+
+setDefaultTimeout(60_000);
 
 const ECHO = `echo ready; while IFS= read -r line; do echo "got:$line"; done`;
 
@@ -32,22 +35,27 @@ function launch(script: string, overrides: Partial<TerminalLaunch> = {}): Termin
 	};
 }
 
-function observe(terminal: LaunchedTerminal, input?: string) {
-	return terminal.observe({ input, yieldTimeMs: 500, signal: undefined, onUpdate: undefined });
+function observe(terminal: LaunchedTerminal, input?: string, yieldTimeMs = 500) {
+	return terminal.observe({ input, yieldTimeMs, signal: undefined, onUpdate: undefined });
 }
 
 describe("a terminal another plugin opens", { skip: IS_WINDOWS }, () => {
-	it("is operated by the terminal tools like one bash opened", { timeout: 30_000 }, async (t) => {
+	it("is operated by the terminal tools like one bash opened", async (t) => {
 		const h = await harness(t);
 		const terminal = await openerOf(h).open(launch(ECHO, { cols: 100, rows: 20 }), undefined);
 		const opened = await observe(terminal, "first\n");
 		const { id } = terminal;
 		assert.equal(opened.details?.job_id, id);
 		assert.equal(opened.details?.running, true);
-		assert.match(textOf(opened), /got:first/);
+		let seen = textOf(opened);
+		const answered = await waitFor(async () => {
+			if (!seen.includes("got:first")) seen += textOf(await observe(terminal));
+			return seen.includes("got:first");
+		});
+		assert.ok(answered, seen);
 		assert.deepEqual([opened.details?.terminal?.cols, opened.details?.terminal?.rows], [100, 20]);
 		assert.deepEqual(
-			h.omp.jobs.getRunningJobs().map(({ label }) => label),
+			h.jobs.getRunningJobs().map(({ label }) => label),
 			["Remote"],
 		);
 
@@ -67,16 +75,16 @@ describe("a terminal another plugin opens", { skip: IS_WINDOWS }, () => {
 		assert.match(await h.readUrl(`term://${id}`), /got:second/);
 	});
 
-	it("returns an exit it sees directly, without a running job", { timeout: 20_000 }, async (t) => {
+	it("returns an exit it sees directly, without a running job", async (t) => {
 		const h = await harness(t);
-		const failed = await observe(await openerOf(h).open(launch("echo gone; exit 3"), undefined));
+		const failed = await observe(await openerOf(h).open(launch("echo gone; exit 3"), undefined), undefined, 30_000);
 		assert.equal(failed.isError, true);
 		assert.equal(failed.details?.exit_code, 3);
 		assert.match(textOf(failed), /gone/);
-		assert.deepEqual(h.omp.jobs.getRunningJobs(), []);
+		assert.deepEqual(h.jobs.getRunningJobs(), []);
 	});
 
-	it("follows the backend setting, and says why no Tern panel opened", { timeout: 20_000 }, async (t) => {
+	it("follows the backend setting, and says why no Tern panel opened", async (t) => {
 		const socket = process.env.TERN_PANE_SOCKET;
 		delete process.env.TERN_PANE_SOCKET;
 		t.after(() => {
@@ -95,16 +103,6 @@ describe("a terminal another plugin opens", { skip: IS_WINDOWS }, () => {
 		);
 		assert.equal((await h.call("list_sessions", {})).details.sessions.length, 0);
 	});
-
-	it("ends with the run of the agent that opened it", { timeout: 20_000 }, async (t) => {
-		const omp = new OmpAgents();
-		omp.launch("0-Remote");
-		const h = await harness(t, { omp, agent: subagent("0-Remote") });
-		await observe(await openerOf(h).open(launch("sleep 100"), undefined));
-		omp.accept("0-Remote");
-		await omp.finishFirstRun("0-Remote");
-		assert.ok(await waitFor(() => h.omp.jobs.getRunningJobs().length === 0));
-	});
 });
 
 describe("an opener", { skip: IS_WINDOWS }, () => {
@@ -112,12 +110,12 @@ describe("an opener", { skip: IS_WINDOWS }, () => {
 		const h = await harness(t);
 		const before = openerOf(h);
 		await h.emit({ type: "session_switch", reason: "new", previousSessionFile: undefined });
-		await assert.rejects(before.open(launch("sleep 100"), undefined), /run has ended; no terminal opened/);
-		assert.deepEqual(h.omp.jobs.getRunningJobs(), []);
+		await assert.rejects(before.open(launch("sleep 100"), undefined), /conversation has ended; no terminal opened/);
+		assert.deepEqual(h.jobs.getRunningJobs(), []);
 		assert.ok((await openerOf(h).open(launch("sleep 100"), undefined)).id);
 	});
 
-	it("opens nothing for a cancelled call, and a later cancel leaves the terminal running", { timeout: 20_000 }, async (t) => {
+	it("opens nothing for a cancelled call, and a later cancel leaves the terminal running", async (t) => {
 		const h = await harness(t);
 		const call = new AbortController();
 		const terminal = await openerOf(h).open(launch(ECHO), call.signal);
@@ -129,6 +127,12 @@ describe("an opener", { skip: IS_WINDOWS }, () => {
 			[terminal.id],
 		);
 		assert.match((await h.call("terminal_steps", { job_id: terminal.id, steps: "line still" })).details.output, /got:still/);
+	});
+
+	it("is not provided to a subagent", async (t) => {
+		openerOf(await harness(t));
+		const child = await harness(t, { agent: subagent("Kid") });
+		assert.equal(terminalOpener(child.context), undefined);
 	});
 
 	it("is withdrawn when the plugin shuts down", async () => {

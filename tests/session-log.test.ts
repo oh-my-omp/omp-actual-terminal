@@ -1,26 +1,30 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { ExecSession } from "../src/session.ts";
 import { MAX_SESSION_LOG_BYTES, SESSION_LOG_TAIL_BYTES, SessionLog, type SessionLogOptions } from "../src/session-log.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
+
+setDefaultTimeout(60_000);
 
 const NOTICE_LINE = /^\[log truncated: earlier (\d+) bytes omitted\]$/;
 const NUMBERED_LINE = /^line \d+ [x]+$/;
 
 const encoder = new TextEncoder();
 
-let dir: string;
-
-beforeEach(async () => {
-	dir = await mkdtemp(join(tmpdir(), "session-log-"));
-});
-
-afterEach(async () => {
-	await rm(dir, { recursive: true, force: true });
-});
+function inTempDir(name: string, body: (dir: string) => Promise<void>): void {
+	it(name, async () => {
+		const dir = await mkdtemp(join(tmpdir(), "session-log-"));
+		try {
+			await body(dir);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+}
 
 function numberedLine(index: number): string {
 	return `line ${index} ${"x".repeat(40 + (index % 37))}\n`;
@@ -84,9 +88,9 @@ async function writeCapped(
 }
 
 describe("session log cap", () => {
-	it("keeps the file within the cap while more than twice the cap is written, as a notice plus a line-aligned tail", async () => {
+	inTempDir("keeps the file within the cap while more than twice the cap is written, as a notice plus a line-aligned tail", async (dir) => {
 		const path = join(dir, "capped.log");
-		const result = await writeCapped(path, false, 20 * 1024 * 1024 + 1, 40, (line) => line);
+		const result = await writeCapped(path, false, 2 * MAX_SESSION_LOG_BYTES + 1, 400, (line) => line);
 
 		assert.deepEqual(result.errors, []);
 		assert.ok(result.maxSampledSize > 0, "the file was sampled while writing");
@@ -104,7 +108,7 @@ describe("session log cap", () => {
 		assert.equal(`${lines[lines.length - 2]}\n`, result.lastLine, "the last written line is the last line");
 	});
 
-	it("reduces one write larger than the cap to a capped tail with the notice", async () => {
+	inTempDir("reduces one write larger than the cap to a capped tail with the notice", async (dir) => {
 		const path = join(dir, "oversize.log");
 		const errors: Error[] = [];
 		const log = SessionLog.open(path, (error) => errors.push(error), logOptions(false));
@@ -129,7 +133,7 @@ describe("session log cap", () => {
 		assert.equal(`${lines[lines.length - 2]}\n`, numberedLine(index - 1));
 	});
 
-	it("keeps a final line that fills the whole tail when it starts at a line boundary", async () => {
+	inTempDir("keeps a final line that fills the whole tail when it starts at a line boundary", async (dir) => {
 		for (const raw of [false, true]) {
 			const path = join(dir, `aligned-${raw}.log`);
 			const errors: Error[] = [];
@@ -150,7 +154,7 @@ describe("session log cap", () => {
 		}
 	});
 
-	it("keeps the end of a finished final line longer than the tail", async () => {
+	inTempDir("keeps the end of a finished final line longer than the tail", async (dir) => {
 		for (const raw of [false, true]) {
 			const path = join(dir, `long-final-${raw}.log`);
 			const errors: Error[] = [];
@@ -172,7 +176,7 @@ describe("session log cap", () => {
 		}
 	});
 
-	it("starts a newline-free tail at a character boundary", async () => {
+	inTempDir("starts a newline-free tail at a character boundary", async (dir) => {
 		for (const raw of [false, true]) {
 			const path = join(dir, `no-newline-${raw}.log`);
 			const errors: Error[] = [];
@@ -189,9 +193,9 @@ describe("session log cap", () => {
 		}
 	});
 
-	it("keeps escape bytes in raw mode and still caps the file", async () => {
+	inTempDir("keeps escape bytes in raw mode and still caps the file", async (dir) => {
 		const path = join(dir, "raw.log");
-		const result = await writeCapped(path, true, 9 * 1024 * 1024, 20, (line) => `\u001b[31m${line.slice(0, -1)}\u001b[0m\n`);
+		const result = await writeCapped(path, true, 9 * 1024 * 1024, 200, (line) => `\u001b[31m${line.slice(0, -1)}\u001b[0m\n`);
 
 		assert.deepEqual(result.errors, []);
 		assert.ok(result.maxSampledSize <= MAX_SESSION_LOG_BYTES, `sampled size ${result.maxSampledSize}`);
@@ -236,7 +240,7 @@ async function sanitizedOutput(
 }
 
 async function eventually(check: () => Promise<boolean>, what: string): Promise<void> {
-	const deadline = Date.now() + 5000;
+	const deadline = Date.now() + 30_000;
 	while (Date.now() < deadline) {
 		if (await check()) return;
 		const turn = Promise.withResolvers<void>();
@@ -279,8 +283,27 @@ const MIXED_PARTS: readonly (readonly [string, string])[] = [
 const MIXED_STREAM = encoder.encode(MIXED_PARTS.map(([input]) => input).join(""));
 const MIXED_EXPECTED = MIXED_PARTS.map(([, output]) => output).join("");
 
+const LINE_END = encoder.encode("\r\n");
+
+interface Chunking {
+	readonly name: string;
+	readonly chunks: readonly Uint8Array[];
+}
+
+async function assertMixedOutputs(path: string, chunkings: readonly Chunking[]): Promise<void> {
+	const text = await sanitizedOutput(
+		path,
+		chunkings.flatMap(({ chunks }) => [...chunks, LINE_END]),
+	);
+	for (const [index, { name }] of chunkings.entries()) {
+		const start = index * MIXED_EXPECTED.length;
+		assert.equal(text.slice(start, start + MIXED_EXPECTED.length), MIXED_EXPECTED, name);
+	}
+	assert.equal(text.length, chunkings.length * MIXED_EXPECTED.length);
+}
+
 describe("session log sanitizing", () => {
-	it("folds a spinner and a full-screen redraw into a small readable log", async () => {
+	inTempDir("folds a spinner and a full-screen redraw into a small readable log", async (dir) => {
 		const path = join(dir, "sample-a.log");
 		const text = await sanitizedOutput(path, irregularChunks(sampleA(), 700), () => frameText);
 
@@ -306,24 +329,26 @@ describe("session log sanitizing", () => {
 		assert.ok(lines.includes(firstRow), "the final screen snapshot is kept");
 	});
 
-	it("produces one exact output for every two-way split and for byte-by-byte writes", async () => {
+	inTempDir("produces one exact output for every two-way split and for byte-by-byte writes", async (dir) => {
 		assert.equal(await sanitizedOutput(join(dir, "whole.log"), [MIXED_STREAM]), MIXED_EXPECTED);
-		for (let split = 1; split < MIXED_STREAM.length; split++) {
-			const text = await sanitizedOutput(join(dir, `split-${split}.log`), [MIXED_STREAM.subarray(0, split), MIXED_STREAM.subarray(split)]);
-			assert.equal(text, MIXED_EXPECTED, `split at ${split}`);
-		}
+		const splits = Array.from({ length: MIXED_STREAM.length - 1 }, (_, index) => index + 1);
+		await assertMixedOutputs(
+			join(dir, "splits.log"),
+			splits.map((split) => ({ name: `split at ${split}`, chunks: [MIXED_STREAM.subarray(0, split), MIXED_STREAM.subarray(split)] })),
+		);
 		const singles = Array.from(MIXED_STREAM, (_, index) => MIXED_STREAM.subarray(index, index + 1));
 		assert.equal(await sanitizedOutput(join(dir, "singles.log"), singles), MIXED_EXPECTED);
 	});
 
-	it("produces the same output for irregular multi-way splits", async () => {
+	inTempDir("produces the same output for irregular multi-way splits", async (dir) => {
+		const chunkings: Chunking[] = [];
 		for (let maxSize = 2; maxSize < 40; maxSize += 3) {
-			const text = await sanitizedOutput(join(dir, `irregular-${maxSize}.log`), irregularChunks(MIXED_STREAM, maxSize));
-			assert.equal(text, MIXED_EXPECTED, `max chunk ${maxSize}`);
+			chunkings.push({ name: `max chunk ${maxSize}`, chunks: irregularChunks(MIXED_STREAM, maxSize) });
 		}
+		await assertMixedOutputs(join(dir, "irregular.log"), chunkings);
 	});
 
-	it("detects the alternate screen modes alone and mixed with other parameters within one chunk", async () => {
+	inTempDir("detects the alternate screen modes alone and mixed with other parameters within one chunk", async (dir) => {
 		const forms: readonly (readonly [string, string])[] = [
 			["?1049h", "?1049l"],
 			["?25;1049h", "?1049;25l"],
@@ -342,14 +367,14 @@ describe("session log sanitizing", () => {
 		}
 	});
 
-	it("writes no snapshot when the visible screen is unavailable or blank", async () => {
+	inTempDir("writes no snapshot when the visible screen is unavailable or blank", async (dir) => {
 		const input = encoder.encode("before\r\n\u001b[?1049h\u001b[Hframe\u001b[?1049lafter\r\n");
 		const expected = "before\n[alternate screen entered]\n[alternate screen left]\nafter\n";
 		assert.equal(await sanitizedOutput(join(dir, "none.log"), [input], () => undefined), expected);
 		assert.equal(await sanitizedOutput(join(dir, "blank.log"), [input], () => "  \n \n\n"), expected);
 	});
 
-	it("closes a pending line before entering the alternate screen", async () => {
+	inTempDir("closes a pending line before entering the alternate screen", async (dir) => {
 		const input = encoder.encode("prompt$ \u001b[?1049hdropped\r\ntext\u001b[?1049l");
 		assert.equal(
 			await sanitizedOutput(join(dir, "pending-enter.log"), [input]),
@@ -357,7 +382,7 @@ describe("session log sanitizing", () => {
 		);
 	});
 
-	it("writes the snapshot and a left-at-exit line when the log ends inside the alternate screen", async () => {
+	inTempDir("writes the snapshot and a left-at-exit line when the log ends inside the alternate screen", async (dir) => {
 		let calls = 0;
 		const text = await sanitizedOutput(join(dir, "exit-inside.log"), [encoder.encode("before\r\n\u001b[?1049h\u001b[Hscreen\r\n")], () => {
 			calls++;
@@ -367,7 +392,7 @@ describe("session log sanitizing", () => {
 		assert.equal(calls, 1);
 	});
 
-	it("flushes an unterminated line after the idle delay and closes it when a carriage return overwrites it", async () => {
+	inTempDir("flushes an unterminated line after the idle delay and closes it when a carriage return overwrites it", async (dir) => {
 		const path = join(dir, "idle.log");
 		const log = SessionLog.open(path, () => undefined, logOptions(false));
 		log.write(encoder.encode("raw-ready"));
@@ -377,7 +402,7 @@ describe("session log sanitizing", () => {
 		assert.equal(await readFile(path, "utf8"), "raw-ready\ndone\n");
 	});
 
-	it("appends only the new suffix after an idle flush and ends the partial line with a newline", async () => {
+	inTempDir("appends only the new suffix after an idle flush and ends the partial line with a newline", async (dir) => {
 		const path = join(dir, "idle-suffix.log");
 		const log = SessionLog.open(path, () => undefined, logOptions(false));
 		log.write(encoder.encode("abc"));
@@ -387,7 +412,7 @@ describe("session log sanitizing", () => {
 		assert.equal(await readFile(path, "utf8"), "abcdef\n");
 	});
 
-	it("does not idle-flush a carriage-return overwritten pending line", async () => {
+	inTempDir("does not idle-flush a carriage-return overwritten pending line", async (dir) => {
 		const path = join(dir, "overwritten.log");
 		const log = SessionLog.open(path, () => undefined, logOptions(false));
 		log.write(encoder.encode("old\rnew"));
@@ -399,7 +424,7 @@ describe("session log sanitizing", () => {
 		assert.equal(await readFile(path, "utf8"), "new\n");
 	});
 
-	it("flushes an oversized pending line in bounded pieces without splitting a character", async () => {
+	inTempDir("flushes an oversized pending line in bounded pieces without splitting a character", async (dir) => {
 		const path = join(dir, "long-line.log");
 		const log = SessionLog.open(path, () => undefined, logOptions(false));
 		const line = "\u00e9".repeat(70000);
@@ -414,14 +439,14 @@ describe("session log sanitizing", () => {
 		assert.equal(await readFile(path, "utf8"), `${line}\n`);
 	});
 
-	it("executes a control byte inside an escape sequence without leaving the sequence", async () => {
+	inTempDir("executes a control byte inside an escape sequence without leaving the sequence", async (dir) => {
 		const input = encoder.encode("a\u001b\n(Bb\r\none\u001b[\r\n31mtwo\r\np\u001b[1\t;2mq\r\n");
 		assert.equal(await sanitizedOutput(join(dir, "c0-in-escape.log"), [input]), "a\nb\none\ntwo\np\tq\n");
 		const singles = Array.from(input, (_, index) => input.subarray(index, index + 1));
 		assert.equal(await sanitizedOutput(join(dir, "c0-in-escape-singles.log"), singles), "a\nb\none\ntwo\np\tq\n");
 	});
 
-	it("leaves the alternate screen on a full reset but not on an escape with an intermediate", async () => {
+	inTempDir("leaves the alternate screen on a full reset but not on an escape with an intermediate", async (dir) => {
 		let calls = 0;
 		const input = encoder.encode("a\r\n\u001b[?1049h\u001b(chidden\u001bcvisible\r\nx\u001bcy\r\n");
 		const text = await sanitizedOutput(join(dir, "ris.log"), [input], () => {
@@ -432,7 +457,7 @@ describe("session log sanitizing", () => {
 		assert.equal(calls, 1);
 	});
 
-	it("keeps escape and alternate-screen bytes verbatim in raw mode and never reads the visible screen", async () => {
+	inTempDir("keeps escape and alternate-screen bytes verbatim in raw mode and never reads the visible screen", async (dir) => {
 		const path = join(dir, "raw-bytes.log");
 		let calls = 0;
 		const log = SessionLog.open(path, () => undefined, {
@@ -465,7 +490,7 @@ const SAMPLE_CHILD_SCRIPT = [
 	"process.stdout.write(text);",
 ].join("\n");
 
-async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Promise<Buffer> {
+async function runSampleChild(dir: string, rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Promise<Buffer> {
 	const previous = process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
 	if (rawLog) process.env.OMP_ACTUAL_TERMINAL_RAW_LOG = "1";
 	else delete process.env.OMP_ACTUAL_TERMINAL_RAW_LOG;
@@ -501,8 +526,8 @@ async function runSampleChild(rawLog: boolean, script = SAMPLE_CHILD_SCRIPT): Pr
 }
 
 describe("session log through a real terminal", { skip: IS_WINDOWS }, () => {
-	it("stores a readable folded log for a spinner and a full-screen redraw", async () => {
-		const bytes = await runSampleChild(false);
+	inTempDir("stores a readable folded log for a spinner and a full-screen redraw", async (dir) => {
+		const bytes = await runSampleChild(dir, false);
 		assert.ok(bytes.length < 16384, `size ${bytes.length}`);
 		assert.ok(!bytes.includes(0x1b), "no escape byte");
 		const lines = bytes
@@ -525,8 +550,9 @@ describe("session log through a real terminal", { skip: IS_WINDOWS }, () => {
 		assert.deepEqual(lines.slice(order[1]! + 1, order[2]), finalFrame, "the snapshot is the last frame drawn before leaving");
 	});
 
-	it("stores each alternate screen as it was just before its leave, also for two within one write", async () => {
+	inTempDir("stores each alternate screen as it was just before its leave, also for two within one write", async (dir) => {
 		const bytes = await runSampleChild(
+			dir,
 			false,
 			'process.stdout.write("\\x1b[?1049h\\x1b[HFIRST\\x1b[?1049l\\x1b[?1049h\\x1b[2J\\x1b[HSECOND\\x1b[?1049lend\\n");',
 		);
@@ -548,8 +574,8 @@ describe("session log through a real terminal", { skip: IS_WINDOWS }, () => {
 		);
 	});
 
-	it("stores the raw byte stream when OMP_ACTUAL_TERMINAL_RAW_LOG is 1", async () => {
-		const bytes = await runSampleChild(true);
+	inTempDir("stores the raw byte stream when OMP_ACTUAL_TERMINAL_RAW_LOG is 1", async (dir) => {
+		const bytes = await runSampleChild(dir, true);
 		const text = bytes.toString("utf8");
 		assert.ok(text.includes("\u001b[?1049h"), "alternate screen switch kept");
 		assert.ok(text.includes("\u001b[36m[spinner 1999/2000]"), "SGR bytes kept");

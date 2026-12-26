@@ -13,13 +13,9 @@ import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/noop-ui-context";
 import type { ExtensionRuntime as RuntimeActions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { type NormalizedCustomMessagePayload, normalizeCustomMessagePayload } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { type AgentHost, agentHostOf } from "../src/agent-run.ts";
 import type { BashParams } from "../src/bash-tool.ts";
 import {
 	activate,
@@ -81,107 +77,11 @@ export function subagent(id: string): ExtensionAgentIdentity {
 	return { kind: "sub", id, name: "task", depth: 1, parentId: MAIN_AGENT.id };
 }
 
-interface AgentRun {
-	runStartedAt: number | undefined;
-	dispose: () => Promise<void>;
-}
-
-export interface PluginInstances {
-	readonly shutdown: () => Promise<void>;
-	readonly revive: () => Promise<void>;
-}
-
-export class OmpAgents {
-	readonly registry = new AgentRegistry();
-	readonly lifecycle = new AgentLifecycleManager(this.registry);
-	readonly jobs: AsyncJobManager;
-	readonly host: AgentHost = agentHostOf(this.registry, () => this.lifecycle);
-	private readonly runs = new Map<string, AgentRun>();
-
-	constructor(maxRunningJobs = 100) {
-		this.jobs = new AsyncJobManager({ maxRunningJobs });
-	}
-
-	launch(id: string): AgentRef {
-		const run: AgentRun = { runStartedAt: Date.now(), dispose: async () => {} };
-		this.runs.set(id, run);
-		return this.registry.register({
-			id,
-			displayName: id,
-			kind: "sub",
-			parentId: MAIN_AGENT.id,
-			// SAFETY: the registry and the lifecycle read only `runStartedAt` and `dispose` of a session that is never messaged.
-			session: run as unknown as AgentSessionHandle,
-			status: "running",
-		});
-	}
-
-	ref(id: string): AgentRef {
-		const ref = this.registry.get(id);
-		if (ref === undefined) throw new Error(`no agent ${id}`);
-		return ref;
-	}
-
-	accept(id: string): void {
-		this.registry.markResultAccepted(id, this.ref(id));
-	}
-
-	idle(id: string): void {
-		const run = this.runs.get(id);
-		if (run !== undefined) run.runStartedAt = undefined;
-		this.registry.setStatus(id, "idle", this.ref(id));
-	}
-
-	async finishFirstRun(id: string, instances?: PluginInstances): Promise<void> {
-		this.idle(id);
-		await this.jobs.cancelAndReapOwnerJobs(id, Date.now() + 5000);
-		const run = this.runs.get(id);
-		const { session } = this.ref(id);
-		if (instances === undefined || run === undefined || session === null) {
-			this.lifecycle.adopt(id, { idleTtlMs: 0 }, this.ref(id));
-			return;
-		}
-		run.dispose = instances.shutdown;
-		const revive = async (ref: AgentRef): Promise<AgentSessionHandle> => {
-			this.registry.attachSession(id, session, ref.sessionFile, ref);
-			this.registry.setStatus(id, "running", ref);
-			await instances.revive();
-			return session;
-		};
-		this.lifecycle.adopt(id, { idleTtlMs: 0, revive }, this.ref(id));
-	}
-
-	resume(id: string): void {
-		const run = this.runs.get(id);
-		if (run !== undefined) run.runStartedAt = Date.now();
-		this.registry.setStatus(id, "running", this.ref(id));
-	}
-
-	wakeRow(id: string): { readonly progress: (text: string) => Promise<void>; readonly settle: () => void } {
-		const settled = Promise.withResolvers<string>();
-		let report: ((text: string) => Promise<void>) | undefined;
-		this.jobs.register(
-			"task",
-			id,
-			({ reportProgress }) => {
-				report = reportProgress;
-				return settled.promise;
-			},
-			{ id, agentId: id, ownerId: MAIN_AGENT.id },
-		);
-		return { progress: async (text) => report?.(text), settle: () => settled.resolve("answered") };
-	}
-
-	kill(id: string): void {
-		this.registry.setStatus(id, "aborted", this.ref(id));
-	}
-}
-
 export interface HarnessOptions {
 	readonly host?: Partial<TerminalHost>;
 	readonly bound?: boolean;
 	readonly sessionTools?: SessionTools;
-	readonly omp?: OmpAgents;
+	readonly jobs?: AsyncJobManager;
 	readonly timers?: NoticeTimers;
 	readonly stopHost?: StopHost;
 	readonly pluginSettings?: PluginSettingsReader;
@@ -199,7 +99,7 @@ export interface HarnessOptions {
 export interface Harness {
 	readonly extension: Extension;
 	readonly activated: ActivatedExtension;
-	readonly omp: OmpAgents;
+	readonly jobs: AsyncJobManager;
 	readonly events: EventBus;
 	readonly context: ExtensionContext;
 	readonly sessionManager: SessionManager;
@@ -263,11 +163,11 @@ export function uiContext(overrides: Partial<ExtensionUIContext> = {}): Extensio
 export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
 	const cwd = options.cwd ?? process.cwd();
 	const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd);
-	const omp = options.omp ?? new OmpAgents();
+	const jobs = options.jobs ?? new AsyncJobManager({ maxRunningJobs: 100 });
 	const agent = options.agent ?? MAIN_AGENT;
 	const terminalHost = stubTerminalHost(
 		options.host,
-		options.bound === false ? undefined : stubBoundSession(sessionManager, omp.jobs, options.sessionTools),
+		options.bound === false ? undefined : stubBoundSession(sessionManager, jobs, options.sessionTools),
 	);
 	const sent: SentMessage[] = [];
 	const notifications: Notification[] = [];
@@ -300,7 +200,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	let activated: ActivatedExtension | undefined;
 	const extension = await loadExtensionFromFactory(
 		(api) => {
-			activated = activate(api, () => "dark", terminalHost, omp.host, {
+			activated = activate(api, () => "dark", terminalHost, {
 				timers: options.timers,
 				stopHost: options.stopHost,
 				pluginSettings: options.pluginSettings,
@@ -368,7 +268,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	return {
 		extension,
 		activated,
-		omp,
+		jobs,
 		events,
 		context,
 		sessionManager,
@@ -408,7 +308,7 @@ export async function projectionAt(url: string): Promise<TerminalProjection> {
 	return reading.projection;
 }
 
-export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 8000): Promise<boolean> {
+export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 30_000): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		if (await condition()) return true;

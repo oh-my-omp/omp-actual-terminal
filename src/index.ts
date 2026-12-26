@@ -18,7 +18,6 @@ import type {
 } from "@oh-my-pi/pi-coding-agent";
 import type { ResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
 
-import { type AgentHost, RunAnchor, runOpen, watchRun } from "./agent-run.ts";
 import {
 	type BashSchema,
 	bashParameters,
@@ -75,7 +74,7 @@ import {
 } from "./terminal-notice.ts";
 import { provideOpener, type TerminalOpener } from "./terminal-opener.ts";
 import { type ProtocolSummary, protocolSummaryLines } from "./terminal-protocol-state.ts";
-import { type RecordCause, type RecordPlace, recordPlace } from "./terminal-record.ts";
+import { type RecordPlace, recordPlace } from "./terminal-record.ts";
 import { closedTerminal, refusedTerminal, type TerminalOperations, TerminalResourceError } from "./terminal-resource.ts";
 import type { TerminalAppearance } from "./terminal-screen.ts";
 import type { PanelStart } from "./tern-link.ts";
@@ -152,8 +151,6 @@ interface ExtensionCtx {
 	readonly notices: NoticeDispatcher;
 	readonly endings: TerminalEndings;
 	readonly steps: StepRuns;
-	readonly anchor: RunAnchor | undefined;
-	readonly runOpen: () => boolean;
 	ui: ExtensionContext["ui"] | undefined;
 	readonly jobs: Map<string, TerminalJob>;
 	shuttingDown: boolean;
@@ -345,10 +342,9 @@ interface CallingSession {
 	readonly bash: SessionBash;
 	/** Where the session's terminals become omp jobs; undefined when the session is unbound or omp gives it no job manager. */
 	readonly jobs: AsyncJobManagerApi | undefined;
-	readonly mainAgent: boolean;
 }
 
-type OpeningAgent = Pick<CallingSession, "cwd" | "agentId" | "records" | "mainAgent">;
+type OpeningAgent = Pick<CallingSession, "cwd" | "agentId" | "records">;
 
 type PanelAttempt =
 	| { readonly kind: "off" }
@@ -361,7 +357,7 @@ async function tryTernPanel(
 	start: PanelStart,
 	signal: AbortSignal | undefined,
 ): Promise<PanelAttempt> {
-	if (!caller.mainAgent || !ctx.pluginSettings) return { kind: "off" };
+	if (!ctx.pluginSettings) return { kind: "off" };
 	let backend: SettingRead<TerminalBackend>;
 	try {
 		backend = parseBackend(await ctx.pluginSettings(caller.cwd));
@@ -397,10 +393,8 @@ function limitRefusal(ctx: ExtensionCtx): string | undefined {
 	return `terminal limit reached: this agent has ${MAX_SESSIONS} open terminals, the most it can have. Close one with kill_session first; list_sessions lists them.`;
 }
 
-function refuseAfterRunEnd(ctx: ExtensionCtx): void {
-	if (ctx.shuttingDown || !ctx.runOpen()) {
-		throw new Error("omp-actual-terminal: this agent's run has ended; no terminal opened.");
-	}
+function refuseAfterConversationEnd(ctx: ExtensionCtx): void {
+	if (ctx.shuttingDown) throw new Error("omp-actual-terminal: this conversation has ended; no terminal opened.");
 }
 
 async function runTerminal(
@@ -411,7 +405,7 @@ async function runTerminal(
 	onUpdate: AgentToolUpdateCallback<ProcessUpdateDetails> | undefined,
 	toolCallId: string,
 ): Promise<ResponseShape> {
-	refuseAfterRunEnd(ctx);
+	refuseAfterConversationEnd(ctx);
 	const host = ctx.terminalHost;
 	const urlCwd = request.cwd === undefined ? undefined : host.urlPath(request.cwd);
 	const cwd: TerminalCwd =
@@ -637,7 +631,7 @@ async function observeOpened(ctx: ExtensionCtx, { session, job }: RunningTermina
 			running,
 			exitCode: running ? undefined : session.exitCode,
 			signal: session.signal,
-			failure: running && ended ? "ended with its agent's run; exit not confirmed" : ended ? session.failureMessage : null,
+			failure: running && ended ? "ended with its conversation; exit not confirmed" : ended ? session.failureMessage : null,
 			logPath: session.logPath,
 			cwd: shownCwd,
 			shell: session.shell,
@@ -687,7 +681,7 @@ async function launchTerminal(
 	launch: SessionLaunch,
 	signal: AbortSignal | undefined,
 ): Promise<OpenedTerminal> {
-	refuseAfterRunEnd(ctx);
+	refuseAfterConversationEnd(ctx);
 	const full = limitRefusal(ctx);
 	if (full !== undefined) return { kind: "refused", reason: full, backend: undefined };
 	const attempt = await tryTernPanel(
@@ -714,13 +708,12 @@ function openTerminalSession(
 	launch: SessionLaunch,
 	child: SpawnedChild | undefined,
 ): OpenedSession {
-	refuseAfterRunEnd(ctx);
+	refuseAfterConversationEnd(ctx);
 	const full = limitRefusal(ctx);
 	if (full !== undefined) return { kind: "refused", reason: full };
 	let spawned: ExecSession | undefined;
 	let job: TerminalJob;
 	try {
-		ctx.anchor?.hold();
 		job = TerminalJob.open(jobs, {
 			label: request.label,
 			command: request.command,
@@ -733,7 +726,6 @@ function openTerminalSession(
 			status: () => (spawned ? protocolSummaryLines(spawned.protocolSummary()) : []),
 		});
 	} catch (error) {
-		if (ctx.store.size === 0) ctx.anchor?.release();
 		return { kind: "refused", reason: error instanceof Error ? error.message : String(error) };
 	}
 	const session = ExecSession.spawn({
@@ -756,7 +748,6 @@ function openTerminalSession(
 	if (session.hasExited) {
 		job.release();
 		job.returned(session, session.failureMessage);
-		if (ctx.store.size === 0) ctx.anchor?.release();
 		return { kind: "refused", reason: session.failureMessage ?? "the terminal did not start" };
 	}
 	ctx.jobs.set(session.id, job);
@@ -1167,9 +1158,6 @@ interface RuntimeOptions {
 	readonly gate: NoticeGate | undefined;
 	readonly judge: ScreenJudge | undefined;
 	readonly timers: NoticeTimers | undefined;
-	readonly anchor: (ended: () => void) => RunAnchor | undefined;
-	readonly onRunEnd: (ctx: ExtensionCtx) => void;
-	readonly runOpen: () => boolean;
 	readonly appearance: () => TerminalAppearance;
 	readonly terminalHost: TerminalHost;
 	readonly shellHost: ShellHost;
@@ -1199,8 +1187,6 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 		notices,
 		endings: new TerminalEndings(notices),
 		steps: new StepRuns(),
-		anchor: opts.anchor(() => opts.onRunEnd(ctx)),
-		runOpen: opts.runOpen,
 		ui: undefined,
 		jobs: new Map(),
 		shuttingDown: false,
@@ -1211,15 +1197,12 @@ function createRuntime(opts: RuntimeOptions): ExtensionCtx {
 		pluginSettings: opts.pluginSettings,
 	};
 	store.subscribe(() => {
-		if (store.size === 0) ctx.anchor?.release();
 		if (!ctx.shuttingDown) updateRunningSessionsUi(ctx);
 	});
 	return ctx;
 }
 
-type RuntimeEnd = Extract<RecordCause, { kind: "conversation_ended" | "run_ended" }>;
-
-async function endRuntime(ctx: ExtensionCtx, cause: RuntimeEnd, report: "announce" | "quiet"): Promise<void> {
+async function endRuntime(ctx: ExtensionCtx, report: "announce" | "quiet"): Promise<void> {
 	ctx.shuttingDown = true;
 	// Stop wake timers and listeners and pending notices
 	// first: these kills create no notices, and no stale prompt may ever be
@@ -1231,7 +1214,7 @@ async function endRuntime(ctx: ExtensionCtx, cause: RuntimeEnd, report: "announc
 	const closing = ctx.store.closing();
 	const drained = ctx.store.values();
 	for (const s of drained) {
-		s.noteEnd(cause);
+		s.noteEnd({ kind: "conversation_ended" });
 		ctx.jobs.get(s.id)?.cancel();
 		s.kill("SIGTERM");
 		if (!IS_WINDOWS) s.kill("SIGHUP");
@@ -1250,7 +1233,6 @@ async function endRuntime(ctx: ExtensionCtx, cause: RuntimeEnd, report: "announc
 	]);
 	logsClosed.abort();
 	await Promise.all(ending.map((s) => s.releaseForShutdown()));
-	ctx.anchor?.release();
 	if (report === "quiet") return;
 	updateRunningSessionsUi(ctx);
 	if (drained.length && ctx.ui) {
@@ -1369,7 +1351,6 @@ export function activate(
 	pi: ExtensionAPI,
 	appearance: () => TerminalAppearance,
 	terminalHost: TerminalHost,
-	agentHost: AgentHost,
 	{ invalidateGithubCache, timers, stopHost, pluginSettings, shellHost = noShellHost, nativeToolHost = pi }: ActivateOptions = {},
 ): ActivatedExtension {
 	let binding: HostBindingState = { kind: "pending" };
@@ -1383,9 +1364,9 @@ export function activate(
 		reportedConfigProblems.add(key);
 		ctx.ui?.notify(message, "warning");
 	};
-	const refreshStopConfig = async (cwd: string | undefined): Promise<void> => {
-		if (!stopHost || !pluginSettings) return;
-		const load = await loadStopConfig(pluginSettings, cwd ?? "/");
+	const refreshStopConfig = async (): Promise<void> => {
+		if (!stopHost || !pluginSettings || hostCwd === undefined) return;
+		const load = await loadStopConfig(pluginSettings, hostCwd);
 		for (const problem of load.problems) {
 			const reason = renderStopConfigReason(problem.reason, language());
 			warnOnce(
@@ -1443,20 +1424,11 @@ export function activate(
 		},
 		sessionManager: () => activeSessionManager,
 	});
-	let subagentId: string | undefined;
 	const runtimeOptions: RuntimeOptions = {
 		send: (message) => compactNoticeSender.send(message),
 		gate,
 		judge: stopHost && screenJudge(stopHost, () => (binding.kind === "bound" ? binding.session : undefined)),
 		timers,
-		anchor: (ended) => {
-			const jobs = jobsOf(binding);
-			return jobs === undefined || subagentId === undefined ? undefined : new RunAnchor(jobs, subagentId, ended);
-		},
-		onRunEnd: (ended) => {
-			if (ctx === ended) endRun({ kind: "run_ended" });
-		},
-		runOpen: () => subagentId === undefined || runOpen(agentHost, subagentId),
 		appearance,
 		terminalHost,
 		shellHost,
@@ -1465,17 +1437,16 @@ export function activate(
 	};
 	let ctx = createRuntime(runtimeOptions);
 	const endings = new Set<Promise<void>>();
-	const endRun = (cause: RuntimeEnd): void => {
+	const endConversation = (): void => {
 		const previous = ctx;
 		compactNoticeSender.clearQueued();
 		ctx = createRuntime(runtimeOptions);
 		ctx.ui = previous.ui;
 		if (previous.shuttingDown) return;
-		const ending = endRuntime(previous, cause, "quiet");
+		const ending = endRuntime(previous, "quiet");
 		endings.add(ending);
 		void ending.finally(() => endings.delete(ending));
 	};
-	let unwatchRun: (() => void) | undefined;
 	let withdrawOpener: (() => void) | undefined;
 	registerActualTerminalCompactHandoff(pi, () => ctx.store.values());
 	pi.registerMessageRenderer("omp-actual-terminal-notice", (message) => renderNoticeMessage(message.details));
@@ -1485,28 +1456,29 @@ export function activate(
 		ctx.coordinator.handleToolExecutionEnd(event.toolCallId, failed);
 	});
 	pi.on("agent_start", async () => {
-		await refreshStopConfig(hostCwd);
+		await refreshStopConfig();
 		ctx.notices.agentStarted();
 	});
 	pi.on("agent_end", async (event) => {
 		const willContinue = event.willContinue === true;
 		const awaitingAsyncWork = event.awaitingAsyncWork === true;
 		if (willContinue && !awaitingAsyncWork) return;
-		await refreshStopConfig(hostCwd);
+		await refreshStopConfig();
 		ctx.coordinator.flushPending();
 		ctx.notices.agentStopped(awaitingAsyncWork ? "awaiting" : "final");
 	});
 
 	pi.on("session_start", async (_event, eventCtx) => {
+		if (eventCtx.agent?.kind === "sub") return;
 		hostCwd = eventCtx.cwd;
 		activeSessionManager = eventCtx.sessionManager;
 		agentId = bindingContext(eventCtx).agentId;
-		subagentId = eventCtx.agent?.kind === "sub" ? eventCtx.agent.id : undefined;
 		if (binding.kind === "pending") {
 			binding = bindSession(terminalHost, bindingContext(eventCtx));
+			registerTerminalTools();
 			if (binding.kind === "bound") registerBash(binding.session);
 		}
-		endRun({ kind: "conversation_ended" });
+		endConversation();
 		ctx.ui = eventCtx.ui;
 		withdrawOpener?.();
 		withdrawOpener = provideOpener(eventCtx.agent.id, (callCtx) =>
@@ -1514,13 +1486,9 @@ export function activate(
 				cwd: callCtx.cwd,
 				agentId: callCtx.agent.id,
 				records: () => conversationRecords(callCtx),
-				mainAgent: subagentId === undefined,
 			}),
 		);
-		unwatchRun?.();
-		unwatchRun =
-			subagentId === undefined ? undefined : watchRun(agentHost, jobsOf(binding), subagentId, () => endRun({ kind: "run_ended" }));
-		await refreshStopConfig(hostCwd);
+		await refreshStopConfig();
 		updateRunningSessionsUi(ctx);
 		await Promise.all(endings);
 	});
@@ -1535,12 +1503,12 @@ export function activate(
 				ctx.notices.forgetResponse();
 				break;
 			case "other":
-				endRun({ kind: "conversation_ended" });
+				endConversation();
 				ctx.ui = eventCtx.ui;
 				updateRunningSessionsUi(ctx);
 				break;
 		}
-		await refreshStopConfig(hostCwd);
+		await refreshStopConfig();
 		await Promise.all(endings);
 	};
 	pi.on("session_switch", async (event, eventCtx) => rebind(eventCtx, isDifferentSession(event, eventCtx) ? "other" : "same"));
@@ -1559,14 +1527,9 @@ export function activate(
 	pi.on("session_shutdown", async () => {
 		withdrawOpener?.();
 		withdrawOpener = undefined;
-		unwatchRun?.();
-		unwatchRun = undefined;
 		activeSessionManager = undefined;
 		compactNoticeSender.clearQueued();
-		await Promise.all([
-			...endings,
-			endRuntime(ctx, subagentId === undefined ? { kind: "conversation_ended" } : { kind: "run_ended" }, "announce"),
-		]);
+		await Promise.all([...endings, endRuntime(ctx, "announce")]);
 	});
 
 	const ownTerminal = async (eventCtx: ExtensionContext, terminalId: string): Promise<ExecSession> => {
@@ -1617,7 +1580,6 @@ export function activate(
 									records: () => conversationRecords(eventCtx),
 									bash: native,
 									jobs: jobsOf(binding),
-									mainAgent: subagentId === undefined,
 								},
 								signal,
 								onUpdate,
@@ -1631,154 +1593,156 @@ export function activate(
 		);
 	};
 
-	pi.registerTool(
-		omompTool({
-			name: "terminal_steps",
-			...terminalStepsDocumentation,
-			label: tr("Terminal steps", "终端操作"),
-			parameters: terminalStepsParameters,
-			async execute(toolCallId, params, signal, onUpdate, eventCtx) {
-				ctx.ui ??= eventCtx.ui;
-				const steps = await readSteps(params, terminalHost, {
-					cwd: eventCtx.cwd,
-					settings: sessionSettings(),
-					signal,
-					sessionId: eventCtx.sessionManager.getSessionId(),
-					sessionFile: eventCtx.sessionManager.getSessionFile(),
-					localProtocolOptions: eventCtx.localProtocolOptions,
-					skills: binding.kind === "bound" ? binding.session.skills : undefined,
-				});
-				return processResult(await runSteps(ctx, await ownTerminal(eventCtx, params.job_id), steps, signal, onUpdate, toolCallId));
-			},
-		} satisfies ToolDefinition<typeof terminalStepsParameters> & { docTopics(): Readonly<Record<string, string>> }),
-	);
+	const registerTerminalTools = (): void => {
+		pi.registerTool(
+			omompTool({
+				name: "terminal_steps",
+				...terminalStepsDocumentation,
+				label: tr("Terminal steps", "终端操作"),
+				parameters: terminalStepsParameters,
+				async execute(toolCallId, params, signal, onUpdate, eventCtx) {
+					ctx.ui ??= eventCtx.ui;
+					const steps = await readSteps(params, terminalHost, {
+						cwd: eventCtx.cwd,
+						settings: sessionSettings(),
+						signal,
+						sessionId: eventCtx.sessionManager.getSessionId(),
+						sessionFile: eventCtx.sessionManager.getSessionFile(),
+						localProtocolOptions: eventCtx.localProtocolOptions,
+						skills: binding.kind === "bound" ? binding.session.skills : undefined,
+					});
+					return processResult(await runSteps(ctx, await ownTerminal(eventCtx, params.job_id), steps, signal, onUpdate, toolCallId));
+				},
+			} satisfies ToolDefinition<typeof terminalStepsParameters> & { docTopics(): Readonly<Record<string, string>> }),
+		);
 
-	pi.registerTool(
-		omompTool({
-			name: "set_on_exit",
-			...setOnExitDocumentation,
-			label: tr("Set exit wake", "设置退出唤醒"),
-			parameters: setOnExitParameters,
-			async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
-				ctx.ui ??= eventCtx.ui;
-				const session = await ownTerminal(eventCtx, params.job_id);
-				const { text, details } = applyOnExit(ctx, session, params.on_exit);
-				return { content: [{ type: "text", text }], details };
-			},
-		} satisfies ToolDefinition<typeof setOnExitParameters, SetOnExitDetails> & { docTopics(): Readonly<Record<string, string>> }),
-	);
+		pi.registerTool(
+			omompTool({
+				name: "set_on_exit",
+				...setOnExitDocumentation,
+				label: tr("Set exit wake", "设置退出唤醒"),
+				parameters: setOnExitParameters,
+				async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
+					ctx.ui ??= eventCtx.ui;
+					const session = await ownTerminal(eventCtx, params.job_id);
+					const { text, details } = applyOnExit(ctx, session, params.on_exit);
+					return { content: [{ type: "text", text }], details };
+				},
+			} satisfies ToolDefinition<typeof setOnExitParameters, SetOnExitDetails> & { docTopics(): Readonly<Record<string, string>> }),
+		);
 
-	pi.registerTool(
-		omompTool({
-			name: "monitor",
-			...monitorDocumentation,
-			label: tr("Monitor", "监视"),
-			parameters: monitorParameters,
-			async execute(_toolCallId, params, signal, _onUpdate, eventCtx) {
-				const { job_id } = params;
-				let details: MonitorScriptResult;
-				try {
-					const session = await ownTerminal(eventCtx, job_id);
-					if (params.action === "cancel") {
-						details = { job_id, status: ctx.coordinator.cancelMonitor(job_id) ? "cancelled" : "not_monitored" };
-					} else {
-						const monitor = await ctx.coordinator.startMonitor(
-							session,
-							{
-								condition: params.condition,
-								judge: params.judge,
-								judgeIntervalMs: params.judge_interval_ms,
-								maxReturns: params.max_returns,
-								remindAfterMs: params.remind_after_ms,
-							},
-							signal,
-						);
-						details = { job_id, status: "started", monitor };
+		pi.registerTool(
+			omompTool({
+				name: "monitor",
+				...monitorDocumentation,
+				label: tr("Monitor", "监视"),
+				parameters: monitorParameters,
+				async execute(_toolCallId, params, signal, _onUpdate, eventCtx) {
+					const { job_id } = params;
+					let details: MonitorScriptResult;
+					try {
+						const session = await ownTerminal(eventCtx, job_id);
+						if (params.action === "cancel") {
+							details = { job_id, status: ctx.coordinator.cancelMonitor(job_id) ? "cancelled" : "not_monitored" };
+						} else {
+							const monitor = await ctx.coordinator.startMonitor(
+								session,
+								{
+									condition: params.condition,
+									judge: params.judge,
+									judgeIntervalMs: params.judge_interval_ms,
+									maxReturns: params.max_returns,
+									remindAfterMs: params.remind_after_ms,
+								},
+								signal,
+							);
+							details = { job_id, status: "started", monitor };
+						}
+					} catch (error) {
+						if (!(error instanceof MonitorError || error instanceof TerminalResourceError)) throw error;
+						details = { job_id, status: "error", code: error.code, message: error.message };
 					}
-				} catch (error) {
-					if (!(error instanceof MonitorError || error instanceof TerminalResourceError)) throw error;
-					details = { job_id, status: "error", code: error.code, message: error.message };
-				}
-				return {
-					content: [{ type: "text", text: JSON.stringify(details) }],
-					details,
-					...(details.status === "error" ? { isError: true } : {}),
-				};
-			},
-		} satisfies ToolDefinition<typeof monitorParameters, MonitorScriptResult> & { docTopics(): Readonly<Record<string, string>> }),
-	);
+					return {
+						content: [{ type: "text", text: JSON.stringify(details) }],
+						details,
+						...(details.status === "error" ? { isError: true } : {}),
+					};
+				},
+			} satisfies ToolDefinition<typeof monitorParameters, MonitorScriptResult> & { docTopics(): Readonly<Record<string, string>> }),
+		);
 
-	pi.registerTool(
-		omompTool({
-			name: "kill_session",
-			...killSessionDocumentation,
-			label: tr("Terminate session", "结束会话"),
-			parameters: killSessionParameters,
-			async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
-				ctx.ui ??= eventCtx.ui;
-				const session = await ownTerminal(eventCtx, params.job_id);
-				const details = await killTerminal(ctx, session, params.signal, "kill_session");
-				return {
-					content: [{ type: "text", text: renderKillResultText(details) }],
-					details,
-				};
-			},
-		} satisfies ToolDefinition<typeof killSessionParameters, KillSessionDetails> & { docTopics(): Readonly<Record<string, string>> }),
-	);
+		pi.registerTool(
+			omompTool({
+				name: "kill_session",
+				...killSessionDocumentation,
+				label: tr("Terminate session", "结束会话"),
+				parameters: killSessionParameters,
+				async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
+					ctx.ui ??= eventCtx.ui;
+					const session = await ownTerminal(eventCtx, params.job_id);
+					const details = await killTerminal(ctx, session, params.signal, "kill_session");
+					return {
+						content: [{ type: "text", text: renderKillResultText(details) }],
+						details,
+					};
+				},
+			} satisfies ToolDefinition<typeof killSessionParameters, KillSessionDetails> & { docTopics(): Readonly<Record<string, string>> }),
+		);
 
-	pi.registerTool(
-		omompTool({
-			name: "list_sessions",
-			...listSessionsDocumentation,
-			label: tr("List sessions", "列出会话"),
-			parameters: listSessionsParameters,
-			async execute(_toolCallId, _params, _signal, _onUpdate, eventCtx) {
-				ctx.ui ??= eventCtx.ui;
-				const now = Date.now();
-				const sessions = ctx.store
-					.values()
-					.sort((a, b) => a.startedAt - b.startedAt)
-					.map(
-						(s): ListedSession => ({
-							job_id: s.id,
-							title: s.title,
-							command: s.displayCommand,
-							cwd: s.cwd,
-							shell: s.shell,
-							pid: s.pid,
-							started_at_ms: s.startedAt,
-							elapsed_ms: now - s.startedAt,
-							wake_armed: ctx.coordinator.isArmed(s.id),
-							monitor: ctx.coordinator.monitorStatus(s.id),
-							failure_message: s.failureMessage ?? undefined,
-							output_bytes_total: s.totalBytesSeen,
-							log_path: s.logPath,
-							terminal_url: s.terminalUrl,
-							protocol: s.protocolSummary(),
-						}),
-					);
-				const toolTimeUtc = nowUtcIso();
-				const lines = sessions.length
-					? sessions.map((s) => {
-							const wake = s.wake_armed ? " [wake]" : "";
-							const monitor = s.monitor
-								? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]`
-								: "";
-							return `  ${s.job_id}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${(`${(s.elapsed_ms / 1000).toFixed(1)}s`).padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}\n        shell: ${sanitizeMeta(s.shell)}${s.log_path === undefined ? "" : `\n        log: ${s.log_path}`}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(
-								s.protocol,
-							)
-								.map((line) => `\n        ${line}`)
-								.join("")}`;
-						})
-					: ["  (no terminals)"];
-				const header = `omp-actual-terminal terminals (${sessions.length} open):`;
-				return {
-					content: [{ type: "text", text: `${header}\n${lines.join("\n")}\ntool_time_utc: ${toolTimeUtc}` }],
-					details: { sessions, tool_time_utc: toolTimeUtc },
-				};
-			},
-		} satisfies ToolDefinition<typeof listSessionsParameters, ListSessionsDetails> & { docTopics(): Readonly<Record<string, string>> }),
-	);
+		pi.registerTool(
+			omompTool({
+				name: "list_sessions",
+				...listSessionsDocumentation,
+				label: tr("List sessions", "列出会话"),
+				parameters: listSessionsParameters,
+				async execute(_toolCallId, _params, _signal, _onUpdate, eventCtx) {
+					ctx.ui ??= eventCtx.ui;
+					const now = Date.now();
+					const sessions = ctx.store
+						.values()
+						.sort((a, b) => a.startedAt - b.startedAt)
+						.map(
+							(s): ListedSession => ({
+								job_id: s.id,
+								title: s.title,
+								command: s.displayCommand,
+								cwd: s.cwd,
+								shell: s.shell,
+								pid: s.pid,
+								started_at_ms: s.startedAt,
+								elapsed_ms: now - s.startedAt,
+								wake_armed: ctx.coordinator.isArmed(s.id),
+								monitor: ctx.coordinator.monitorStatus(s.id),
+								failure_message: s.failureMessage ?? undefined,
+								output_bytes_total: s.totalBytesSeen,
+								log_path: s.logPath,
+								terminal_url: s.terminalUrl,
+								protocol: s.protocolSummary(),
+							}),
+						);
+					const toolTimeUtc = nowUtcIso();
+					const lines = sessions.length
+						? sessions.map((s) => {
+								const wake = s.wake_armed ? " [wake]" : "";
+								const monitor = s.monitor
+									? ` [monitor ${s.monitor.returns}/${s.monitor.max_returns} ${watchLabel(s.monitor.watch)} remind_after=${formatElapsed(s.monitor.remind_after_ms)}]`
+									: "";
+								return `  ${s.job_id}  ${JSON.stringify(s.title)}  pid=${String(s.pid ?? "?").padStart(6)}  ${(`${(s.elapsed_ms / 1000).toFixed(1)}s`).padStart(8)}${wake}${monitor}  ${oneLine(sanitizeMeta(s.command), 60)}\n        shell: ${sanitizeMeta(s.shell)}${s.log_path === undefined ? "" : `\n        log: ${s.log_path}`}${s.terminal_url ? `\n        terminal_url: ${s.terminal_url}` : ""}${protocolSummaryLines(
+									s.protocol,
+								)
+									.map((line) => `\n        ${line}`)
+									.join("")}`;
+							})
+						: ["  (no terminals)"];
+					const header = `omp-actual-terminal terminals (${sessions.length} open):`;
+					return {
+						content: [{ type: "text", text: `${header}\n${lines.join("\n")}\ntool_time_utc: ${toolTimeUtc}` }],
+						details: { sessions, tool_time_utc: toolTimeUtc },
+					};
+				},
+			} satisfies ToolDefinition<typeof listSessionsParameters, ListSessionsDetails> & { docTopics(): Readonly<Record<string, string>> }),
+		);
+	};
 
 	return {
 		store: () => ctx.store,

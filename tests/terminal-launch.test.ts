@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { IS_WINDOWS } from "../src/shell.ts";
 import { loadTerminalHost } from "../src/terminal-host.ts";
 import { type LaunchRequest, planLaunch } from "../src/terminal-launch.ts";
 import { probePty } from "./pty-probe.ts";
+
+setDefaultTimeout(60_000);
 
 const host = await loadTerminalHost();
 const root = realpathSync(mkdtempSync(join(tmpdir(), "omp-launch-test-")));

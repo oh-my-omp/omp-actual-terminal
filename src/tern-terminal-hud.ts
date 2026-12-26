@@ -290,64 +290,32 @@ class TerminalPage {
 	}
 }
 
-/** One plugin activation: its terminals and how a person ends one. */
-interface HudActivation {
+export interface ConsoleTerminals {
 	readonly store: () => SessionStore;
 	readonly kill: KillSession;
 }
 
 type ConsoleUi = ExtensionContext["ui"];
 
-interface HudRegistry {
-	/** Weak: a session that ends drops its activation with it (the command it registered holds it). */
-	readonly activations: Set<WeakRef<HudActivation>>;
-	/** The UIs showing a Console now: one Console per UI. */
-	readonly showing: WeakSet<ConsoleUi>;
-}
-
 export const TERMINALS_COMMAND = "terminals";
 
-const registrySymbol = Symbol.for("omp-actual-terminal.console-registry");
-const processGlobal = globalThis as typeof globalThis & { [registrySymbol]?: HudRegistry };
-processGlobal[registrySymbol] ??= { activations: new Set(), showing: new WeakSet() };
-const registry: HudRegistry = processGlobal[registrySymbol];
+const showingSymbol = Symbol.for("omp-actual-terminal.consoles-showing");
+const processGlobal = globalThis as typeof globalThis & { [showingSymbol]?: WeakSet<ConsoleUi> };
+processGlobal[showingSymbol] ??= new WeakSet();
+const showing: WeakSet<ConsoleUi> = processGlobal[showingSymbol];
 
-function liveActivations(): HudActivation[] {
-	const live: HudActivation[] = [];
-	for (const ref of registry.activations) {
-		const activation = ref.deref();
-		if (activation === undefined) registry.activations.delete(ref);
-		else live.push(activation);
-	}
-	return live;
+function listTerminals({ store }: ConsoleTerminals): TerminalSummary[] {
+	return store().values().map(terminalSummary);
 }
 
-/** The process's open terminals, `first`'s before the rest, each once. */
-function listTerminals(first?: HudActivation): TerminalSummary[] {
-	const activations = liveActivations();
-	const ordered = first === undefined ? activations : [first, ...activations.filter((activation) => activation !== first)];
-	const seen = new Set<string>();
-	const terminals: TerminalSummary[] = [];
-	for (const activation of ordered) {
-		for (const session of activation.store().values()) {
-			if (seen.has(session.id)) continue;
-			seen.add(session.id);
-			terminals.push(terminalSummary(session));
-		}
-	}
-	return terminals;
-}
-
-/** Shows terminal `id`'s Console in `ui`; false when no activation stores it or `ui` already shows one. */
-export function openTerminalConsole(id: string, ui: ConsoleUi): boolean {
-	const owner = liveActivations().find((activation) => activation.store().get(id) !== undefined);
-	const store = owner?.store();
-	const session = store?.get(id);
+export function openTerminalConsole(terminals: ConsoleTerminals, id: string, ui: ConsoleUi): boolean {
+	const store = terminals.store();
+	const session = store.get(id);
 	const opened = session?.styledScreen();
-	if (!owner || !store || !session || !opened || registry.showing.has(ui)) return false;
-	registry.showing.add(ui);
+	if (!session || !opened || showing.has(ui)) return false;
+	showing.add(ui);
 	const closed = (): void => {
-		registry.showing.delete(ui);
+		showing.delete(ui);
 	};
 	void ui
 		.custom<void>(
@@ -358,7 +326,7 @@ export function openTerminalConsole(id: string, ui: ConsoleUi): boolean {
 						session,
 						opened,
 						host,
-						owner.kill,
+						terminals.kill,
 						() => {
 							closed();
 							done();
@@ -378,15 +346,15 @@ function terminalLabel(terminal: TerminalSummary): string {
 
 type CommandCompletions = ReturnType<NonNullable<RegisteredCommand["getArgumentCompletions"]>>;
 
-function terminalCompletions(activation: HudActivation, prefix: string): CommandCompletions {
+function terminalCompletions(own: ConsoleTerminals, prefix: string): CommandCompletions {
 	const wanted = prefix.trim();
-	const items = listTerminals(activation)
+	const items = listTerminals(own)
 		.filter((terminal) => terminal.id.startsWith(wanted))
 		.map((terminal) => ({ value: terminal.id, label: terminal.id, description: terminal.title }));
 	return items.length === 0 ? null : items;
 }
 
-async function runTerminalsCommand(activation: HudActivation, args: string, ctx: ExtensionCommandContext): Promise<void> {
+async function runTerminalsCommand(own: ConsoleTerminals, args: string, ctx: ExtensionCommandContext): Promise<void> {
 	if (!ctx.hasUI) {
 		ctx.ui.notify(
 			tr("omp-actual-terminal: a terminal's Console needs the interactive UI", "omp-actual-terminal：终端控制台需要交互界面"),
@@ -394,7 +362,7 @@ async function runTerminalsCommand(activation: HudActivation, args: string, ctx:
 		);
 		return;
 	}
-	const terminals = listTerminals(activation);
+	const terminals = listTerminals(own);
 	const named = args.trim();
 	let id: string;
 	if (named !== "") {
@@ -414,7 +382,7 @@ async function runTerminalsCommand(activation: HudActivation, args: string, ctx:
 		if (chosen === undefined) return;
 		id = chosen;
 	}
-	if (!openTerminalConsole(id, ctx.ui)) {
+	if (!openTerminalConsole(own, id, ctx.ui)) {
 		ctx.ui.notify(
 			tr(
 				`omp-actual-terminal: ${id}'s Console did not open; a Console is already showing or the terminal is gone`,
@@ -426,14 +394,13 @@ async function runTerminalsCommand(activation: HudActivation, args: string, ctx:
 }
 
 export function mountTerminalHud(pi: ExtensionAPI, store: () => SessionStore, kill: KillSession): void {
-	const activation: HudActivation = { store, kill };
-	registry.activations.add(new WeakRef(activation));
+	const own: ConsoleTerminals = { store, kill };
 	pi.registerCommand(TERMINALS_COMMAND, {
 		description: tr(
 			"Open a terminal's Console: pick one, or give its job_id (/terminals <job_id>)",
 			"打开终端的控制台：从列表中选一个，或写出它的 job_id（/terminals <job_id>）",
 		),
-		getArgumentCompletions: (prefix) => terminalCompletions(activation, prefix),
-		handler: (args, ctx) => runTerminalsCommand(activation, args, ctx),
+		getArgumentCompletions: (prefix) => terminalCompletions(own, prefix),
+		handler: (args, ctx) => runTerminalsCommand(own, args, ctx),
 	});
 }

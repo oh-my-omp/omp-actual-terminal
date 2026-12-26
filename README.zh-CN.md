@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 为 [oh-my-pi](https://github.com/can1357/oh-my-pi)（omp）提供长时间运行的终端
-会话。插件接管 omp 的 `bash` 中带 `pty: true` 的调用：长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon 在本会话自己 shell 的 PTY 会话里运行，由模型通过写入、读取和 monitor 来驱动，而不是一次阻塞到底的调用。其余 `bash` 调用仍是 omp 自己的。会话在多轮对话之间持续运行，随打开它的 agent 结束；调用不设 `timeout` 就没有截止时间；主 agent、子 agent 和 `omp -p` 里都一样。终端启动时不会打断人：不会有任何东西自动打开。人需要它的 Console 时，在 ANSI TUI 里执行 `/terminals`，或在 Tern 里用本包的 Tern 插件入口，就能查看它、向它输入。
+会话。插件接管 omp 的 `bash` 中带 `pty: true` 的调用：长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon 在本会话自己 shell 的 PTY 会话里运行，由模型通过写入、读取和 monitor 来驱动，而不是一次阻塞到底的调用。其余 `bash` 调用仍是 omp 自己的。会话在多轮对话之间持续运行，随对话结束；调用不设 `timeout` 就没有截止时间。终端归主 agent 使用，有没有界面（`omp -p`）都一样。终端启动时不会打断人：不会有任何东西自动打开。人需要它的 Console 时，在 ANSI TUI 里执行 `/terminals`，或在 Tern 里用本包的 Tern 插件入口，就能查看它、向它输入。
 
 ## 安装
 
@@ -35,8 +35,8 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 ## 功能
 
 - **会话，而不是调用。** 带 `pty: true` 的 `bash` 在 PTY 中启动进程，在等待窗口内返回已有输出和一个随机生成、从不重用的 `job_id`；之后的轮次里，`terminal_steps` 在这个终端里输入文字和按键，每行一个操作，一次调用可以写多行。状态与内容用 `read terminal_url` 读取，输出与完成用 `monitor` 等待。同时打开的多个终端只靠 id 区分。取消调用永远不会杀掉进程。调用不设 `timeout` 时终端没有截止时间，退出的进程也不会被重启。
-- **终端归打开它的 agent 所有。** 只有这个 agent 能操作它，同一对话的每个 agent 都能读它；它的主进程退出、它被结束或到时、或这个 agent 的运行结束时，它就结束，留在后台的进程一并结束。见[终端生命周期](#terminal-lifecycle)。
-- **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp job。调用返回而终端仍打开时，omp 的 jobs 页面列出它，子 agent 的终端列在主 agent 名下；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。job 在那里有自己的 id（例如 `npm-test`），终端工具都不接受它。调用直接返回终端退出结果时不留下 job：此后 jobs 页面和 `wait` 都不再报告这个终端，也不会把它报告为结果从未读取。job 随终端结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上，不会拖住子 agent 的结果；但主 agent 显式调用 `wait` 时，会像等它的其他 job 一样等这个终端。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
+- **终端归主 agent 所有。** 只有主 agent 能打开和操作终端。子 agent 使用 omp 自己的 `bash`，没有那五个终端工具；同一对话的每个 agent 都能读终端。终端的主进程退出、它被结束或到时、或对话结束时，它就结束，留在后台的进程一并结束。见[终端生命周期](#terminal-lifecycle)。
+- **终端就是 omp 的 job。** 每个终端在其进程启动之前登记为一个 omp job。调用返回而终端仍打开时，omp 的 jobs 页面列出它；在那里取消这个 job，结束终端的方式与 Console 的「结束」相同。job 在那里有自己的 id（例如 `npm-test`），终端工具都不接受它。调用直接返回终端退出结果时不留下 job：此后 jobs 页面和 `wait` 都不再报告这个终端，也不会把它报告为结果从未读取。job 随终端结束：退出码 0 记为完成，非零退出、信号、`timeout` 或失败记为失败，`kill_session` 或人工结束记为取消。它从不向模型投递 job 结果（终端由终端通知报告），运行中的终端也不会让一次运行停在等待后台工作上；但显式调用 `wait` 时，会像等 agent 的其他 job 一样等这个终端。终端计入 omp 的运行中 job 上限（`async.maxJobs`）；达到上限时调用以 omp 自己的消息失败，什么都不启动。omp 的 agent 注册表解析不到的会话没有 job 管理器，因此打不开终端。
 - **本会话的 shell。** 调用没有指定 `shell` 时，终端运行 omp 自己的 shell（bash 5.3 语法），从本会话之前的 `bash` 调用留下的状态启动：export 的变量、函数、别名以及本会话的 URL 路径（`local://`、`skill://` 等）都在。指定的 `shell` 只保留 export 的环境。`cmd` 会被拒绝，不会被启动。每个结果都写明启动所用的 shell，模型据此按该 shell 的语法写命令。
 - **omp 自己的审批。** 终端调用由 omp 的 bash 审批判定，`bash.patterns`、环境变量白名单和审批模式与其他 `bash` 调用相同。
 - **输出就是终端上看到的内容。** 每个会话都经过无头终端模拟器。运行中的结果返回当前屏幕、自上次调用以来滚出的未见历史与光标位置，而不是叠加每次重绘；退出结果只返回最终活动屏，其余保留行通过 `terminal_url` 读取。模拟器会像真实终端一样回应光标位置、设备属性与默认颜色查询，因此等待回应或选择配色的程序表现与真实终端一致。
@@ -50,7 +50,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 - **等待输入提醒。** 无论有没有 monitor，会话屏幕停在 agent 还没看过的提示上（`apt upgrade` 询问 sshd_config 这类 debconf/whiptail 对话框、`[Y/n]`、密码、分页器）时，都会唤醒 agent；程序上报了 OSC 7501 `blocked` 状态时除外，这条上报本身会唤醒 agent。
 - **程序状态与通知。** 程序自己通过终端协议上报（OSC 7501 状态 `blocked`、`done` 或 `error`，或非空的 OSC 9、777、99 通知）时，不需要 monitor 就会唤醒 agent；它的其余上报（`working`、`idle`、进度、shell 集成标记、标题、工作目录、响铃）从不唤醒 agent。见[程序状态与通知](#program-status-and-notifications)。
 - **omp 原生呈现。** `bash`、`terminal_steps` 和 `kill_session` 渲染为用 omp 自己的 UI 节点搭成的 bash 卡片（命令行、输出、带退出码、终端 id 和耗时的状态行、错误配色），在 ANSI TUI 和 Tern 里都是如此；在 Tern 里，不带 `pty` 的 `bash` 调用保留 omp 自己的卡片。
-- **按需打开、给人用的 Console。** 启动终端不会打开任何东西。在 ANSI TUI 里，`/terminals` 列出本会话打开着的终端——终端 id 和标签，子 agent 的也在内——并打开所选终端的 Console；`/terminals <job_id>` 直接打开那一个。Tern 里同样有这条命令，本包的 Tern 插件还提供一个命令面板入口，让聚焦的 omp 窗格执行它。在 Console 里可以看到终端最新的输出、向终端输入、离开后让它继续运行，或结束它，都不需要调用工具。
+- **按需打开、给人用的 Console。** 启动终端不会打开任何东西。在 ANSI TUI 里，`/terminals` 列出本会话打开着的终端——终端 id 和标签——并打开所选终端的 Console；`/terminals <job_id>` 直接打开那一个。Tern 里同样有这条命令，本包的 Tern 插件还提供一个命令面板入口，让聚焦的 omp 窗格执行它。在 Console 里可以看到终端最新的输出、向终端输入、离开后让它继续运行，或结束它，都不需要调用工具。
 
 <a id="tern-console"></a>
 
@@ -59,7 +59,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 当 omp 在 Tern 里原生渲染时：
 
 - **tray 与 jobs 页面上的屏幕。** 终端的调用返回而终端仍打开时，它的 job 带着它的当前屏幕（程序上报了状态或进度时，屏幕前还有对应的状态行），屏幕或这些行变化后半秒内更新：tray 卡片显示最后几行，卡片的展开预览显示更多行，jobs 页面的输出区显示整屏。终端结束后，tray 和 jobs 页面显示它的最后一屏，后接它的结束方式。tray 卡片的 Open 进入 jobs 页面并选中这个终端。
-- **打开 Console。** 终端启动时不打开任何 Console。在 Tern 里，命令面板中的 `omp：打开终端控制台`（界面语言为英文时显示 `omp: Open terminal Console`）让聚焦的 omp 窗格执行 `/terminals`；没有聚焦的 omp agent 窗格时只弹出提示 `没有聚焦的 omp 窗格`（`No omp pane is focused`）。`/terminals` 列出本会话打开着的终端——终端 id 和标签，子 agent 的也在内——并打开所选终端的 Console；`/terminals <job_id>` 打开那一个。终端 id 可作为参数补全。界面无法显示 Console、id 不存在、没有打开的终端，或该界面已有 Console 在显示时，命令只发出通知而不打开：每个界面同时只有一个 Console。终端结束时，它的 Console 自动关闭；离开 Console 从不停止终端，所以之后还能用同样的入口再次打开。
+- **打开 Console。** 终端启动时不打开任何 Console。在 Tern 里，命令面板中的 `omp：打开终端控制台`（界面语言为英文时显示 `omp: Open terminal Console`）让聚焦的 omp 窗格执行 `/terminals`；没有聚焦的 omp agent 窗格时只弹出提示 `没有聚焦的 omp 窗格`（`No omp pane is focused`）。`/terminals` 列出本会话打开着的终端——终端 id 和标签——并打开所选终端的 Console；`/terminals <job_id>` 打开那一个。终端 id 可作为参数补全。界面无法显示 Console、id 不存在、没有打开的终端，或该界面已有 Console 在显示时，命令只发出通知而不打开：每个界面同时只有一个 Console。终端结束时，它的 Console 自动关闭；离开 Console 从不停止终端，所以之后还能用同样的入口再次打开。
 - **Console。** Console 用 omp 自己的 Console 卡片显示终端：浮在窗格顶部，盖在实时对话上面，最宽 100 列，最高为窗格的 60%。标题行有终端 id、标签和两个按钮：− 是「离开」，× 是「结束」。卡片显示保留的历史和当前屏幕中最新的若干行（行数与 Console 网格相同），带颜色，跟随新输出。更早的行收起为一行计数（ANSI TUI 里是 `… N more lines`，Tern 里是可展开的 `N earlier lines`），所以无论历史多长，最新输出和「结束」「离开」都留在视野里。键入的按键按 omp 的 Console 的方式发给终端，模型能看到效果；模型用 `terminal_steps` 输入的内容也立即显示在这里。Esc /「离开」关闭 Console，终端继续运行；「结束」按人工结束处理这个终端，它的 job 显示为已取消。
 - **尺寸。** Console 打开期间，终端采用 Console 的网格，模型此时读到的也是这个网格；离开后，终端恢复为其调用启动它时的 `cols`/`rows`。[Tern panel](#tern-panels) 里的终端始终保持 panel 的尺寸。
 
@@ -71,7 +71,7 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 ## Tern panel
 
-终端默认运行在 omp 内部。把插件设置 `backend` 设为 `tern` 后，带 `pty: true` 的 `bash` 会在 omp 所在 panel 的右侧打开一个普通 Tern panel，命令就在其中由 Tern 自己的终端运行。[其他插件](#terminal-lifecycle)替 agent 打开的终端也一样：
+终端默认运行在 omp 内部。把插件设置 `backend` 设为 `tern` 后，带 `pty: true` 的 `bash` 会在 omp 所在 panel 的右侧打开一个普通 Tern panel，命令就在其中由 Tern 自己的终端运行。[其他插件](#terminal-lifecycle)替主 agent 打开的终端也一样：
 
 ```json
 { "settings": { "omp-actual-terminal": { "backend": "tern" } } }
@@ -81,24 +81,25 @@ omp plugin install https://github.com/oh-my-omp/omp-actual-terminal#release --fo
 
 - **使用。** 焦点留在 omp。你在 panel 里打字，模型用 `terminal_steps`，两者到达同一个程序。读屏、`monitor`、通知、日志和 `kill_session` 与其他终端一样。结果的 `backend` 行写明是哪个 panel。
 - **尺寸。** panel 多大终端就多大，并随它缩放；`cols` 和 `rows` 不起作用。模型读到的是同一个屏幕。
-- **关闭。** 关闭 panel 等同于人结束该终端。命令一结束，panel 就关闭；终端的输出仍可在它的 `terminal_url` 读取。主 agent 的运行结束时，它的 panel 全部关闭，其中的进程也被结束。
-- **回退。** 子 agent 的终端仍在 omp 内部运行。panel 打不开时也是如此，例如 omp 不在 Tern pane 里；此时 `backend` 行给出原因。
+- **关闭。** 关闭 panel 等同于人结束该终端。命令一结束，panel 就关闭；终端的输出仍可在它的 `terminal_url` 读取。对话结束时，它的 panel 全部关闭，其中的进程也被结束。
+- **回退。** panel 打不开时，例如 omp 不在 Tern pane 里，终端在 omp 内部运行；此时 `backend` 行给出原因。
 
 ## 工具
 
 ### 带 `pty: true` 的 `bash`
 
-插件用自己的 `bash` 取代 omp 的 `bash`。不带 `pty: true` 的调用，或用 `name` 指定服务的调用，原样交给 omp 自己的 `bash`：字段、审批、执行、结果和渲染都不变。带 `pty: true` 的调用在一个持久的 PTY 会话里运行命令。用于长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon；短的一次性命令不带 `pty`。退出的进程不会被重启。用 `monitor` 和 `read term://…` 观察会话，用 `terminal_steps` 发送输入；输出是渲染后的终端屏幕（见[终端输出](#terminal-output)）。
+在主 agent 里，插件用自己的 `bash` 取代 omp 的 `bash`。不带 `pty: true` 的调用，或用 `name` 指定服务的调用，原样交给 omp 自己的 `bash`：字段、审批、执行、结果和渲染都不变。带 `pty: true` 的调用在一个持久的 PTY 会话里运行命令。用于长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon；短的一次性命令不带 `pty`。退出的进程不会被重启。用 `monitor` 和 `read term://…` 观察会话，用 `terminal_steps` 发送输入；输出是渲染后的终端屏幕（见[终端输出](#terminal-output)）。
 
-schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`notify`，开启服务时还有 `name` / `ready`），加上下表中用于终端的字段，`async` 和 `cwd` 也在其中。它在每个会话里都一样：主 agent、子 agent 和 `omp -p`，有没有界面都是如此。说明文字是一句话加上 topic 索引；omp 自己的 `bash` 说明在读取时生成，放在 `help://bash/shell` topic 里。
+schema 由本插件自己声明：omp 自己的 `bash` 接受的字段（`command`、`pty`、`timeout`、`notify`，开启服务时还有 `name` / `ready`），加上下表中用于终端的字段，`async` 和 `cwd` 也在其中。有没有界面都一样，包括 `omp -p`。说明文字是一句话加上 topic 索引；omp 自己的 `bash` 说明在读取时生成，放在 `help://bash/shell` topic 里。
 
 六个工具都是 omp 的顶层工具（`loadMode: "essential"`），不挂成工具命令。
+主 agent 始终拥有它们；`omp --tools` 会把五个终端工具的名称当作未知工具拒绝。
 每个工具的说明是一句不到 100 个字符的正文，后接 topic 索引，每个 topic 一行；`read help://<tool>` 可以列出该工具的全部 topic 地址。
 每个工具通过自己的 `docTopics()` 提供正文：
 
 - `help://bash/shell`：不带 `pty: true` 的调用所用的 omp 自己的 `bash` 说明，读取时按会话设置生成。
 - `help://bash/terminal`：何时打开终端、终端的 id 与 shell、调用的返回、发送输入、输出监控与远程脚本引用。
-- `help://bash/lifecycle`：终端归谁所有、其他情况的报错、何时结束、通知与退出唤醒。
+- `help://bash/lifecycle`：id 没有指向打开着的终端时的报错、终端何时结束、通知与退出唤醒。
 - `help://bash/waiting`：等到调用之后、仅等待完成的 monitor 与不消费输出的读取。
 - `help://terminal_steps/operations`：全部操作、怎样等待某段输出、调用的返回，以及在后台的操作。
 - `help://set_on_exit/wake`：启用、解除与已排队的退出唤醒。
@@ -166,7 +167,7 @@ history_lines: 2                   (running, optional: lines scrolled off above 
 `bash.allowedEnvVars`、`bash.allowCompoundCommands`、危险命令模式以及 omp 的审批模式。
 确认详情是 omp 自己的。deny 阻止执行。
 
-每次审批实时读取调用方会话的规则，包括子 agent 自己的 settings overlay。
+每次审批实时读取主 agent 会话的规则。
 第一次 `session_start` 按 agent id 和 session-manager 身份绑定会话；
 switch 与 branch 只复核身份。omp 的 agent 注册表解析不到的会话保留 omp 自己的
 `bash`，没有终端字段。之后经 `terminal_steps` 键入的输入，包括输入 shell 的命令，不会被重新解释为待审批的新命令。
@@ -241,7 +242,7 @@ alias omp='omp --hide-thinking'
 读取不会消费输出，也不会推进观察标记。
 页码越界时报告总页数；本次对话没有的 id 返回 `unknown_terminal`。启动失败的会话没有记录。
 
-同一对话的所有 agent（父 agent 与子 agent）使用同一个地址；写入只归打开终端的 agent（见[终端生命周期](#terminal-lifecycle)）。打开着的终端读到当前画面。
+同一对话的所有 agent 使用同一个地址；只有主 agent 能写入（见[终端生命周期](#terminal-lifecycle)）。打开着的终端读到当前画面。
 终端关闭时，物理行、活动屏的样式单元格、尺寸、光标、外观和结束方式先保存好，再释放进程
 与模拟器。omp 退出时终端仍在运行，保存的是 omp 结束其进程之前的画面。omp 来不及保存就被
 强行结束时，这个地址改为读取终端的日志，并说明没有记下结束方式。
@@ -262,11 +263,11 @@ alias omp='omp --hide-thinking'
 
 ### `terminal_steps`
 
-在本 agent 打开着的终端里输入文字、按键并等待，返回终端的屏幕。操作每行一个，按顺序执行；只写一行也是一次完整的调用。
+在打开着的终端里输入文字、按键并等待，返回终端的屏幕。操作每行一个，按顺序执行；只写一行也是一次完整的调用。
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `job_id` | string | — | 必填：本 agent 打开终端时得到的 `job_id`，例如带 `pty: true` 的 `bash` 调用返回的。 |
+| `job_id` | string | — | 必填：打开终端时返回的 `job_id`，例如带 `pty: true` 的 `bash` 调用返回的。 |
 | `steps` | string | 不传 | 操作的文本。`steps` 与 `file` 必须且只能传一个。 |
 | `file` | string | 不传 | 存放操作的文件：路径（相对路径按会话 cwd 解析），或 `local://steps.txt` 这类 URL。 |
 
@@ -327,14 +328,14 @@ steps: stopped at line 2: idle 30s (the terminal ended before it was done)
 not_run: line 3: key Ctrl+c
 ```
 
-`kill_session` 和 agent 的运行结束会停止后台操作，不发通知。取消调用会停止它的操作，终端继续运行。
+`kill_session` 和对话结束会停止后台操作，不发通知。取消调用会停止它的操作，终端继续运行。
 
 | 错误 | 含义 |
 |---|---|
 | `invalid_steps` | `steps` 与 `file` 都传了或都没传、文本过大或没有任何操作，或有写错的行；错误列出每个写错的行。什么都没有发送。 |
 | `steps_running` | 先前调用的操作仍在后台；错误写明执行到哪一行。什么都没有发送。 |
 
-id 没有指向本 agent 打开着的终端时，按[终端生命周期](#terminal-lifecycle)所述报错。
+id 没有指向打开着的终端时，按[终端生命周期](#terminal-lifecycle)所述报错。
 
 #### 等待长时间运行的命令
 
@@ -351,7 +352,7 @@ id 没有指向本 agent 打开着的终端时，按[终端生命周期](#termin
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `job_id` | string | — | 必填：本 agent 打开着的终端。 |
+| `job_id` | string | — | 必填：打开着的终端。 |
 | `on_exit` | `"none"` \| `"wake"` | — | `"none"` 取消唤醒。`"wake"` 启用唤醒。 |
 
 状态标记：`disarmed`、`already_none`、`armed`、`already_armed`、`too_late`。取消无法撤回已经排队交给宿主的后续提示。
@@ -363,7 +364,7 @@ id 没有指向本 agent 打开着的终端时，按[终端生命周期](#termin
 - 在 `terminal_steps` 调用等待期间发生的退出由该调用返回，结果定稿时消耗唤醒。结果以错误或取消定稿时，唤醒仍然有效。
 - 返回时终端仍打开的调用，或被取消的调用，保留唤醒，它的操作在后台继续期间也一样；进程之后退出时，恰好发送一条通知（`deliverAs: "aside"`）：运行中的 agent 在下一个步骤边界读到它，不被打断；空闲的 agent 被唤醒，开始一轮。同时发生的多个完成会合并成一条通知。
 - 唤醒是一条 `exit_wake` [终端通知](#terminal-notices)，只包含有限的元数据（终端 id、标签、退出码/信号、命令、cwd、耗时、终端读取地址、日志路径、失败信息）——绝不包含原始输出。
-- `kill_session`、Console 的「结束」以及 agent 的运行结束都会取消唤醒；kill 失败则恢复唤醒。
+- `kill_session`、Console 的「结束」以及对话结束都会取消唤醒；kill 失败则恢复唤醒。
 
 ### `monitor`
 
@@ -371,7 +372,7 @@ id 没有指向本 agent 打开着的终端时，按[终端生命周期](#termin
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `job_id` | string | — | 本 agent 打开着的终端。 |
+| `job_id` | string | — | 打开着的终端。 |
 | `action` | `"start"` \| `"cancel"` | `"start"` | 建立/替换该会话唯一的订阅，或静默取消。 |
 | `condition` | string | 不传 | JavaScript 正则源码（不带 `/` 分隔符）；它和 `judge` 都不传则只在输出关闭时返回。 |
 | `judge` | string | 不传 | judge 模型用来检查每个新屏幕的意图；与 `condition` 互斥。 |
@@ -400,8 +401,8 @@ judge monitor 用于没有稳定文本标记的状态。启动后经过一个 `j
 
 实际输出关闭时发送 End（一条 `monitor_end` 通知），附尚未返回的匹配和退出码/信号；人的终止（Console 的「结束」或 jobs 页面取消）
 写明原因。End 合并已启用的普通完成唤醒。模型 `kill_session`、
-显式取消、替换与 agent 的运行结束都静默结束 monitor，即使模型 kill 失败也是如此。
-已排队交给宿主的后续消息无法撤回。未知、已关闭或属于其他 agent 的终端、非法正则、非法或冲突的 judge 参数、非法上限及非法
+显式取消、替换与对话结束都静默结束 monitor，即使模型 kill 失败也是如此。
+已排队交给宿主的后续消息无法撤回。未知或已关闭的终端、非法正则、非法或冲突的 judge 参数、非法上限及非法
 提醒间隔返回类型化错误。
 
 monitor 建立后或上一次返回送达后，若 `remind_after_ms`（默认 20 分钟）内没有送达任何返回或 End，
@@ -457,14 +458,14 @@ whiptail/dialog 前端到了 PTY 上只是普通的绘制（备用屏、隐藏�
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `job_id` | string | — | 必填：本 agent 打开着的终端。 |
+| `job_id` | string | — | 必填：打开着的终端。 |
 | `signal` | string | `"SIGTERM"` | 2 秒后升级为 SIGKILL。`"SIGKILL"` 跳过等待。Windows 上任何信号都会强制结束进程树。 |
 
 信号名会被规范化（`term`、`INT`、`sigkill` 都可以）；未知名称会被拒绝。结果使用与其他工具相同的有上限包装，带 `killed`、`escalated`、请求的/实际的信号和 `running`。kill 失败后终端仍打开，结果报告 `running: true`。确认的 kill 是正常结束：它作用于仍在终端里的每个进程，结果给出最终屏幕，终端随之关闭，它的 job 显示为已取消。Console 的「结束」和在 omp jobs 页面取消该 job 的效果相同。
 
 ### `list_sessions`
 
-列出调用它的 agent 打开着的终端。每条记录带 `job_id`、作为 `title` 的标签、命令、启动时的 `shell`、进程 id、`wake_armed`，以及活动 monitor 的 `watch`（`end`、带条件的 `regex`，或带意图与间隔的 `judge`）/成功次数/上限/提醒间隔。响应带当前宿主时间 `tool_time_utc`。已关闭的终端和其他 agent 的终端在 `read term://` 里。
+列出打开着的终端。每条记录带 `job_id`、作为 `title` 的标签、命令、启动时的 `shell`、进程 id、`wake_armed`，以及活动 monitor 的 `watch`（`end`、带条件的 `regex`，或带意图与间隔的 `judge`）/成功次数/上限/提醒间隔。响应带当前宿主时间 `tool_time_utc`。已关闭的终端在 `read term://` 里。
 
 每条记录还带 `protocol`，即终端里的程序通过终端协议序列上报的内容：`statuses`（每个状态 id 一项，各带 `statusId`、`state`、`statusKind`、`app`、`title`、`message` 和 `progress`）、`progress`（`state` 为 `set`、`error`、`indeterminate` 或 `pause`，给出时带百分比；没有则为 `null`）、`phase`（最近一次 shell 集成标记：`prompt_start`、`input_start`、`output_start` 或 `command_end`）、`pwd` 和 `windowTitle`；什么都没上报时 `statuses` 为空，其余为 `null`。文字输出把每个状态、进度和工作目录作为缩进行列在该条记录下：
 
@@ -480,15 +481,15 @@ cwd: /tmp/work
 
 ### 终端生命周期
 
-**终端归打开它的 agent 所有。** 在每个工具和 `term://` 里都用它的 `job_id` 寻址；它的标签和它在 omp jobs 页面上的 id 都不行。只有所有者能操作它：`terminal_steps`、`monitor`、`set_on_exit`、`kill_session` 以及对 `term://<job_id>` 的写入，对其他 agent 一律报错；id 没有指向打开着的终端时也报错：
+**终端用它的 `job_id` 寻址，**在每个工具和 `term://` 里都是如此；它的标签和它在 omp jobs 页面上的 id 都不行。id 没有指向打开着的终端时，`terminal_steps`、`monitor`、`set_on_exit`、`kill_session` 以及对 `term://<job_id>` 的写入都会报错；主 agent 以外的 agent 写入时也报错：
 
 | 错误 | 含义 |
 |---|---|
 | `unknown_terminal` | 本次对话没有这个 id 的终端。 |
 | `terminal_closed` | 终端已经结束；错误里给出其记录的 `term://` 地址。 |
-| `not_terminal_owner` | 终端由另一个 agent 打开；错误里写明是哪个 agent。读取不受影响。 |
+| `not_terminal_owner` | 对 `term://` 的写入来自其他 agent；错误里写明终端归主 agent。读取不受影响。 |
 
-**其他插件可以替 agent 打开终端，**例如容器里的 shell。它同样是这个 agent 的终端：用同一组工具输入、监视、列出和结束，计入同一个数量上限，结束和记录也遵守同样的规则。它的命令、shell 和环境由那个插件给出，所以命令审批、本会话的 shell 和初始化文件对它不起作用。插件调用 `omp-actual-terminal/src/terminal-opener.ts` 的 `terminalOpener`；omp-actual-terminal 没有为该 agent 运行时，它不返回打开入口。
+**其他插件可以替主 agent 打开终端，**例如容器里的 shell。它同样是这个 agent 的终端：用同一组工具输入、监视、列出和结束，计入同一个数量上限，结束和记录也遵守同样的规则。它的命令、shell 和环境由那个插件给出，所以命令审批、本会话的 shell 和初始化文件对它不起作用。插件调用 `omp-actual-terminal/src/terminal-opener.ts` 的 `terminalOpener`；没有加载 omp-actual-terminal 时，以及在主 agent 以外的 agent 里，它返回 `undefined`。
 
 同一对话的每个 agent 都能读取；人可以在 Console 里向任何终端输入，也可以在那里或 omp 的 jobs 页面结束它。
 
@@ -497,15 +498,13 @@ cwd: /tmp/work
 - **它的主进程退出**，即 `command` 启动的程序。终端立即关闭，它留在后台的每个进程先收到 SIGTERM，再收到 SIGKILL。观察到退出的那次调用返回最终屏幕和退出码。
 - **它被结束**：`kill_session`、Console 的「结束」或 jobs 页面取消。
 - **它的 `bash` 调用设置的 `timeout`** 到时。
-- **它所属 agent 的运行结束。**
-  - 子 agent 交出结果、失败、被取消或被结束时，它的运行结束。打开着的终端不会推迟结果，无论子 agent 是否隔离。子 agent 没有交出结果而被 omp 要求继续时，它的终端保留。之后再被叫起的子 agent 可以打开新的终端，它们随那次运行结束。
-  - 主 agent 的终端在各轮之间保持打开。人切换到另一个对话（`/new`、`/resume`、`/fork`）、给本对话开分支或退出 omp 时，它们结束。`/new`、`/resume` 和开分支还会结束它的子 agent 的终端。
+- **对话结束**：人切换到另一个对话（`/new`、`/resume`、`/fork`）、给本对话开分支或退出 omp。在此之前，终端在各轮之间保持打开。
 
 无论以哪种方式结束，记录都仍可在 `term://<job_id>` 读取。在 Linux 或 macOS 上，要让程序在终端之外继续运行，就让它在自己的会话里启动，并且不连着终端（需要装有 `setsid`）：`setsid cmd >log 2>&1 </dev/null &`。
 
-**异常返回**（非零退出、信号、启动/运行时失败、调用的 `timeout`）立即发送一条 `abnormal_return` 通知；打开终端的那次调用已经返回这个结果时不发。`kill_session`、Console 的「结束」或 jobs 页面取消算正常结束；agent 用 `terminal_steps` 按下 `Ctrl+c` 或 `Ctrl+\` 之后的退出也算正常结束。之后不含这两个键的输入会清除这个标记，所以扛过中断、之后才失败的程序仍会被报告。agent 的运行结束不发通知。
+**异常返回**（非零退出、信号、启动/运行时失败、调用的 `timeout`）立即发送一条 `abnormal_return` 通知；打开终端的那次调用已经返回这个结果时不发。`kill_session`、Console 的「结束」或 jobs 页面取消算正常结束；agent 用 `terminal_steps` 按下 `Ctrl+c` 或 `Ctrl+\` 之后的退出也算正常结束。之后不含这两个键的输入会清除这个标记，所以扛过中断、之后才失败的程序仍会被报告。对话结束不发通知。
 
-**一个 agent 最多同时打开 64 个终端。** 再打开时调用失败，错误写明上限，什么都不启动；不会为此结束任何打开着的终端。
+**最多同时打开 64 个终端。** 再打开时调用失败，错误写明上限，什么都不启动；不会为此结束任何打开着的终端。
 
 <a id="terminal-notices"></a>
 
@@ -553,7 +552,7 @@ omp 用 `session_stop` 报告主 agent 的最终停止，并带上它的最后�
 | `monitor_match`、`monitor_judge_match`、`monitor_judge_failed`、`monitor_end`、`monitor_silent` | monitor 结束，同时消耗该终端已设置的唤醒 |
 | `steps_end`、`steps_silent`、`input_wait`、`program_status`（blocked 或 done）、`terminal_notification` | 无 |
 
-判定期间开始的运行会作废这次判定，通知送入那次运行。子 agent、被中止的运行和等待后台工作的运行没有最终回复，从不判定；子 agent 的终端及其通知随它的运行结束。
+判定期间开始的运行会作废这次判定，通知送入那次运行。被中止的运行和等待后台工作的运行没有最终回复，从不判定。
 
 插件设置 `stop` 选择判定方式：
 
@@ -618,11 +617,11 @@ NOTIFICATION_REPEAT_MS       = 10_000 (an identical notification within it is ig
 - **启动失败**（shell 或 `cwd` 不存在）在 PTY 启动前检查，以 `failure_message` 报告（`spawn <file> ENOENT: …`）。选中的 shell 不存在时，绝不会换用另一个 shell。
 - **必须有 Bun PTY：**宿主缺少 `Bun.spawn` 或 `Bun.Terminal` 时，在扩展 factory 阶段、工具注册之前被拒绝。
 - **不要求就没有截止时间，也不重启：**本包只在调用设置的 `timeout` 到时才因运行太久而结束终端，也从不重启已退出的进程。
-- **剩余进程：**主进程退出时，它留在终端里的一切随之结束，包括 `nohup` 的、忽略 SIGHUP 的，以及交互 shell 的后台任务。`kill_session`、`timeout` 和 agent 的运行结束同样作用于这些进程。自己开了会话（`setsid`）的进程已离开终端，不受影响。
+- **剩余进程：**主进程退出时，它留在终端里的一切随之结束，包括 `nohup` 的、忽略 SIGHUP 的，以及交互 shell 的后台任务。`kill_session`、`timeout` 和对话结束同样作用于这些进程。自己开了会话（`setsid`）的进程已离开终端，不受影响。
 - **终端已关闭**不会让宿主崩溃；对它的写入返回 `terminal_closed`。
 - **Esc** 中断当前等待，但会话继续运行；被中断的 `terminal_steps` 调用不再执行后面的操作。
 - **操作**在同一个终端里从不交错：`terminal_steps` 调用会等另一个仍在前台运行的调用返回；有操作在后台时则被拒绝，除非它只按 `key Ctrl+c`。
-- **运行结束**时向该 agent 的每个终端发送 SIGTERM 和 SIGHUP，1 秒后对仍存活的发送 SIGKILL。交互 shell 立即结束；只处理 SIGTERM、不处理 SIGHUP 的程序也会立即结束，来不及完成收尾。此时仍在准备终端的调用什么都不启动。
+- **对话结束**时向每个打开着的终端发送 SIGTERM 和 SIGHUP，1 秒后对仍存活的发送 SIGKILL。交互 shell 立即结束；只处理 SIGTERM、不处理 SIGHUP 的程序也会立即结束，来不及完成收尾。此时仍在准备终端的调用什么都不启动。
 - **观察**按会话串行执行；流式更新、`read term://`、monitor 与 Tern Console 不消费普通观察。流式更新每 250 ms 检查一次，只在已解析屏幕、退出状态或字节计数自上一次更新后有变化时才发送。
 - **日志**是终端记录的一部分，位于对话产物目录的 `terminal.d/<job_id>.log`。日志保存会话的可读输出，而不是原始字节流：控制序列被去掉，`\r` 覆盖式进度刷新折叠为最终文本（尚未被覆盖的未结束行在 100 ms 无输出后按当时内容写入，之后对它的覆盖从新的一行开始），全屏（备用屏幕）程序的重绘被替换为 `[alternate screen entered]`、可选的最终屏幕快照和 `[alternate screen left]`（进程在备用屏幕内结束时为 `[alternate screen left at exit]`）。每个日志最大 8 MiB；超出后文件只保留最新的约 4 MiB，并在第一行写 `[log truncated: earlier <N> bytes omitted]`；保留部分从行边界开始，其中没有完整的更早一行时从字符边界开始。在 omp 的环境中设置 `OMP_ACTUAL_TERMINAL_RAW_LOG=1` 则改为写入原始字节流，同样以 8 MiB 为上限；请用不会执行控制序列的查看器查看原始日志，不要用 `cat`。
 
@@ -727,7 +726,7 @@ completion_notification: armed
 src/
 ├── index.ts              # tool registration, event handlers
 ├── session.ts            # ExecSession: spawn, read, write, kill, log file, state
-├── session-store.ts      # SessionStore: an agent's open terminals
+├── session-store.ts      # SessionStore: the open terminals
 ├── terminal-job.ts       # a terminal as an omp job: registration, its status lines and screen as progress, its status and last screen at the end, cancels from omp
 ├── collect.ts            # CollectResult: screen, final screen or none
 ├── long-wait.ts          # event-driven waits (collection, shutdown, kill)
@@ -753,9 +752,8 @@ src/
 ├── step-report.ts        # how operations ended, as result and notice lines
 ├── omp-presentation.ts   # omp host detection, bash-renderer delegation, the bash/steps/kill cards, theme appearance
 ├── nodes.ts              # node construction and external text cleaned for nodes
-├── host-internals.ts     # every omp-internal module and instance this plugin reaches (agent registry/lifecycle, AgentSession's job manager, the Console's pty-console)
+├── host-internals.ts     # every omp-internal module and instance this plugin reaches (agent registry, AgentSession's job manager, the Console's pty-console)
 ├── shell-host.ts         # omp's cmd.exe test, loaded at factory time
-├── agent-run.ts          # when the run of an agent is open and when it ends, from omp's agent registry, lifecycle and jobs
 ├── session-binding.ts    # activation-local AgentSession identity for bash settings, stop detectors and the terminals' job manager
 ├── tern-terminal-hud.ts  # the Console over one terminal, the `/terminals` command
 ├── terminal-record.ts    # terminal ids and records: where a conversation keeps them, their files, open and closed
@@ -764,7 +762,7 @@ src/
 ├── terminal-image.ts     # terminal screenshots (SVG → PNG)
 ├── terminal-notice.ts    # terminal notice ADT, formatter and the one dispatcher: run-held, merged, stop-gated
 ├── terminal-lifecycle.ts # how a terminal ended: normal or abnormal return, and the abnormal-return notice
-├── terminal-opener.ts    # how other plugins open a terminal for the agent that calls their tool
+├── terminal-opener.ts    # how other plugins open a terminal for the main agent
 ├── compact-handoff-wiring.ts # compaction handoff 终端表与通知屏障
 ├── stop-config.ts        # `omp.settings` 停止配置：stop 模式、judgePrompt 与 noticeTemplate
 ├── plugin-settings.ts    # native plugin settings (`omp.settings`), `backend` among them, read via omp's getPluginSettings
