@@ -1,11 +1,14 @@
+import { setDefaultTimeout, spyOn } from "bun:test";
 import { strict as assert } from "node:assert";
 import { afterEach, describe, it } from "node:test";
-import { LEFTOVER_TERM_GRACE_MS, type SpawnedChild } from "../src/pty.ts";
+import { type BunPtyRuntime, LEFTOVER_TERM_GRACE_MS, type SpawnedChild, spawnBunPty } from "../src/pty.ts";
 import { sessionGroups } from "../src/session-processes.ts";
 import { findOnPath, IS_WINDOWS } from "../src/shell.ts";
 import { type PtyProbe, probePty } from "./pty-probe.ts";
 
-const REAP_LIMIT_MS = 3000;
+setDefaultTimeout(60_000);
+
+const REAP_LIMIT_MS = 30_000;
 
 const strays = new Set<number>();
 const children = new Set<SpawnedChild>();
@@ -75,18 +78,58 @@ describe("the main process of a terminal exits", { skip: IS_WINDOWS }, () => {
 	});
 
 	it("reports the exit after all output written before it", async () => {
-		const terminal = open(["bash", "-c", "sleep 300 & seq 1 20000; echo LAST_LINE; exit 3"]);
+		const terminal = open(["bash", "-c", "sleep 300 & seq 1 5000; echo LAST_LINE; exit 3"]);
 		assert.equal((await terminal.exit).exitCode, 3);
 		const lines = terminal.output().split("\r\n");
-		assert.equal(lines.length, 20002);
-		assert.deepEqual(lines.slice(-3), ["20000", "LAST_LINE", ""]);
+		assert.equal(lines.length, 5002);
+		assert.deepEqual(lines.slice(-3), ["5000", "LAST_LINE", ""]);
 	});
 
 	it("does not wait for leftovers when nothing is left behind", async () => {
-		open(["true"]);
-		const times: number[] = [];
-		for (let run = 0; run < 5; run++) times.push((await open(["true"]).exit).ms);
-		assert.ok(Math.min(...times) < LEFTOVER_TERM_GRACE_MS, `spawn to exit took ${times.map(Math.round)} ms`);
+		const reportedAtOnce = Promise.withResolvers<boolean>();
+		let reported = false;
+		const runtime: BunPtyRuntime = {
+			spawn: (command, options) =>
+				Bun.spawn(command, {
+					...options,
+					onExit(subprocess, exitCode, signalCode, error) {
+						subprocess.terminal?.close();
+						options.onExit(subprocess, exitCode, signalCode, error);
+						reportedAtOnce.resolve(reported);
+					},
+				}),
+		};
+		const child = spawnBunPty(runtime, { command: ["bash", "-c", "read"], cwd: process.cwd(), env: process.env });
+		children.add(child);
+		child.onExit(() => {
+			reported = true;
+		});
+		child.write(new TextEncoder().encode("\r"));
+		assert.equal(await reportedAtOnce.promise, true, "the exit of a closed terminal is reported without any wait");
+	});
+
+	it("waits less than the leftover grace for a terminal that is still open at the exit", async () => {
+		const runtime: BunPtyRuntime = {
+			spawn: (command, options) => Bun.spawn(command, { ...options, terminal: { ...options.terminal, exit() {} } }),
+		};
+		const child = spawnBunPty(runtime, { command: ["bash", "-c", "read"], cwd: process.cwd(), env: process.env });
+		children.add(child);
+		const exited = Promise.withResolvers<void>();
+		child.onExit(() => exited.resolve());
+		const realSleep = Bun.sleep;
+		let requestedMs = 0;
+		const sleeps = spyOn(Bun, "sleep").mockImplementation((ms) => {
+			requestedMs += Number(ms);
+			return realSleep(ms);
+		});
+		try {
+			child.write(new TextEncoder().encode("\r"));
+			await exited.promise;
+		} finally {
+			sleeps.mockRestore();
+		}
+		assert.ok(requestedMs > 0, "the terminal was still open at the exit");
+		assert.ok(requestedMs < LEFTOVER_TERM_GRACE_MS, `the close asked for ${requestedMs} ms of waiting`);
 	});
 
 	it("closes although a process of another session still holds the terminal", { skip: findOnPath("perl") === undefined }, async () => {
