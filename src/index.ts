@@ -1357,6 +1357,7 @@ export function activate(
 	let hostCwd: string | undefined;
 	let agentId: string | undefined;
 	let activeSessionManager: ExtensionContext["sessionManager"] | undefined;
+	let activeExtensionCtx: ExtensionContext | undefined;
 	let cachedStopConfig: StopConfig = DEFAULT_STOP_CONFIG;
 	const reportedConfigProblems = new Set<string>();
 	const warnOnce = (key: string, message: string): void => {
@@ -1382,7 +1383,7 @@ export function activate(
 			detectStop(
 				{
 					host: stopHost,
-					session: () => (binding.kind === "bound" ? binding.session : undefined),
+					extensionCtx: () => activeExtensionCtx,
 					readTodo: () => (agentId === undefined ? { kind: "no_reply" } : readTodos(pi.events, agentId)),
 				},
 				config,
@@ -1427,7 +1428,7 @@ export function activate(
 	const runtimeOptions: RuntimeOptions = {
 		send: (message) => compactNoticeSender.send(message),
 		gate,
-		judge: stopHost && screenJudge(stopHost, () => (binding.kind === "bound" ? binding.session : undefined)),
+		judge: stopHost && screenJudge(stopHost, () => activeExtensionCtx),
 		timers,
 		appearance,
 		terminalHost,
@@ -1472,6 +1473,7 @@ export function activate(
 		if (eventCtx.agent?.kind === "sub") return;
 		hostCwd = eventCtx.cwd;
 		activeSessionManager = eventCtx.sessionManager;
+		activeExtensionCtx = eventCtx;
 		agentId = bindingContext(eventCtx).agentId;
 		if (binding.kind === "pending") {
 			binding = bindSession(terminalHost, bindingContext(eventCtx));
@@ -1496,6 +1498,7 @@ export function activate(
 	const rebind = async (eventCtx: ExtensionContext, conversation: "same" | "other"): Promise<void> => {
 		hostCwd = eventCtx.cwd;
 		activeSessionManager = eventCtx.sessionManager;
+		activeExtensionCtx = eventCtx;
 		compactNoticeSender.clearQueued();
 		binding = recheckBinding(binding, bindingContext(eventCtx));
 		switch (conversation) {
@@ -1520,6 +1523,7 @@ export function activate(
 
 	pi.on("session_tree", async (_event, eventCtx) => {
 		activeSessionManager = eventCtx.sessionManager;
+		activeExtensionCtx = eventCtx;
 		ctx.ui = eventCtx.ui;
 		updateRunningSessionsUi(ctx, { notifyTree: true });
 	});
@@ -1528,6 +1532,7 @@ export function activate(
 		withdrawOpener?.();
 		withdrawOpener = undefined;
 		activeSessionManager = undefined;
+		activeExtensionCtx = undefined;
 		compactNoticeSender.clearQueued();
 		await Promise.all([...endings, endRuntime(ctx, "announce")]);
 	});
