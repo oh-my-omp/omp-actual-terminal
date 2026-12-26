@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 
 import { IS_WINDOWS } from "../src/shell.ts";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.ts";
+
+setDefaultTimeout(60_000);
 
 const NEW_CONVERSATION: ExtensionEvent = { type: "session_switch", reason: "new", previousSessionFile: undefined };
 

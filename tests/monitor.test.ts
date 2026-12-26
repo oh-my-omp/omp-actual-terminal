@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -8,6 +9,8 @@ import { ExecSession } from "../src/session.ts";
 import { IS_WINDOWS } from "../src/shell.ts";
 import { NoticeDispatcher, type NoticeOutcome } from "../src/terminal-notice.ts";
 import { type TerminalLineSubscription, TerminalScreen } from "../src/terminal-screen.ts";
+
+setDefaultTimeout(60_000);
 
 const encoder = new TextEncoder();
 

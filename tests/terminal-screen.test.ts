@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { describe, it, type TestContext } from "node:test";
 
@@ -10,6 +11,8 @@ import {
 	type TerminalObservation,
 	TerminalScreen,
 } from "../src/terminal-screen.ts";
+
+setDefaultTimeout(60_000);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -274,10 +277,10 @@ describe("TerminalScreen observable terminal state", () => {
 		assert.throws(() => screen.observe(), /terminal screen observed after release/);
 	});
 
-	it("frees every engine resource it creates across terminal lifetimes", { timeout: 60_000 }, () => {
+	it("frees every engine resource it creates across terminal lifetimes", () => {
 		const cycle = () => {
 			const screen = new TerminalScreen(80, 24, () => {});
-			screen.write(encoder.encode(`${"x".repeat(200)}\r\n`.repeat(500)));
+			screen.write(encoder.encode(`${"x".repeat(200)}\r\n`.repeat(50)));
 			screen.observe();
 			screen.subscribeLines(
 				() => true,

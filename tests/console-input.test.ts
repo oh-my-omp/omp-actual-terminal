@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { describe, it, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionUiHost } from "@oh-my-pi/pi-coding-agent";
@@ -8,6 +9,8 @@ import { stubExtensionApi, stubExtensionContext } from "../src/omomp-shared/host
 import { IS_WINDOWS } from "../src/shell.ts";
 import { KILL_ACTION, mountTerminalHud, TERMINALS_COMMAND } from "../src/tern-terminal-hud.ts";
 import { createHarness, type Harness, uiContext, waitFor } from "./harness.ts";
+
+setDefaultTimeout(60_000);
 
 interface CustomCall {
 	readonly root: UiNode;
@@ -107,7 +110,7 @@ function alive(pid: number): boolean {
 }
 
 async function gone(pid: number): Promise<boolean> {
-	return waitFor(() => !alive(pid), 5000);
+	return waitFor(() => !alive(pid));
 }
 
 async function started(t: TestContext): Promise<Harness> {
@@ -132,7 +135,7 @@ async function openTerminal(
 
 async function screenShows(harness: Harness, id: string, needle: string): Promise<void> {
 	const text = (): string => harness.activated.store().get(id)?.liveSnapshot()?.text ?? "";
-	assert.ok(await waitFor(() => text().includes(needle), 4000), text());
+	assert.ok(await waitFor(() => text().includes(needle)), text());
 }
 
 describe("a person's Console paths", { skip: IS_WINDOWS }, () => {
@@ -148,7 +151,7 @@ describe("a person's Console paths", { skip: IS_WINDOWS }, () => {
 		await screenShows(h, id, "heard:person");
 
 		call.root.handlers.onAction?.(KILL_ACTION, actionEvent(KILL_ACTION));
-		assert.ok(await waitFor(() => call.resolved, 4000), "End closes the Console once the terminal leaves the store");
+		assert.ok(await waitFor(() => call.resolved), "End closes the Console once the terminal leaves the store");
 		await call.promise;
 		assert.deepEqual(view.killCalls, [id]);
 		assert.ok(await gone(pid), "End ends the terminal's process");

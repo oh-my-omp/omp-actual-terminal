@@ -1,3 +1,4 @@
+import { setDefaultTimeout } from "bun:test";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, describe, it } from "node:test";
@@ -11,6 +12,8 @@ import type { NoticeTimers } from "../src/terminal-notice.ts";
 import { initializeTerminalUrls } from "../src/terminal-url.ts";
 import { createHarness, type Harness, type HarnessOptions, waitFor } from "./harness.ts";
 import { stubTerminalHost } from "./stub-shell.ts";
+
+setDefaultTimeout(60_000);
 
 const live = new Set<Harness>();
 const strays = new Set<number>();
@@ -74,20 +77,20 @@ async function assertOwnProcessGroups(h: Harness, terminalId: string, marker: st
 	const leader = h.activated.store().get(terminalId)?.pid;
 	assert.ok(leader !== undefined, "the terminal has a leader pid");
 	assert.ok(
-		await waitFor(() => ownGroupChildren(marker, leader).length >= 2, 3000),
+		await waitFor(() => ownGroupChildren(marker, leader).length >= 2),
 		"the terminal's background children run in process groups of their own in its session",
 	);
 }
 
-async function orphansAfterEnd(marker: string): Promise<number[]> {
-	await waitFor(() => markedProcesses(marker).length === 0, 2000);
+async function orphansAfterEnd(marker: string, withinMs?: number): Promise<number[]> {
+	await waitFor(() => markedProcesses(marker).length === 0, withinMs);
 	const remaining = markedProcesses(marker);
 	for (const pid of remaining) strays.add(pid);
 	return remaining;
 }
 
 function holdersOf(marker: string): string {
-	const holder = `perl -e 'sleep 30' ${marker}`;
+	const holder = `perl -e 'sleep 600' ${marker}`;
 	return `set -m; ${holder} & ${holder} & echo holders-started; wait`;
 }
 
@@ -135,7 +138,7 @@ function assertProblemDelivered(h: Harness, terminalId: string): void {
 }
 
 const SCROLLED_PAYLOAD =
-	'sleep 0.6; echo payload-1; for i in 1 2 3 4 5 6 7 8; do echo "filler-$i"; done; IFS= read -r line; echo "line=$line"; sleep 0.8';
+	'read go; echo payload-1; for i in 1 2 3 4 5 6 7 8; do echo "filler-$i"; done; IFS= read -r line; echo "line=$line"; read end';
 
 function assertObservationKept(output: string): void {
 	if (!output.includes("payload-1")) {
@@ -143,7 +146,12 @@ function assertObservationKept(output: string): void {
 	}
 }
 
+function release(h: Harness, terminalId: string): void {
+	assert.equal(h.activated.store().get(terminalId)?.write(new TextEncoder().encode("\r")), true, "the terminal still waits for its line");
+}
+
 async function readThroughTerm(h: Harness, terminalId: string): Promise<void> {
+	release(h, terminalId);
 	assert.ok(
 		await waitFor(async () => {
 			const shown = await h.readUrl(`term://${terminalId}`);
@@ -262,7 +270,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		assert.deepEqual(await orphansAfterEnd(marker), []);
 	});
 
-	it("kill_session leaves none of the children of a terminal that ignores SIGTERM and SIGHUP running", { timeout: 15_000 }, async () => {
+	it("kill_session leaves none of the children of a terminal that ignores SIGTERM and SIGHUP running", async () => {
 		const marker = `omp-trace-${randomUUID()}`;
 		const h = await started();
 		const terminalId = await startHolders(h, marker, termImmuneHoldersOf);
@@ -271,9 +279,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		assert.deepEqual(await orphansAfterEnd(marker), []);
 	});
 
-	it("session_shutdown leaves none of any terminal's children running, also of a terminal that ignores SIGTERM and SIGHUP", {
-		timeout: 15_000,
-	}, async () => {
+	it("session_shutdown leaves none of any terminal's children running, also of a terminal that ignores SIGTERM and SIGHUP", async () => {
 		const plain = `omp-trace-${randomUUID()}`;
 		const immune = `omp-trace-${randomUUID()}`;
 		const h = await started();
@@ -291,7 +297,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		const h = await started({ host: { shellProcess: detachingShell } });
 		const terminalId = await startHolders(h, marker);
 		await h.call("kill_session", { job_id: terminalId });
-		assert.notDeepEqual(await orphansAfterEnd(marker), [], "the oracle must report the escaped children");
+		assert.notDeepEqual(await orphansAfterEnd(marker, 1000), [], "the oracle must report the escaped children");
 	});
 
 	it("tamper: a shell that escapes the terminal's process group is caught as an orphan after session_shutdown", async () => {
@@ -299,7 +305,7 @@ describe("trace: no orphaned or lingering child processes", { skip: process.plat
 		const h = await started({ host: { shellProcess: detachingShell } });
 		await startHolders(h, marker);
 		await h.shutdown();
-		assert.notDeepEqual(await orphansAfterEnd(marker), [], "the oracle must report the escaped children");
+		assert.notDeepEqual(await orphansAfterEnd(marker, 1000), [], "the oracle must report the escaped children");
 	});
 });
 
@@ -307,7 +313,8 @@ describe("trace: one wake per terminal exit", { skip: process.platform === "win3
 	it("a terminal that exits while the agent is idle wakes it exactly once", async () => {
 		const timers = new ManualTimers();
 		const h = await started({ timers });
-		const terminalId = await backgroundWake(h, "sleep 0.5");
+		const terminalId = await backgroundWake(h, "read x");
+		release(h, terminalId);
 		await deliveredWake(h, timers, terminalId);
 		await h.call("list_sessions", {});
 		await h.emit({ type: "agent_end", messages: [] });
@@ -324,7 +331,8 @@ describe("trace: one wake per terminal exit", { skip: process.platform === "win3
 				send();
 			},
 		});
-		const terminalId = await backgroundWake(h, "sleep 0.5");
+		const terminalId = await backgroundWake(h, "read x");
+		release(h, terminalId);
 		await deliveredWake(h, timers, terminalId);
 		assert.equal(exitWakes(h, terminalId), 2);
 		assert.throws(() => assertSingleWake(h, terminalId), /woke the agent 2 times/);
@@ -336,8 +344,9 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 		const timers = new ManualTimers();
 		const h = await todoGated(timers);
 		await h.emit({ type: "agent_start" });
-		const terminalId = await backgroundWake(h, "sleep 0.5");
+		const terminalId = await backgroundWake(h, "read x");
 		await finishTurn(h, "All work is finished and delivered.");
+		release(h, terminalId);
 		assert.ok(
 			await waitFor(async () => {
 				await timers.drain();
@@ -361,8 +370,9 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 			pluginSettings: async () => ({ stop: "off" }),
 		});
 		await h.emit({ type: "agent_start" });
-		const terminalId = await backgroundWake(h, "sleep 0.5");
+		const terminalId = await backgroundWake(h, "read x");
 		await finishTurn(h, "All work is finished and delivered.");
+		release(h, terminalId);
 		await deliveredWake(h, timers, terminalId);
 		assert.throws(() => assertNoWake(h, terminalId, WITHHELD), /woke the agent 1 times; a done verdict withholds/);
 	});
@@ -371,8 +381,9 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 		const timers = new ManualTimers();
 		const h = await todoGated(timers);
 		await h.emit({ type: "agent_start" });
-		const terminalId = await backgroundWake(h, "sleep 0.5; exit 3");
+		const terminalId = await backgroundWake(h, "read x; exit 3");
 		await finishTurn(h, "All work is finished and delivered.");
+		release(h, terminalId);
 		assert.ok(
 			await waitFor(async () => {
 				await timers.drain();
@@ -390,8 +401,9 @@ describe("trace: the stop gate withholds the wake of finished work", { skip: pro
 			lost.push(send);
 		});
 		await h.emit({ type: "agent_start" });
-		const terminalId = await backgroundWake(h, "sleep 0.5; exit 3");
+		const terminalId = await backgroundWake(h, "read x; exit 3");
 		await finishTurn(h, "All work is finished and delivered.");
+		release(h, terminalId);
 		assert.ok(
 			await waitFor(async () => {
 				await timers.drain();
@@ -411,10 +423,11 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const h = await started({ timers });
 		const terminalId = await backgroundWake(h, SCROLLED_PAYLOAD, { rows: 5 });
 		await readThroughTerm(h, terminalId);
-		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nidle 300ms" });
+		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nidle 1s" });
 		assert.match(answered.details.output, /line=ok/);
 		assert.equal(answered.details.status, "running", JSON.stringify(answered.details));
 		assertObservationKept(answered.details.output);
+		release(h, terminalId);
 		await deliveredWake(h, timers, terminalId);
 		assertSingleWake(h, terminalId);
 	});
@@ -427,7 +440,7 @@ describe("trace: reading term:// consumes nothing", { skip: process.platform ===
 		const session = h.activated.store().get(terminalId);
 		assert.ok(session !== undefined);
 		await session.collect({ deadlineMs: Date.now() });
-		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nidle 300ms" });
+		const answered = await h.call("terminal_steps", { job_id: terminalId, steps: "line ok\nidle 1s" });
 		assert.match(answered.details.output, /line=ok/);
 		assert.throws(() => assertObservationKept(answered.details.output), /lost output/);
 	});
@@ -437,8 +450,9 @@ describe("trace: compaction holds notices behind its barrier", { skip: process.p
 	it("a wake raised during auto-compaction is delivered once, after compaction ends", async () => {
 		const timers = new ManualTimers();
 		const h = await started({ timers });
-		const terminalId = await backgroundWake(h, "sleep 0.5");
+		const terminalId = await backgroundWake(h, "read x");
 		await h.emit({ type: "auto_compaction_start", reason: "threshold", action: "context-full" });
+		release(h, terminalId);
 		await exited(h, terminalId);
 		await timers.drain();
 		assertNoWake(h, terminalId, HELD);
@@ -450,9 +464,10 @@ describe("trace: compaction holds notices behind its barrier", { skip: process.p
 	it("tamper: a barrier raised for another session lets the wake through and is caught", async () => {
 		const timers = new ManualTimers();
 		const h = await started({ timers });
-		const terminalId = await backgroundWake(h, "sleep 0.5");
+		const terminalId = await backgroundWake(h, "read x");
 		const other = h.contextFor({ sessionManager: SessionManager.inMemory(process.cwd()) });
 		await h.emit({ type: "auto_compaction_start", reason: "threshold", action: "context-full" }, other);
+		release(h, terminalId);
 		await deliveredWake(h, timers, terminalId);
 		assert.throws(() => assertNoWake(h, terminalId, HELD), /woke the agent 1 times; compaction holds/);
 		await h.emit({ type: "auto_compaction_end", action: "context-full", result: undefined, aborted: false, willRetry: false }, other);

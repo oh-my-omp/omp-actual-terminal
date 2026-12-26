@@ -235,7 +235,7 @@ const SITUATIONS: Record<string, (t: TestContext, host: Host) => Promise<string>
 
 describe("a subagent under omp's executor", { skip: IS_WINDOWS }, () => {
 	for (const [situation, run] of Object.entries(SITUATIONS)) {
-		it(`${situation} has the tools it has without the plugin, and no opener`, { timeout: 60_000 }, async (t) => {
+		it(`${situation} has the tools it has without the plugin, and no opener`, { timeout: 180_000 }, async (t) => {
 			const without = await createHost(t, false);
 			await run(t, without);
 			const host = await createHost(t, true);
@@ -262,7 +262,7 @@ describe("a subagent under omp's executor", { skip: IS_WINDOWS }, () => {
 });
 
 describe("the main agent without a UI", { skip: IS_WINDOWS }, () => {
-	it("has the terminal tools from its first request on, in omp's order", { timeout: 60_000 }, async (t) => {
+	it("has the terminal tools from its first request on, in omp's order", { timeout: 180_000 }, async (t) => {
 		const without = await createHost(t, false);
 		await (await mainSession(t, without)).prompt("run it");
 		const own = without.requests[0]?.tools.map(({ name }) => name) ?? [];

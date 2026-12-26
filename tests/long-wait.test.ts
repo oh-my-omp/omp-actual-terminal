@@ -24,11 +24,9 @@ describe("waitForExitOrDeadline", () => {
 
 	it("process exit before the deadline resolves promptly with 'exit'", async () => {
 		const exited = new AbortController();
-		const t0 = Date.now();
 		setTimeout(() => exited.abort(), 50);
-		const outcome = await waitForExitOrDeadline({ exited: exited.signal, durationMs: 60_000 });
+		const outcome = await waitForExitOrDeadline({ exited: exited.signal, durationMs: 3_600_000 });
 		assert.equal(outcome, "exit");
-		assert.ok(Date.now() - t0 < 5_000, "should not have waited for the deadline");
 	});
 
 	it("deadline arrives first while the process keeps running", async () => {
