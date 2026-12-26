@@ -4,6 +4,8 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-26
+
 ### Changed
 
 - Migrated `src/stop-gate.ts` and `src/screen-judge.ts` to `oh-my-omp/shared`'s `model-policy.ts`, `shared-judge.ts`, and `shared-llm.ts` primitives ([#177](https://github.com/oh-my-omp/omp-actual-terminal/issues/177)).
