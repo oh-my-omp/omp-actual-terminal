@@ -4,6 +4,10 @@ All notable changes to this project. **Newest entries go on top.**
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the shared copy of `host-stub.ts` to oh-my-omp/shared@c96d107.
+
 ## [0.22.2] - 2026-12-26
 
 ### Changed
