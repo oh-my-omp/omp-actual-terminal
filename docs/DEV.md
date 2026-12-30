@@ -721,26 +721,40 @@ A README demo is a real omp turn in a headless Tern session, filmed by Tern's
 own `record` scenario command and stored as `docs/assets/OUT.mp4` and
 `OUT.gif`. Record it again when the Console, the tool cards or the tray change visibly.
 
-1. Start an isolated headless Tern with the owner's settings:
-   `TERN_CONFIG_DIR=$D/config TERN_DAEMON_SOCKET=$D/daemon.sock tern serve
-   --control $D/control.sock --out $D/out`, `$D` under `/tmp`, with
-   `settings.json` copied into `$D/config`. omp's native rendering and the
+1. Start a headless Tern with your normal configuration:
+   `tern serve --control $D/ctl.sock --out $D/out`, `$D` under `/tmp`. Its
+   session lives in that process, apart from your windows. Pass
+   `--control $D/ctl.sock` to every `tern ctl`: inside a Tern pane a call
+   without it drives your own window. omp's native rendering and the
    tool cards need no Tern plugin, so `serve` shows them.
-2. Drive it with `tern ctl --control $D/control.sock …`: `size 1120 760`, then
-   `run "cd DIR; TMPDIR=/tmp omp --no-extensions -e $PWD/src/index.ts
-   --no-session --no-title --model MODEL"` so session logs show `/tmp` rather
-   than the per-user temp directory. `--no-extensions` also drops
-   extension-provided model providers; pick a built-in one such as
-   `openai-codex/gpt-6.1-sol`. Send `/new` before `record start NAME fps 30`:
+2. Drive it with `tern ctl --control $D/ctl.sock --file SCENARIO`:
+   `size 1120 760 2`, `appearance dark`, `ready`, then `run` a launcher script.
+   A pane of `serve` has a temporary `HOME`, where omp finds no login, so the
+   script gives omp yours; `TMPDIR` makes session logs show `/tmp` rather than
+   the per-user temp directory:
+
+   ```bash
+   export HOME=YOUR_HOME TMPDIR=/tmp OMOMP_LANG=en
+   cd DIR
+   exec omp --no-extensions -e REPO/src/index.ts --no-session --no-title \
+     --hide-thinking --model MODEL
+   ```
+
+   Loading the extension this way updates the Tern plugin installed for you when
+   it differs from `REPO/tern-plugin`. `--no-extensions` also drops
+   extension-provided model providers; pick a model your own login or
+   `models.yml` provides. Send `/new` before `record start NAME fps 30`:
    it clears omp's startup notices, which can name the signed-in account.
    For lazygit, `DIR` is a throwaway repository with a local `Demo` author,
-   and `LG_CONFIG_FILE` points at a config with `disableStartupPopups: true`.
+   and `LG_CONFIG_FILE` points at a config with `disableStartupPopups: true`
+   and `gui.showRandomTip: false`.
    Reset that repository by emptying it, not removing it: omp crashes on
    `process.cwd` when its working directory disappears.
 3. Type prompts one character per `type` with `wait 28` between them (a
    prompt cannot contain `"`, which ends the scenario string), and switch to
-   `record speed 3` while a model turn runs. A turn has ended when the last
-   `… this turn` text in `tern ctl tree` changes.
+   `record speed 3` while a model turn runs. A turn has ended when
+   `tern ctl tree` shows `Worked for …` and no `Working`; a terminal notice
+   may still start a short one after it.
 4. `record stop`, then `mkdir -p docs/assets` and encode
    `$D/out/serve/NAME.mp4` into `docs/assets/OUT.mp4` and `OUT.gif`:
 
