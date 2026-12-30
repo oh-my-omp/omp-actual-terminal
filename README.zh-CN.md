@@ -5,6 +5,14 @@
 为 [oh-my-pi](https://github.com/can1357/oh-my-pi)（omp）提供长时间运行的终端
 会话。插件接管 omp 的 `bash` 中带 `pty: true` 的调用：长命令、交互程序（REPL、TUI、`ssh`、`sudo`）、并发计算和开发期 daemon 在本会话自己 shell 的 PTY 会话里运行，由模型通过写入、读取和 monitor 来驱动，而不是一次阻塞到底的调用。其余 `bash` 调用仍是 omp 自己的。会话在多轮对话之间持续运行，随对话结束；调用不设 `timeout` 就没有截止时间。终端归主 agent 使用，有没有界面（`omp -p`）都一样。终端启动时不会打断人：不会有任何东西自动打开。人需要它的 Console 时，在 ANSI TUI 里执行 `/terminals`，或在 Tern 里用本包的 Tern 插件入口，就能查看它、向它输入。
 
+[![agent 与人在 Tern 中共用一个 Python REPL](docs/assets/demo.gif)](docs/assets/demo.mp4)
+
+agent 在终端里启动 `python3 -q`，用 `terminal_steps` 输入 `x = 21`。人执行 `/terminals`，选中这个终端，在它的 Console 里输入 `y = x * 2`，再按 Esc 离开，终端继续运行。人让 agent 打印 `y`，agent 在同一个终端里输入 `print(y)`，读到 42。录制环境为 Tern、omp 19.9.0 与 Nemotron 3 Ultra（`nemotron-3-ultra-550b-a55b`），模型轮次以 3 倍速播放。原分辨率视频：[docs/assets/demo.mp4](docs/assets/demo.mp4)。
+
+[![agent 与人在 Tern 中共用 lazygit](docs/assets/demo-lazygit.gif)](docs/assets/demo-lazygit.mp4)
+
+全屏程序也一样。agent 在终端里打开 lazygit，只用 `terminal_steps` 操作它：只暂存 `src/todos.ts`，以 `feat: toggle todos` 提交，`README.md` 保持未暂存。人执行 `/terminals`，选中同一个 lazygit，在 Console 里看到它的彩色画面，按 `4` 查看新提交和它的补丁，再按 `q` 退出；终端结束，Console 随之关闭。录制环境为 Tern、omp 19.9.0 与 Claude Haiku 5.5，模型轮次以 3 倍速播放。原分辨率视频：[docs/assets/demo-lazygit.mp4](docs/assets/demo-lazygit.mp4)。
+
 ## 安装
 
 ```bash

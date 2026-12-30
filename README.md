@@ -15,6 +15,27 @@ the person when it starts: nothing opens on its own. A human watches it and
 types into it whenever they ask for its Console — `/terminals` in the ANSI TUI,
 or this package's Tern plugin entry in Tern.
 
+[![An agent and a person share a Python REPL in Tern](docs/assets/demo.gif)](docs/assets/demo.mp4)
+
+The agent starts `python3 -q` in a terminal and types `x = 21` with
+`terminal_steps`. The person runs `/terminals`, picks that terminal, types
+`y = x * 2` in its Console and leaves with Esc; the terminal keeps running.
+Asked to print `y`, the agent types `print(y)` in the same terminal and reads
+42. Recorded in Tern with omp 19.9.0 and Nemotron 3 Ultra
+(`nemotron-3-ultra-550b-a55b`); model turns play at 3× speed. Full-resolution
+video: [docs/assets/demo.mp4](docs/assets/demo.mp4).
+
+[![An agent and a person share lazygit in Tern](docs/assets/demo-lazygit.gif)](docs/assets/demo-lazygit.mp4)
+
+A full-screen program works the same way. The agent opens lazygit in a terminal
+and, with `terminal_steps` alone, stages only `src/todos.ts` and commits it as
+`feat: toggle todos`; `README.md` stays unstaged. The person runs `/terminals`,
+picks the same lazygit and sees it in colour in the Console, presses `4` to show
+the new commit and its patch, and quits with `q`; the Console closes with the
+terminal. Recorded in Tern with omp 19.9.0 and Claude Haiku 5.5; model turns
+play at 3× speed. Full-resolution video:
+[docs/assets/demo-lazygit.mp4](docs/assets/demo-lazygit.mp4).
+
 ## Install
 
 ```bash
