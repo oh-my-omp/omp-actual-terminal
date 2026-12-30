@@ -6,6 +6,7 @@ All notable changes to this project. **Newest entries go on top.**
 
 ### Changed
 
+- Updated the shared copy of `compact-handoff.ts` to oh-my-omp/shared@756efe6.
 - Updated the shared copy of `host-stub.ts` to oh-my-omp/shared@c96d107.
 
 ## [0.22.2] - 2026-12-26
